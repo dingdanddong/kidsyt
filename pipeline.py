@@ -46,6 +46,7 @@ FPS = 24
 FRAME_STEP = 4  # 영상 모델의 프레임 수 규칙: Wan 4n+1 (LTX로 바꾸면 8n+1)
 SCENE_MIN, SCENE_MAX = 3.0, 5.0
 SEEDS = 3  # 씬당 후보 수
+CLIP_SEC = 85  # 클립 하나 생성 시간 실측 (M5 Max, FastWan 4스텝, 1024×576). 화면의 예상 시간 안내용
 
 # 검수 기준값. 샘플 몇 곡을 돌려 화면에 나오는 점수를 보고 정한다.
 DINO_MIN = 0.45  # 캐릭터 원본과 프레임 유사도(가장 낮은 프레임 기준) 이상
@@ -692,6 +693,29 @@ def running(proj):
 
 def stop(proj):
     os.killpg(int((proj / "run.pid").read_text()), signal.SIGTERM)
+
+
+PLAN_FIELDS = ("characters", "description", "keyframe_prompt", "motion_prompt")
+
+
+def invalidate(proj, changed):
+    """입력이 바뀌면 다시 만들어야 하는 결과를 지운다. 실행하면 지운 단계부터 이어서 한다 (있는 파일은 건너뛰므로).
+    changed: 바뀐 것 {"song", "lyrics", "plan"}. plan = 시나리오·캐릭터 (기획부터 다시).
+    몇 시간 걸려 만든 이전 완성 영상은 지우지 않고 final_이전_<시각>.mp4로 남긴다."""
+    if not changed:
+        return
+    redo = (["vocals.wav"] if "song" in changed else []) + (
+        ["align.json", "lyrics.ass", "manifest.json"] if changed & {"song", "lyrics"} else [])
+    for f in redo:
+        (proj / f).unlink(missing_ok=True)
+    if m := _load(proj / "manifest.json"):  # 기획만 다시: 씬 시간·연결은 두고 기획 내용만 지운다
+        for s in m["scenes"]:
+            for k in PLAN_FIELDS:
+                s.pop(k, None)
+        _save(proj / "manifest.json", m)
+    shutil.rmtree(proj / "scenes", ignore_errors=True)
+    if (proj / "final.mp4").exists():
+        (proj / "final.mp4").rename(proj / f"final_이전_{time.strftime('%Y%m%d_%H%M%S')}.mp4")
 
 
 def reset_scene(proj, i, keyframe=False):

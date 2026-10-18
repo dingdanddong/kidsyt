@@ -45,52 +45,167 @@ if missing := [f for f in ("keyframe.json", "i2v.json") if not (p.WORKFLOWS / f)
 p.PROJECTS.mkdir(exist_ok=True)
 names = sorted((d.name for d in p.PROJECTS.iterdir() if d.is_dir()), key=lambda n: -(p.PROJECTS / n).stat().st_mtime)
 
-with st.sidebar:
-    # form은 안에서 칸을 늘릴 수 없어서 일반 입력칸으로 둔다. 만들고 나면 fv를 올려 입력칸을 비운다.
-    fv = st.session_state.setdefault("form_v", 0)
-    n_chars = st.session_state.setdefault("n_chars", 1)
-    st.subheader("새 프로젝트")
-    name = st.text_input("이름", key=f"name_{fv}")
-    scenario = st.text_area("시나리오", placeholder="어떤 내용의 영상인지: 줄거리, 분위기, 배경 등", key=f"scenario_{fv}")
-    song = st.file_uploader("음원", type=["mp3", "wav", "m4a", "flac"], key=f"song_{fv}")
-    lyrics = st.text_area("가사 (한 줄에 한 소절)", height=200, key=f"lyrics_{fv}")
-    chars = []
-    for i in range(n_chars):
-        with st.container(border=True):
-            st.markdown(f"**캐릭터 {i + 1}**")
-            img = st.file_uploader("사진", type=["png", "jpg", "jpeg", "webp"], key=f"char_{fv}_{i}")
-            desc = st.text_input("설명", placeholder="노란 병아리, 빨간 모자, 동그란 몸", key=f"desc_{fv}_{i}")
-            chars.append((img, desc.strip()))
-    if st.button("＋ 캐릭터 추가", width="stretch"):
-        st.session_state.n_chars += 1
-        st.rerun()
-    if st.button("만들기", type="primary", width="stretch"):
-        name = re.sub(r'[\\/:*?"<>|]', "", name).strip(". ")  # 폴더 이름으로 쓰므로 경로 문자 제거
-        chars = [(img, desc) for img, desc in chars if img or desc]  # 추가만 하고 비워 둔 칸은 무시
-        if not (name and scenario.strip() and song and lyrics.strip() and chars):
-            st.error("이름·시나리오·음원·가사·캐릭터(1명 이상)를 모두 채우세요.")
-        elif not all(img and desc for img, desc in chars):
-            st.error("캐릭터마다 사진과 설명을 둘 다 넣으세요.")
-        elif name in names:
-            st.error("이미 있는 이름입니다.")
-        else:
-            proj = p.PROJECTS / name
-            (proj / "characters").mkdir(parents=True)
-            (proj / "scenario.txt").write_text(scenario)
-            (proj / f"song{Path(song.name).suffix.lower()}").write_bytes(song.getvalue())
-            (proj / "lyrics.txt").write_text(lyrics)
-            for k, (img, desc) in enumerate(chars, 1):
-                Image.open(img).save(proj / "characters" / f"{k}.png")
-                (proj / "characters" / f"{k}.txt").write_text(desc)
-            st.session_state.update(project=name, form_v=fv + 1, n_chars=1)
-            st.rerun()
-    project = st.selectbox("프로젝트", names, key="project")
+NEW = "＋ 새 프로젝트"
 
-if not project:
+with st.sidebar:
+    # 처음 열면 가장 최근 프로젝트. 만든 직후에는 그 프로젝트 (선택 칸이 생긴 뒤에는 값을 못 바꿔서 다음 실행에서 고른다).
+    # 기본값은 index 대신 저장된 값으로 준다. 둘 다 주면 Streamlit이 경고를 띄운다.
+    if "select_next" in st.session_state:
+        st.session_state.project = st.session_state.pop("select_next")
+    if st.session_state.get("project") not in [NEW, *names]:
+        st.session_state.project = names[0] if names else NEW
+    project = st.selectbox("프로젝트", [NEW, *names], key="project")
+    st.divider()
+    if project == NEW:
+        # form은 안에서 칸을 늘릴 수 없어서 일반 입력칸으로 둔다. 만들고 나면 fv를 올려 입력칸을 비운다.
+        fv = st.session_state.setdefault("form_v", 0)
+        n_chars = st.session_state.setdefault("n_chars", 1)
+        name = st.text_input("이름", key=f"name_{fv}")
+        scenario = st.text_area("시나리오", placeholder="어떤 내용의 영상인지: 줄거리, 분위기, 배경 등", key=f"scenario_{fv}")
+        song = st.file_uploader("음원", type=["mp3", "wav", "m4a", "flac"], key=f"song_{fv}")
+        lyrics = st.text_area("가사 (한 줄에 한 소절)", height=200, key=f"lyrics_{fv}")
+        chars = []
+        for i in range(n_chars):
+            with st.container(border=True):
+                st.markdown(f"**캐릭터 {i + 1}**")
+                img = st.file_uploader("사진", type=["png", "jpg", "jpeg", "webp"], key=f"char_{fv}_{i}")
+                desc = st.text_input("설명", placeholder="노란 병아리, 빨간 모자, 동그란 몸", key=f"desc_{fv}_{i}")
+                chars.append((img, desc.strip()))
+        if st.button("＋ 캐릭터 추가", width="stretch"):
+            st.session_state.n_chars += 1
+            st.rerun()
+        if st.button("만들기", type="primary", width="stretch"):
+            name = re.sub(r'[\\/:*?"<>|]', "", name).strip(". ")  # 폴더 이름으로 쓰므로 경로 문자 제거
+            chars = [(img, desc) for img, desc in chars if img or desc]  # 추가만 하고 비워 둔 칸은 무시
+            if not (name and scenario.strip() and song and lyrics.strip() and chars):
+                st.error("이름·시나리오·음원·가사·캐릭터(1명 이상)를 모두 채우세요.")
+            elif not all(img and desc for img, desc in chars):
+                st.error("캐릭터마다 사진과 설명을 둘 다 넣으세요.")
+            elif name in names or name == NEW:
+                st.error("이미 있는 이름입니다.")
+            else:
+                proj = p.PROJECTS / name
+                (proj / "characters").mkdir(parents=True)
+                (proj / "scenario.txt").write_text(scenario)
+                (proj / f"song{Path(song.name).suffix.lower()}").write_bytes(song.getvalue())
+                (proj / "lyrics.txt").write_text(lyrics)
+                for k, (img, desc) in enumerate(chars, 1):
+                    Image.open(img).save(proj / "characters" / f"{k}.png")
+                    (proj / "characters" / f"{k}.txt").write_text(desc)
+                st.session_state.update(select_next=name, form_v=fv + 1, n_chars=1)
+                st.rerun()
+    else:
+        proj = p.PROJECTS / project
+        chars = p.characters(proj)
+        # ev: 수정할 때마다 올려서 칸 상태를 새로 만든다. 같은 키를 다시 쓰면 저장 뒤에도 예전 값이 보이거나
+        # 취소한 수정 내용이 다시 나온다.
+        ev = st.session_state.setdefault("edit_v", 0)
+        if st.session_state.get("editing") != project:
+            # 저장된 입력을 같은 칸에 채워 보기 전용으로 보여준다.
+            # 파일 칸에는 저장된 파일을 다시 넣을 수 없어서 음원은 재생기, 사진은 그림으로 보여준다.
+            st.text_input("이름", project, disabled=True, key=f"v_name_{project}_{ev}")
+            st.text_area("시나리오", (proj / "scenario.txt").read_text(), disabled=True, key=f"v_scenario_{project}_{ev}")
+            st.caption("음원")
+            st.audio(str(p.song(proj)))
+            st.text_area("가사 (한 줄에 한 소절)", (proj / "lyrics.txt").read_text(), height=200, disabled=True,
+                         key=f"v_lyrics_{project}_{ev}")
+            for k, (img, desc) in enumerate(chars, 1):
+                with st.container(border=True):
+                    st.markdown(f"**캐릭터 {k}**")
+                    st.image(str(img))
+                    st.text_input("설명", desc, disabled=True, key=f"v_desc_{project}_{k}_{ev}")
+            if st.button("수정", width="stretch", disabled=p.running(proj), help="실행 중에는 수정할 수 없습니다"):
+                # 캐릭터 칸마다 번호와 상관없는 id를 붙여, 중간 칸을 지워도 다른 칸의 입력이 섞이지 않게 한다
+                st.session_state.update(editing=project, edit_v=ev + 1, next_slot=len(chars),
+                                        slots=[{"id": i, "old": str(img)} for i, (img, _) in enumerate(chars)])
+                st.rerun()
+        else:
+            old_desc = {str(img): desc for img, desc in chars}
+            st.text_input("이름", project, disabled=True, key=f"e_name_{project}_{ev}", help="이름은 바꿀 수 없습니다")
+            scenario = st.text_area("시나리오", (proj / "scenario.txt").read_text(), key=f"e_scenario_{project}_{ev}")
+            st.caption("음원")
+            st.audio(str(p.song(proj)))
+            song = st.file_uploader("음원 교체", type=["mp3", "wav", "m4a", "flac"], key=f"e_song_{project}_{ev}")
+            lyrics = st.text_area("가사 (한 줄에 한 소절)", (proj / "lyrics.txt").read_text(), height=200,
+                                  key=f"e_lyrics_{project}_{ev}")
+            edited = []  # (기존 사진 경로 또는 None, 새로 올린 사진 또는 None, 설명)
+            for k, slot in enumerate(st.session_state.slots, 1):
+                with st.container(border=True):
+                    st.markdown(f"**캐릭터 {k}**")
+                    if slot["old"]:
+                        st.image(slot["old"])
+                    img = st.file_uploader("사진 교체" if slot["old"] else "사진", type=["png", "jpg", "jpeg", "webp"],
+                                           key=f"e_img_{project}_{ev}_{slot['id']}")
+                    desc = st.text_input("설명", old_desc.get(slot["old"], ""), key=f"e_desc_{project}_{ev}_{slot['id']}")
+                    if st.button("캐릭터 삭제", key=f"e_del_{project}_{ev}_{slot['id']}"):
+                        st.session_state.slots.remove(slot)
+                        st.rerun()
+                    edited.append((slot["old"], img, desc.strip()))
+            if st.button("＋ 캐릭터 추가", width="stretch"):
+                st.session_state.slots.append({"id": st.session_state.next_slot, "old": None})
+                st.session_state.next_slot += 1
+                st.rerun()
+
+            # 무엇이 바뀌었는지 보고, 저장하기 전에 어디서부터 다시 만드는지 먼저 보여준다
+            edited = [e for e in edited if e[0] or e[1] or e[2]]  # 추가만 하고 비워 둔 칸은 무시
+            changed = set()
+            if song:
+                changed.add("song")
+            if lyrics.strip() != (proj / "lyrics.txt").read_text().strip():
+                changed.add("lyrics")
+            if (scenario.strip() != (proj / "scenario.txt").read_text().strip()
+                    or [(old, desc) for old, _, desc in edited] != [(str(img), desc) for img, desc in chars]
+                    or any(img for _, img, _ in edited)):
+                changed.add("plan")
+            if changed:
+                m = p._load(proj / "manifest.json")
+                if "song" in changed:
+                    redo = "음원이 바뀌어 **보컬 분리부터 전부** 다시 합니다."
+                elif "lyrics" in changed:
+                    redo = "가사가 바뀌어 **가사 정렬·씬 분할부터** 다시 합니다 (보컬 분리는 그대로)."
+                else:
+                    redo = "시나리오·캐릭터가 바뀌어 **기획부터** 다시 합니다 (분리·정렬·씬 분할은 그대로)."
+                if m:
+                    n = len(m["scenes"])
+                    redo += f" 씬 {n}개의 키프레임·영상을 모두 새로 만들어 약 {n * p.SEEDS * p.CLIP_SEC / 3600:.1f}시간 걸립니다."
+                if (proj / "final.mp4").exists():
+                    redo += " 지금 완성 영상은 `final_이전_날짜.mp4`로 남겨 둡니다."
+                st.warning(redo + " 저장한 뒤 실행 버튼을 누르면 그 단계부터 이어서 합니다.")
+            save, cancel = st.columns(2)
+            if save.button("저장", type="primary", width="stretch", disabled=not changed):
+                if not (scenario.strip() and lyrics.strip() and edited):
+                    st.error("시나리오·가사·캐릭터(1명 이상)를 모두 채우세요.")
+                elif not all((old or img) and desc for old, img, desc in edited):
+                    st.error("캐릭터마다 사진과 설명을 둘 다 넣으세요.")
+                elif p.running(proj):
+                    st.error("실행 중에는 저장할 수 없습니다. 중지하거나 끝난 뒤에 저장하세요.")
+                else:
+                    # 기존 사진은 폴더를 지우기 전에 메모리로 읽어 둔다 (캐릭터 번호를 1부터 다시 매겨 새로 쓴다)
+                    imgs = [Image.open(img or old).copy() for old, img, _ in edited]
+                    p.invalidate(proj, changed)  # 결과를 먼저 지운다: 중간에 실패해도 예전 결과가 새 입력과 섞이지 않는다
+                    (proj / "scenario.txt").write_text(scenario)
+                    (proj / "lyrics.txt").write_text(lyrics)
+                    if song:
+                        p.song(proj).unlink()  # 확장자가 다를 수 있어서 예전 파일을 지운다
+                        (proj / f"song{Path(song.name).suffix.lower()}").write_bytes(song.getvalue())
+                    shutil.rmtree(proj / "characters")
+                    (proj / "characters").mkdir()
+                    for k, (im, (_, _, desc)) in enumerate(zip(imgs, edited), 1):
+                        im.save(proj / "characters" / f"{k}.png")
+                        (proj / "characters" / f"{k}.txt").write_text(desc)
+                    st.session_state.update(editing=None, edit_v=ev + 1)
+                    st.rerun()
+            if cancel.button("취소", width="stretch"):
+                st.session_state.update(editing=None, edit_v=ev + 1)
+                st.rerun()
+
+if project == NEW:
     st.info("왼쪽에서 새 프로젝트를 만드세요.")
     st.stop()
 proj = p.PROJECTS / project
 running = p.running(proj)
+editing = st.session_state.get("editing") == project  # 수정 중에는 실행하지 않는다 (저장하면 결과를 지우므로)
+st.header(project)
 
 
 @st.fragment(run_every=3)
@@ -107,27 +222,18 @@ def status():
 
 
 left, mid, right, _ = st.columns([1, 1, 1, 3])
-if left.button("키프레임까지 실행", disabled=running, width="stretch"):
+if left.button("키프레임까지 실행", disabled=running or editing, width="stretch"):
     p.start(proj, "keyframes")
     st.rerun()
-if mid.button("전체 실행", type="primary", disabled=running, width="stretch"):
+if mid.button("전체 실행", type="primary", disabled=running or editing, width="stretch"):
     p.start(proj)
     st.rerun()
 if right.button("중지", disabled=not running, width="stretch"):
     p.stop(proj)
     st.rerun()
 st.caption("키프레임까지 먼저 돌려 캐릭터가 씬마다 똑같이 나오는지 확인한 뒤 전체 실행(밤새)을 권장합니다. "
-           "중단돼도 다시 누르면 이어서 합니다.")
+           "중단돼도 다시 누르면 이어서 합니다." + (" 왼쪽에서 수정 중이라 실행할 수 없습니다." if editing else ""))
 status()
-
-with st.expander("입력"):
-    st.markdown("**시나리오**")
-    st.write((proj / "scenario.txt").read_text())
-    st.audio(str(p.song(proj)))
-    cols = st.columns(4)
-    for k, (img, desc) in enumerate(p.characters(proj)):
-        cols[k % 4].image(str(img), caption=f"{k + 1}. {desc}")
-    st.text((proj / "lyrics.txt").read_text())
 
 final = proj / "final.mp4"
 m = p._load(proj / "manifest.json")

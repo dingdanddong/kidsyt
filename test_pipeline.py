@@ -40,6 +40,23 @@ assert p._fill(wf, {"{{SEED}}": 7, "{{PROMPT}}": "a chick"}) == {
 assert p.scene_characters({"characters": [3, 2, 3, 9]}, 3) == [2, 3]
 assert p.scene_characters({"characters": []}, 3) == [1]
 
+# 입력 수정: 바뀐 항목에 따라 그 단계부터 다시 하도록 결과를 지우고, 이전 완성 영상은 남긴다
+d = Path(tempfile.mkdtemp())
+for f in ("vocals.wav", "align.json", "lyrics.ass", "final.mp4"):
+    (d / f).write_text("x")
+(d / "scenes/000").mkdir(parents=True)
+p._save(d / "manifest.json", {"scenes": [{"id": 0, "start": 0, "end": 4, "description": "a", "keyframe_prompt": "b"}]})
+p.invalidate(d, set())
+assert (d / "final.mp4").exists() and (d / "scenes").exists()  # 바뀐 게 없으면 그대로
+p.invalidate(d, {"plan"})
+assert p._load(d / "manifest.json") == {"scenes": [{"id": 0, "start": 0, "end": 4}]}  # 씬 시간만 남음
+assert not (d / "scenes").exists() and not (d / "final.mp4").exists() and len(list(d.glob("final_이전_*.mp4"))) == 1
+assert (d / "align.json").exists() and (d / "vocals.wav").exists()
+p.invalidate(d, {"lyrics"})
+assert not any((d / f).exists() for f in ("align.json", "lyrics.ass", "manifest.json")) and (d / "vocals.wav").exists()
+p.invalidate(d, {"song"})
+assert not (d / "vocals.wav").exists()
+
 # 실행 잠금: 누가 쥐고 있으면 실행 중이고 두 번째 잠금은 실패, 놓으면 실행 중 아님
 d = Path(tempfile.mkdtemp())
 assert not p.running(d)
