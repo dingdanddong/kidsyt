@@ -37,9 +37,20 @@ http://127.0.0.1:8188 에 항상 떠 있다. 모델은 작업할 때만 올라�
 | 워크플로 | 모델 (`~/kidsyt/ComfyUI/models/`) | 바탕 |
 | --- | --- | --- |
 | `workflows/keyframe.json` | FLUX.2 klein 4B bf16 `diffusion_models/flux-2-klein-4b.safetensors`, `text_encoders/qwen_3_4b.safetensors`, `vae/flux2-vae.safetensors` | ComfyUI 템플릿 "FLUX.2 Klein 4B Distilled 이미지 편집" (4스텝) |
-| `workflows/i2v.json` | Wan 2.2 TI2V 5B Q8_0 GGUF `unet/Wan2.2-TI2V-5B-Q8_0.gguf`, `text_encoders/umt5-xxl-encoder-Q8_0.gguf`, `vae/wan2.2_vae.safetensors` | ComfyUI 템플릿 "Wan 2.2 5B TI2V" (20스텝, cfg 5) |
+| `workflows/i2v.json` | Wan 2.2 TI2V 5B Q8_0 GGUF `unet/Wan2.2-TI2V-5B-Q8_0.gguf` + FastWan LoRA `loras/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors`, `text_encoders/umt5-xxl-encoder-Q8_0.gguf`, `vae/wan2.2_vae.safetensors` | ComfyUI 템플릿 "Wan 2.2 5B TI2V"에 FastWan(Apache 2.0, 증류) LoRA를 얹어 4스텝·cfg 1 |
 
 템플릿 원본은 fp8 파일을 쓰는데, Mac(MPS)은 fp8 텐서를 아예 못 올려서 bf16·GGUF 파일로 바꿨다.
+ComfyUI는 `--bf16-unet`으로 띄운다. Mac 기본값(fp16)으로 Wan을 돌리면 값이 넘쳐 첫 프레임 뒤로 노이즈만 나온다.
+
+실측 (M5 Max, 1024×576, 4.3초=105프레임):
+
+| | 시간 |
+| --- | --- |
+| 키프레임 (FLUX.2 klein 4스텝) | 장당 약 12초 (첫 장은 로딩 포함 34초) |
+| 영상, 원본 템플릿 (20스텝·cfg 5) | 클립당 14분 48초 → 3분 곡 135회면 30시간 넘음 |
+| 영상, FastWan LoRA (4스텝·cfg 1) | 클립당 약 85초 (첫 클립 109초) → 3분 곡 약 3.2시간 |
+
+FastWan도 시드에 따라 잔상(겹쳐 보임)이 생기는 클립이 있다. 검수 단계가 거르는 대상이다.
 
 다른 모델로 바꾸려면:
 
@@ -68,6 +79,8 @@ Mac에선 FP8/INT8을 못 쓰니 bf16·GGUF·MLX 버전을 쓴다.
 - 휴대폰 등 (Tailscale): https://macstudio.tail8ab5f2.ts.net:8443
   (`tailscale serve --bg --https=8443 http://127.0.0.1:8502`로 걸어 둠. tailnet 안에서만 열린다)
 - 로그: `~/Library/Logs/kidsyt.log`
+- 처음 설치 (앱·ComfyUI 둘 다):
+  `cp local.kidsyt.plist local.comfyui.plist ~/Library/LaunchAgents/ && for a in kidsyt comfyui; do launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.$a.plist; done`
 - 코드를 고친 뒤 다시 시작: `launchctl kickstart -k gui/$(id -u)/local.kidsyt`
 - 자동 실행 끄기: `launchctl bootout gui/$(id -u)/local.kidsyt`
 - 다시 켜기: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.kidsyt.plist`
@@ -76,7 +89,9 @@ Mac에선 FP8/INT8을 못 쓰니 bf16·GGUF·MLX 버전을 쓴다.
 
 ## 사용
 
-1. 왼쪽에서 **새 프로젝트**: 이름, 음원, 가사(한 줄에 한 소절), 캐릭터 원본 이미지, 캐릭터 설명(기획 LLM이 읽는다).
+1. 왼쪽에서 **새 프로젝트**: 이름, 시나리오(어떤 내용의 영상인지: 줄거리·분위기·배경), 음원, 가사(한 줄에 한 소절),
+   캐릭터 사진과 설명. 캐릭터가 여럿이면 **＋ 캐릭터 추가**로 칸을 늘린다 (비워 둔 칸은 무시).
+   시나리오와 캐릭터 설명은 기획 LLM이 읽는다.
 2. **키프레임까지 실행**: 분리 → 정렬 → 씬 분할 → 기획 → 컷 씬 키프레임. 캐릭터 색·옷·체형이 씬마다 같은지 본다.
    마음에 안 드는 씬은 **키프레임부터 다시** 누르고 다시 실행하면 그 씬만 새로 만든다.
 3. **전체 실행** (밤새): 씬당 후보 3개 생성 → 검수 → 합성. 작업은 별도 프로세스라 브라우저를 닫아도 계속되고,
@@ -88,15 +103,22 @@ Mac에선 FP8/INT8을 못 쓰니 bf16·GGUF·MLX 버전을 쓴다.
 
 - **씬 분할**: 3~5초. 가사 줄 시작을 우선 경계로, 없으면 비트(librosa)에 맞춘다.
   노래하는 줄 중간에서 나뉜 씬은 `continue`(앞 씬 선정 클립의 마지막 프레임에서 이어감), 나머지는 `cut`.
-- **기획**: 씬마다 LLM 호출. 장면 설명(한국어)·키프레임 프롬프트·움직임 프롬프트(영어)만 받고, 시간 값은 코드가 그대로 둔다.
+- **기획**: 씬마다 LLM 호출. 시나리오·캐릭터 목록·가사를 주고 등장 캐릭터 번호, 장면 설명(한국어),
+  키프레임·움직임 프롬프트(영어)만 받는다. 시간 값은 코드가 그대로 둔다.
+  프롬프트에서 캐릭터는 짧은 영어 이름(the chick, the rabbit)으로만 부르고 생김새는 쓰지 않게 한다 (생김새는 참조 이미지가 정한다).
+  팔·손이 없는 캐릭터에게 "arms"를 쓰면 영상 모델이 사람 팔을 그려 넣어서, 몸에 있는 부위로만 움직이게 한다.
+- **키프레임 참조 이미지**: 워크플로는 참조 이미지를 한 장만 받으므로, 그 씬에 나오는 캐릭터 사진을 번호순으로
+  왼쪽부터 나란히 붙여 넘긴다. 캐릭터 2명 테스트에서 두 캐릭터 모두 원본대로, 순서대로 나왔다.
 - **영상 생성**: 한 바퀴마다 시작 이미지가 준비된 씬을 모아 생성 → ComfyUI `/free` → 검수.
   `continue` 씬은 앞 씬이 확정된 다음 바퀴에 들어간다.
-- **검수**: 수치 지표(캐릭터 원본과의 DINOv2 유사도, 프레임 간 급변)를 통과한 후보 중 상위 2개를 VLM이 형태 붕괴 판정.
+- **검수**: 수치 지표(그 씬 캐릭터 원본과의 DINOv2 유사도, 프레임 간 급변)를 통과한 후보 중 상위 2개를 VLM이 형태 붕괴 판정.
   3개 모두 미달이면 시드를 바꿔 한 번 더, 그래도 미달이면 키프레임 + 줌인으로 대체하고 기록한다.
 - **합성**: 씬 경계를 타임라인 프레임 번호로 잘라 이어서 오디오와 어긋나지 않는다. 원곡 오디오 + 노래방 자막(음절 단위로 노랗게 채워짐) → 1920×1080.
 
-메모리: torch를 쓰는 단계(분리, 정렬, 수치 검수)는 별도 프로세스라 끝나면 반환되고,
-Ollama 모델은 단계가 끝나면 내리고(`keep_alive=0`), ComfyUI는 `/free`를 부른다.
+메모리: torch를 쓰는 단계(분리, 정렬, 수치 검수)는 별도 프로세스라 끝나면 반환된다.
+LLM(기획·검수)은 호출 구간이 어떻게 끝나든(정상·에러·**중지** 버튼) 모델을 내리고, `ollama ps`에서 사라질 때까지 확인한 뒤
+다음 단계로 넘어간다. 모델을 내리면 Ollama의 `llama-server` 프로세스도 끝난다. 프로세스가 강제로 죽어도 `keep_alive=30s`라서
+30초 뒤 Ollama가 스스로 내린다. ComfyUI도 같은 방식으로 단계가 끝나면 반드시 `/free`를 부른다.
 
 ## 조정 값 (`pipeline.py` 위쪽)
 
@@ -104,14 +126,14 @@ Ollama 모델은 단계가 끝나면 내리고(`keep_alive=0`), ComfyUI는 `/fre
 - `W`, `H`, `FPS`, `FRAME_STEP`: 영상 모델 규격 (지금 Wan 2.2 5B: 1024×576, 24fps, 4n+1 프레임).
 - `SCENE_MIN`, `SCENE_MAX`, `SEEDS`, `PLAN_MODEL`, `VLM_MODEL`.
 
-렌더링 시간은 실측: 총 시간 = 씬 수 × 3 × 클립당 생성 시간 (+ 재생성분). 3분 곡 ≈ 45씬 = 135회 생성.
+렌더링 시간 = 씬 수 × 3 × 클립당 생성 시간 (+ 재생성분). 3분 곡 ≈ 45씬 = 135회 생성 × 약 85초 ≈ 3.2시간.
 
 ## 파일
 
 `projects/<이름>/`
 
-- 입력: `song.*`, `lyrics.txt`, `character.png`, `character.txt`
-- `vocals.wav`, `align.json`(글자별 시간), `lyrics.ass`, `manifest.json`(씬 시간·연결·프롬프트)
+- 입력: `scenario.txt`, `song.*`, `lyrics.txt`, `characters/1.png`·`1.txt`, `2.png`·`2.txt` … (캐릭터 번호 = 파일 이름)
+- `vocals.wav`, `align.json`(글자별 시간), `lyrics.ass`, `manifest.json`(씬 시간·연결·등장 캐릭터·프롬프트)
 - `scenes/<번호>/`: `keyframe.png`, 후보 `c<시도>_<n>.mp4`, `scores.json`(수치), `qa.json`(VLM 판정·선정·대체 기록), `clip.mp4`(확정)
 - `final.mp4`, `run.log`
 

@@ -1,5 +1,9 @@
 """모델 없이 도는 계산 로직 확인. 실행: .venv/bin/python test_pipeline.py"""
 
+import os
+import tempfile
+from pathlib import Path
+
 import numpy as np
 
 import pipeline as p
@@ -31,5 +35,17 @@ wf = {"3": {"inputs": {"seed": "{{SEED}}", "text": "{{PROMPT}}, 2d", "model": ["
 assert p._fill(wf, {"{{SEED}}": 7, "{{PROMPT}}": "a chick"}) == {
     "3": {"inputs": {"seed": 7, "text": "a chick, 2d", "model": ["4", 0]}}
 }
+
+# 등장 캐릭터: LLM이 고른 번호에서 중복·범위 밖은 버리고, 없으면 1번
+assert p.scene_characters({"characters": [3, 2, 3, 9]}, 3) == [2, 3]
+assert p.scene_characters({"characters": []}, 3) == [1]
+
+# 실행 잠금: 누가 쥐고 있으면 실행 중이고 두 번째 잠금은 실패, 놓으면 실행 중 아님
+d = Path(tempfile.mkdtemp())
+assert not p.running(d)
+fd = p._lock(d)
+assert p.running(d) and p._lock(d) is None
+os.close(fd)
+assert not p.running(d)
 
 print("ok")

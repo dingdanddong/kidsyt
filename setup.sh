@@ -14,6 +14,29 @@ UV=$(command -v uv || echo ~/.local/bin/uv)
 # ffmpeg: Homebrew 없이 imageio-ffmpeg 안의 바이너리(libass, videotoolbox 포함)를 .venv/bin/ffmpeg로 연결한다.
 ln -sf "$(.venv/bin/python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" .venv/bin/ffmpeg
 
+# ComfyUI (키프레임·영상): 이 폴더 옆 ../ComfyUI 에 설치하고, workflows/*.json이 쓰는 모델 파일을 받는다 (약 29GB).
+COMFY=../ComfyUI
+if [ ! -d "$COMFY" ]; then
+  git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git "$COMFY"
+  git clone --depth 1 https://github.com/city96/ComfyUI-GGUF "$COMFY/custom_nodes/ComfyUI-GGUF"
+fi
+[ -d "$COMFY/.venv" ] || "$UV" venv --python 3.12 "$COMFY/.venv"
+"$UV" pip install --python "$COMFY/.venv/bin/python" torch torchvision torchaudio \
+  -r "$COMFY/requirements.txt" -r "$COMFY/custom_nodes/ComfyUI-GGUF/requirements.txt"
+HF=https://huggingface.co
+while read -r dest url; do
+  f="$COMFY/models/$dest"
+  [ -f "$f" ] || { mkdir -p "$(dirname "$f")"; curl -L --fail -C - -o "$f.part" "$url"; mv "$f.part" "$f"; }
+done <<EOF
+diffusion_models/flux-2-klein-4b.safetensors $HF/black-forest-labs/FLUX.2-klein-4B/resolve/main/flux-2-klein-4b.safetensors
+text_encoders/qwen_3_4b.safetensors $HF/Comfy-Org/z_image_turbo/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors
+vae/flux2-vae.safetensors $HF/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors
+unet/Wan2.2-TI2V-5B-Q8_0.gguf $HF/QuantStack/Wan2.2-TI2V-5B-GGUF/resolve/main/Wan2.2-TI2V-5B-Q8_0.gguf
+loras/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors $HF/Kijai/WanVideo_comfy/resolve/main/FastWan/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors
+text_encoders/umt5-xxl-encoder-Q8_0.gguf $HF/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q8_0.gguf
+vae/wan2.2_vae.safetensors $HF/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors
+EOF
+
 if ! ollama list >/dev/null 2>&1; then
   echo "Ollama에 연결할 수 없습니다. Ollama 앱을 설치(https://ollama.com/download)하고 실행한 뒤 다시 실행하세요."
   exit 1
@@ -23,4 +46,4 @@ for MODEL in $(sed -nE 's/^(PLAN|VLM)_MODEL = "([^"]*)".*/\2/p' pipeline.py); do
 done
 
 echo
-echo "준비 완료. ./run.sh 로 실행하세요."
+echo "준비 완료. 자동 실행(LaunchAgent)은 README의 \"실행\" 참고, 직접 띄우려면 ./run.sh"
