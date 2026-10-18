@@ -208,6 +208,9 @@ editing = st.session_state.get("editing") == project  # 수정 중에는 실행�
 st.header(project)
 
 
+shown_current = (proj / "current.json").read_text() if (proj / "current.json").exists() else ""
+
+
 @st.fragment(run_every=3)
 def status():
     """3초마다 실행 로그를 보여준다. 실행이 끝나면 화면 전체를 다시 그려 결과를 띄운다."""
@@ -220,9 +223,8 @@ def status():
     if log:
         st.code("\n".join(log.splitlines()[-15:]), language=None)
     cur = (proj / "current.json").read_text() if (proj / "current.json").exists() else ""
-    if (running and not now) or (now and cur != st.session_state.get("seen_current", cur)):
-        st.rerun()  # 끝났거나 만드는 씬이 바뀌면 씬 카드의 진행 표시를 다시 그린다
-    st.session_state.seen_current = cur
+    if now != running or (now and cur != shown_current):
+        st.rerun()  # 실행이 시작·종료됐거나 만드는 씬이 바뀌면 화면 전체(버튼·씬 카드)를 다시 그린다
 
 
 left, mid, right, _ = st.columns([1, 1, 1, 3])
