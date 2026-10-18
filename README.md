@@ -1,1 +1,128 @@
 # kidsyt
+
+음원·가사·캐릭터 원본 이미지를 넣으면 16:9 어린이 노래 2D 애니메이션 mp4를 만드는 Streamlit 앱.
+모든 처리는 Mac Studio에서 로컬 모델로만 돈다.
+
+보컬 분리(Demucs) → 가사 강제 정렬(WhisperX) → 씬 분할(Python) → 기획(Ollama qwen3:14b)
+→ 키프레임(ComfyUI) → 영상 생성(ComfyUI I2V, 씬당 3개) → 검수(DINOv2·깜빡임 + qwen3-vl:8b) → 합성(FFmpeg)
+
+## 준비 (처음 한 번)
+
+[Ollama 앱](https://ollama.com/download)을 설치하고 실행해 둔 뒤:
+
+```sh
+./setup.sh
+```
+
+- uv로 Python 3.12 환경(`.venv`)을 만들고 패키지를 설치한다.
+- ffmpeg: `imageio-ffmpeg` 안의 ffmpeg(자막 libass, Mac 하드웨어 인코더 포함)를 `.venv/bin/ffmpeg`로 연결한다.
+- Ollama에 `qwen3:14b`(기획), `qwen3-vl:8b`(검수)가 없으면 받는다.
+
+정렬 모델(wav2vec2 한국어 약 1.2GB)과 DINOv2(약 350MB)는 처음 쓸 때 자동으로 받는다.
+
+### ComfyUI (키프레임·영상 생성)
+
+`~/kidsyt/ComfyUI`에 설치돼 있다 (Python 3.12 `.venv`, torch 안정판 MPS, GGUF 모델용 `custom_nodes/ComfyUI-GGUF`).
+자동 실행(`~/Library/LaunchAgents/local.comfyui.plist`, 원본은 이 폴더의 `local.comfyui.plist`)으로
+http://127.0.0.1:8188 에 항상 떠 있다. 모델은 작업할 때만 올라가고 파이프라인이 `/free`로 내린다.
+
+- 로그: `~/Library/Logs/comfyui.log`
+- 다시 시작: `launchctl kickstart -k gui/$(id -u)/local.comfyui`
+- 업데이트: `cd ~/kidsyt/ComfyUI && git pull && ~/.local/bin/uv pip install --python .venv/bin/python -r requirements.txt` 후 다시 시작
+- MPS 연산 오류가 나면 torch nightly로 바꾼다 (ComfyUI README의 Apple silicon 항목)
+- 모델 파일 위치: `models/diffusion_models`(GGUF는 `models/unet`), `models/text_encoders`, `models/vae`
+
+어떤 모델을 쓸지는 코드가 아니라 워크플로 파일이 정한다. 지금 들어 있는 것 (모두 Apache 2.0):
+
+| 워크플로 | 모델 (`~/kidsyt/ComfyUI/models/`) | 바탕 |
+| --- | --- | --- |
+| `workflows/keyframe.json` | FLUX.2 klein 4B bf16 `diffusion_models/flux-2-klein-4b.safetensors`, `text_encoders/qwen_3_4b.safetensors`, `vae/flux2-vae.safetensors` | ComfyUI 템플릿 "FLUX.2 Klein 4B Distilled 이미지 편집" (4스텝) |
+| `workflows/i2v.json` | Wan 2.2 TI2V 5B Q8_0 GGUF `unet/Wan2.2-TI2V-5B-Q8_0.gguf`, `text_encoders/umt5-xxl-encoder-Q8_0.gguf`, `vae/wan2.2_vae.safetensors` | ComfyUI 템플릿 "Wan 2.2 5B TI2V" (20스텝, cfg 5) |
+
+템플릿 원본은 fp8 파일을 쓰는데, Mac(MPS)은 fp8 텐서를 아예 못 올려서 bf16·GGUF 파일로 바꿨다.
+
+다른 모델로 바꾸려면:
+
+1. ComfyUI에서 워크플로를 만들고 메뉴 **Workflow → Export (API)** 로 저장한다.
+   키프레임은 출력이 **SaveImage(png)**, 영상은 **mp4** (SaveVideo 또는 VHS Video Combine h264-mp4).
+2. 텍스트 편집기로 열어, 매번 바뀌는 값 자리에 아래 자리표시자를 넣는다. 숫자 칸도 `"seed": "{{SEED}}"`처럼 따옴표째 넣으면 숫자로 바뀌어 들어간다.
+3. `pipeline.py`의 `W`, `H`, `FRAME_STEP`을 그 모델 규격에 맞춘다.
+
+| 자리표시자 | 들어가는 값 |
+| --- | --- |
+| `{{IMAGE}}` | LoadImage의 image. 키프레임: 캐릭터 원본, 영상: 그 씬의 키프레임 |
+| `{{PROMPT}}` | 긍정 프롬프트. `"{{PROMPT}}, 2d cartoon"`처럼 문장 속에 써도 된다 |
+| `{{SEED}}` | 무작위 시드 |
+| `{{WIDTH}}` `{{HEIGHT}}` | 생성 해상도 (`pipeline.W`, `H`, 기본 1024×576) |
+| `{{FRAMES}}` `{{FPS}}` | 영상만. 씬 길이 이상의 프레임 수 (`FRAME_STEP`·k+1), 24 |
+
+부정 프롬프트, 스텝 수, 모델 파일은 워크플로 안에 그대로 둔다.
+Mac에선 FP8/INT8을 못 쓰니 bf16·GGUF·MLX 버전을 쓴다.
+
+## 실행
+
+이 Mac에는 자동 실행(`~/Library/LaunchAgents/local.kidsyt.plist`, 원본은 이 폴더의 `local.kidsyt.plist`)이 걸려 있어서,
+로그인하면 앱이 켜지고 꺼지면 다시 켜진다. 터미널이나 Python 창을 닫아도 접속된다.
+
+- 이 Mac: http://localhost:8502
+- 휴대폰 등 (Tailscale): https://macstudio.tail8ab5f2.ts.net:8443
+  (`tailscale serve --bg --https=8443 http://127.0.0.1:8502`로 걸어 둠. tailnet 안에서만 열린다)
+- 로그: `~/Library/Logs/kidsyt.log`
+- 코드를 고친 뒤 다시 시작: `launchctl kickstart -k gui/$(id -u)/local.kidsyt`
+- 자동 실행 끄기: `launchctl bootout gui/$(id -u)/local.kidsyt`
+- 다시 켜기: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.kidsyt.plist`
+
+자동 실행 없이 쓸 때는 `./run.sh`.
+
+## 사용
+
+1. 왼쪽에서 **새 프로젝트**: 이름, 음원, 가사(한 줄에 한 소절), 캐릭터 원본 이미지, 캐릭터 설명(기획 LLM이 읽는다).
+2. **키프레임까지 실행**: 분리 → 정렬 → 씬 분할 → 기획 → 컷 씬 키프레임. 캐릭터 색·옷·체형이 씬마다 같은지 본다.
+   마음에 안 드는 씬은 **키프레임부터 다시** 누르고 다시 실행하면 그 씬만 새로 만든다.
+3. **전체 실행** (밤새): 씬당 후보 3개 생성 → 검수 → 합성. 작업은 별도 프로세스라 브라우저를 닫아도 계속되고,
+   중단돼도 다시 누르면 있는 파일은 건너뛰고 이어서 한다.
+4. 완성 영상을 끝까지 직접 확인한다. 화면 위에 대체 처리된 씬 번호가 나온다.
+   씬마다 **영상 다시**로 그 씬(과 뒤에 이어지는 씬)만 다시 만들 수 있다.
+
+### 단계별 동작
+
+- **씬 분할**: 3~5초. 가사 줄 시작을 우선 경계로, 없으면 비트(librosa)에 맞춘다.
+  노래하는 줄 중간에서 나뉜 씬은 `continue`(앞 씬 선정 클립의 마지막 프레임에서 이어감), 나머지는 `cut`.
+- **기획**: 씬마다 LLM 호출. 장면 설명(한국어)·키프레임 프롬프트·움직임 프롬프트(영어)만 받고, 시간 값은 코드가 그대로 둔다.
+- **영상 생성**: 한 바퀴마다 시작 이미지가 준비된 씬을 모아 생성 → ComfyUI `/free` → 검수.
+  `continue` 씬은 앞 씬이 확정된 다음 바퀴에 들어간다.
+- **검수**: 수치 지표(캐릭터 원본과의 DINOv2 유사도, 프레임 간 급변)를 통과한 후보 중 상위 2개를 VLM이 형태 붕괴 판정.
+  3개 모두 미달이면 시드를 바꿔 한 번 더, 그래도 미달이면 키프레임 + 줌인으로 대체하고 기록한다.
+- **합성**: 씬 경계를 타임라인 프레임 번호로 잘라 이어서 오디오와 어긋나지 않는다. 원곡 오디오 + 노래방 자막(음절 단위로 노랗게 채워짐) → 1920×1080.
+
+메모리: torch를 쓰는 단계(분리, 정렬, 수치 검수)는 별도 프로세스라 끝나면 반환되고,
+Ollama 모델은 단계가 끝나면 내리고(`keep_alive=0`), ComfyUI는 `/free`를 부른다.
+
+## 조정 값 (`pipeline.py` 위쪽)
+
+- `DINO_MIN`, `FLICKER_MAX`: 검수 기준값. 샘플 곡을 돌린 뒤 씬별 **후보 점수**를 보고 정한다. 지금 값은 임시.
+- `W`, `H`, `FPS`, `FRAME_STEP`: 영상 모델 규격 (지금 Wan 2.2 5B: 1024×576, 24fps, 4n+1 프레임).
+- `SCENE_MIN`, `SCENE_MAX`, `SEEDS`, `PLAN_MODEL`, `VLM_MODEL`.
+
+렌더링 시간은 실측: 총 시간 = 씬 수 × 3 × 클립당 생성 시간 (+ 재생성분). 3분 곡 ≈ 45씬 = 135회 생성.
+
+## 파일
+
+`projects/<이름>/`
+
+- 입력: `song.*`, `lyrics.txt`, `character.png`, `character.txt`
+- `vocals.wav`, `align.json`(글자별 시간), `lyrics.ass`, `manifest.json`(씬 시간·연결·프롬프트)
+- `scenes/<번호>/`: `keyframe.png`, 후보 `c<시도>_<n>.mp4`, `scores.json`(수치), `qa.json`(VLM 판정·선정·대체 기록), `clip.mp4`(확정)
+- `final.mp4`, `run.log`
+
+## 자막 폰트
+
+`assets/fonts/` Pretendard ExtraBold (SIL OFL, `LICENSE.txt` 참고).
+
+## 확인
+
+```sh
+.venv/bin/python test_pipeline.py
+```
+
+씬 분할, 프레임 계산, 노래방 자막, 깜빡임 지표, 워크플로 자리표시자를 모델 없이 확인한다.

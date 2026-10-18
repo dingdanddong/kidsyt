@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>local.kidsyt</string>
+	<!-- 터미널 없이 Streamlit을 띄워 둔다. 주소·포트는 .streamlit/config.toml (127.0.0.1:8502).
+	     휴대폰은 tailscale serve로 들어온다. caffeinate -i: 앱이 켜져 있는 동안 잠자기 방지 (야간 생성용). -->
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/bin/caffeinate</string>
+		<string>-i</string>
+		<string>/Users/jihyun/kidsyt/kidsyt/.venv/bin/streamlit</string>
+		<string>run</string>
+		<string>app.py</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>/Users/jihyun/kidsyt/kidsyt</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<!-- ffmpeg -->
+		<key>PATH</key>
+		<string>/Users/jihyun/kidsyt/kidsyt/.venv/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<!-- 로그인하면 시작, 꺼지면 다시 시작 -->
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>/Users/jihyun/Library/Logs/kidsyt.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/jihyun/Library/Logs/kidsyt.log</string>
+</dict>
+</plist>
