@@ -46,28 +46,44 @@ p.PROJECTS.mkdir(exist_ok=True)
 names = sorted((d.name for d in p.PROJECTS.iterdir() if d.is_dir()), key=lambda n: -(p.PROJECTS / n).stat().st_mtime)
 
 with st.sidebar:
-    with st.form("new", clear_on_submit=True):
-        st.subheader("새 프로젝트")
-        name = st.text_input("이름")
-        song = st.file_uploader("음원", type=["mp3", "wav", "m4a", "flac"])
-        lyrics = st.text_area("가사 (한 줄에 한 소절)", height=200)
-        char = st.file_uploader("캐릭터 원본 이미지", type=["png", "jpg", "jpeg", "webp"])
-        desc = st.text_input("캐릭터 설명", placeholder="노란 병아리, 빨간 모자, 동그란 몸")
-        if st.form_submit_button("만들기"):
-            name = re.sub(r'[\\/:*?"<>|]', "", name).strip(". ")  # 폴더 이름으로 쓰므로 경로 문자 제거
-            if not (name and song and lyrics.strip() and char and desc.strip()):
-                st.error("모든 칸을 채우세요.")
-            elif name in names:
-                st.error("이미 있는 이름입니다.")
-            else:
-                proj = p.PROJECTS / name
-                proj.mkdir()
-                (proj / f"song{Path(song.name).suffix.lower()}").write_bytes(song.getvalue())
-                (proj / "lyrics.txt").write_text(lyrics)
-                Image.open(char).save(proj / "character.png")
-                (proj / "character.txt").write_text(desc)
-                names.insert(0, name)
-                st.session_state.project = name
+    # form은 안에서 칸을 늘릴 수 없어서 일반 입력칸으로 둔다. 만들고 나면 fv를 올려 입력칸을 비운다.
+    fv = st.session_state.setdefault("form_v", 0)
+    n_chars = st.session_state.setdefault("n_chars", 1)
+    st.subheader("새 프로젝트")
+    name = st.text_input("이름", key=f"name_{fv}")
+    scenario = st.text_area("시나리오", placeholder="어떤 내용의 영상인지: 줄거리, 분위기, 배경 등", key=f"scenario_{fv}")
+    song = st.file_uploader("음원", type=["mp3", "wav", "m4a", "flac"], key=f"song_{fv}")
+    lyrics = st.text_area("가사 (한 줄에 한 소절)", height=200, key=f"lyrics_{fv}")
+    chars = []
+    for i in range(n_chars):
+        with st.container(border=True):
+            st.markdown(f"**캐릭터 {i + 1}**")
+            img = st.file_uploader("사진", type=["png", "jpg", "jpeg", "webp"], key=f"char_{fv}_{i}")
+            desc = st.text_input("설명", placeholder="노란 병아리, 빨간 모자, 동그란 몸", key=f"desc_{fv}_{i}")
+            chars.append((img, desc.strip()))
+    if st.button("＋ 캐릭터 추가", width="stretch"):
+        st.session_state.n_chars += 1
+        st.rerun()
+    if st.button("만들기", type="primary", width="stretch"):
+        name = re.sub(r'[\\/:*?"<>|]', "", name).strip(". ")  # 폴더 이름으로 쓰므로 경로 문자 제거
+        chars = [(img, desc) for img, desc in chars if img or desc]  # 추가만 하고 비워 둔 칸은 무시
+        if not (name and scenario.strip() and song and lyrics.strip() and chars):
+            st.error("이름·시나리오·음원·가사·캐릭터(1명 이상)를 모두 채우세요.")
+        elif not all(img and desc for img, desc in chars):
+            st.error("캐릭터마다 사진과 설명을 둘 다 넣으세요.")
+        elif name in names:
+            st.error("이미 있는 이름입니다.")
+        else:
+            proj = p.PROJECTS / name
+            (proj / "characters").mkdir(parents=True)
+            (proj / "scenario.txt").write_text(scenario)
+            (proj / f"song{Path(song.name).suffix.lower()}").write_bytes(song.getvalue())
+            (proj / "lyrics.txt").write_text(lyrics)
+            for k, (img, desc) in enumerate(chars, 1):
+                Image.open(img).save(proj / "characters" / f"{k}.png")
+                (proj / "characters" / f"{k}.txt").write_text(desc)
+            st.session_state.update(project=name, form_v=fv + 1, n_chars=1)
+            st.rerun()
     project = st.selectbox("프로젝트", names, key="project")
 
 if not project:
@@ -105,11 +121,13 @@ st.caption("키프레임까지 먼저 돌려 캐릭터가 씬마다 똑같이 �
 status()
 
 with st.expander("입력"):
-    a, b = st.columns([1, 2])
-    a.image(str(proj / "character.png"))
-    a.caption((proj / "character.txt").read_text())
-    b.audio(str(p.song(proj)))
-    b.text((proj / "lyrics.txt").read_text())
+    st.markdown("**시나리오**")
+    st.write((proj / "scenario.txt").read_text())
+    st.audio(str(p.song(proj)))
+    cols = st.columns(4)
+    for k, (img, desc) in enumerate(p.characters(proj)):
+        cols[k % 4].image(str(img), caption=f"{k + 1}. {desc}")
+    st.text((proj / "lyrics.txt").read_text())
 
 final = proj / "final.mp4"
 m = p._load(proj / "manifest.json")
@@ -131,7 +149,8 @@ for s in scenes:
     with st.container(border=True):
         info, kf, clip = st.columns([2, 1, 1])
         link = "컷" if s["link"] == "cut" else "이어짐"
-        info.markdown(f"**{s['id'] + 1}. {mmss(s['start'])}–{mmss(s['end'])}** · {s['end'] - s['start']:.1f}초 · {link}")
+        who = f" · 캐릭터 {', '.join(map(str, s['characters']))}" if s.get("characters") else ""
+        info.markdown(f"**{s['id'] + 1}. {mmss(s['start'])}–{mmss(s['end'])}** · {s['end'] - s['start']:.1f}초 · {link}{who}")
         info.caption(s["lyrics"] or "(간주)")
         if s.get("description"):
             info.write(s["description"])

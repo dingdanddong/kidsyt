@@ -13,6 +13,8 @@
 		<string>127.0.0.1</string>
 		<string>--port</string>
 		<string>8188</string>
+		<!-- Mac에서 기본값(fp16)으로 Wan을 돌리면 값이 넘쳐 영상이 노이즈로 깨진다 -->
+		<string>--bf16-unet</string>
 	</array>
 	<key>WorkingDirectory</key>
 	<string>/Users/jihyun/kidsyt/ComfyUI</string>

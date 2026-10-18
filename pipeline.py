@@ -5,11 +5,12 @@
 
 결과는 projects/<이름>/ 에 파일로 남기고, 이미 있는 파일은 건너뛴다 (중단 후 이어하기).
 메모리: torch를 쓰는 단계(분리, 정렬, 수치 검수)는 별도 프로세스로 돌려 끝나면 반환된다.
-Ollama 모델은 단계가 끝나면 내리고(keep_alive=0), ComfyUI는 /free를 부른다.
+Ollama 모델은 LLM 구간이 어떻게 끝나든(정상·에러·중지) 내리고 내려갈 때까지 확인한다. ComfyUI는 /free를 부른다.
 
 실행: python pipeline.py run projects/<이름> [--until keyframes]
 """
 
+import fcntl
 import json
 import math
 import os
@@ -19,6 +20,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
 
@@ -35,6 +37,7 @@ COMFY = "http://127.0.0.1:8188"
 COMFY_TIMEOUT_SEC = 3600  # 작업 하나가 이보다 오래 걸리면 멈춘 것으로 본다
 PLAN_MODEL = "qwen3:14b"
 VLM_MODEL = "qwen3-vl:8b"
+LLM_KEEP_ALIVE = "30s"  # 실행이 강제로 끊겨 unload를 못 해도 Ollama가 이 시간 뒤에 모델을 내린다
 DINO_MODEL = "facebook/dinov2-base"
 
 W, H = 1024, 576  # 생성 해상도: 16:9, 32의 배수. Wan 2.2 5B 기본은 1280×704인데, 생성 시간을 줄이려고 낮췄다
@@ -240,19 +243,26 @@ def split_scenes(proj):
 
 # ── 4. 기획 (LLM) ────────────────────────────────────────────────
 
-PLAN_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "description": {"type": "string"},
-        "keyframe_prompt": {"type": "string"},
-        "motion_prompt": {"type": "string"},
-    },
-    "required": ["description", "keyframe_prompt", "motion_prompt"],
-}
+def plan_schema(n_chars):
+    return {
+        "type": "object",
+        "properties": {
+            "characters": {"type": "array", "items": {"enum": list(range(1, n_chars + 1))}},
+            "description": {"type": "string"},
+            "keyframe_prompt": {"type": "string"},
+            "motion_prompt": {"type": "string"},
+        },
+        "required": ["characters", "description", "keyframe_prompt", "motion_prompt"],
+    }
+
 
 PLAN_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 노래 한 곡을 짧은 씬으로 나눴고, 지금은 그중 한 씬을 기획한다.
 
-주인공 캐릭터: {character}
+시나리오 (어떤 내용의 영상인지)
+{scenario}
+
+등장 캐릭터 (번호. 설명)
+{characters}
 
 전체 가사
 {lyrics}
@@ -262,52 +272,93 @@ PLAN_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 노래
 이번 씬 가사: {scene_lyrics}
 
 필드
+- characters: 이번 씬에 나오는 캐릭터 번호 목록. 1명 이상.
 - description: 장면 설명 한국어 한 줄 (사람이 검수할 때 읽는다)
-- keyframe_prompt: 이 씬 첫 장면 이미지 프롬프트, 영어. 주인공의 동작·표정, 배경, 구도. 2D cartoon, flat colors, children's animation style.
-- motion_prompt: 이 씬 {dur:.0f}초 동안의 움직임 프롬프트, 영어. 주인공이 하는 단순한 동작 하나와 카메라 움직임만. 장면 전환·새 인물 등장은 넣지 않는다.
+- keyframe_prompt: 이 씬 첫 장면 이미지 프롬프트, 영어. 캐릭터의 동작·표정, 배경, 구도. 2D cartoon, flat colors, children's animation style.
+- motion_prompt: 이 씬 {dur:.0f}초 동안의 움직임 프롬프트, 영어. 캐릭터마다 단순한 동작 하나와 카메라 움직임만.
+  장면 전환·새 인물 등장은 넣지 않는다.
+- 두 프롬프트 모두 캐릭터는 짧은 영어 이름(예: the chick, the rabbit)으로만 부르고 색·옷 같은 생김새는 쓰지 않는다.
+  생김새는 참조 이미지가 정한다.
 
 조건
+- 시나리오의 줄거리와 분위기를 따른다.
 - 아이에게 무섭거나 위험한 장면은 넣지 않는다.
-- 영어 프롬프트에서 주인공은 종류·생김새를 쓰지 말고 "the character"로만 부른다. 생김새는 참조 이미지가 정한다
-  (씬마다 표현이 달라지면 캐릭터가 바뀐다)."""
+- 동작은 캐릭터 몸에 있는 부위로만 한다. 병아리처럼 팔·손이 없는 캐릭터에게 "arms", "hands"를 쓰면
+  영상 모델이 사람 팔을 새로 그려 캐릭터가 바뀐다. 날개를 파닥이기, 깡충 뛰기, 고개 끄덕이기처럼 쓴다."""
+
+
+def characters(proj):
+    """[(원본 이미지, 설명), ...]. 캐릭터 번호는 1부터: characters/1.png, characters/1.txt"""
+    pngs = sorted((proj / "characters").glob("*.png"), key=lambda f: int(f.stem))
+    return [(f, f.with_suffix(".txt").read_text().strip()) for f in pngs]
+
+
+def scene_characters(s, n_chars):
+    """LLM이 고른 등장 캐릭터 번호. 중복·범위 밖은 버리고, 아무도 없으면 1번."""
+    return sorted(i for i in set(s.get("characters", [])) if 1 <= i <= n_chars) or [1]
 
 
 def plan(proj):
     """씬마다 프롬프트를 쓴다. 시간 값은 LLM에 출력시키지 않고 코드가 그대로 둔다."""
     m = _load(proj / "manifest.json")
     scenes = m["scenes"]
-    character = (proj / "character.txt").read_text().strip()
-    lyrics = "\n".join(lyric_lines(proj))
-    for s in scenes:
-        if s.get("description"):
-            continue
-        prev = scenes[s["id"] - 1].get("description") if s["id"] else None
-        prompt = PLAN_PROMPT.format(
-            character=character,
-            lyrics=lyrics,
-            prev=prev or "없음 (첫 씬)",
-            n=s["id"] + 1,
-            total=len(scenes),
-            dur=s["end"] - s["start"],
-            link="앞 씬의 마지막 장면에서 끊김 없이 이어진다" if s["link"] == "continue" else "새 장면으로 컷 전환",
-            scene_lyrics=s["lyrics"] or "(간주, 가사 없음)",
-        )
-        resp = ollama.chat(
-            model=PLAN_MODEL,
-            messages=[{"role": "user", "content": prompt}],
-            format=PLAN_SCHEMA,
-            options={"num_ctx": 8192, "temperature": 0.7},
-            think=False,
-        )
-        s.update(json.loads(resp.message.content))
-        _save(proj / "manifest.json", m)
-        print(f"기획 {s['id'] + 1}/{len(scenes)}: {s['description']}", flush=True)
-    unload(PLAN_MODEL)
+    chars = characters(proj)
+    ctx = {
+        "scenario": (proj / "scenario.txt").read_text().strip(),
+        "characters": "\n".join(f"{i}. {desc}" for i, (_, desc) in enumerate(chars, 1)),
+        "lyrics": "\n".join(lyric_lines(proj)),
+    }
+    with llm(PLAN_MODEL):
+        for s in scenes:
+            if not s.get("description"):
+                _plan_scene(s, scenes, ctx, len(chars))
+                _save(proj / "manifest.json", m)
+                print(f"기획 {s['id'] + 1}/{len(scenes)} (캐릭터 {s['characters']}): {s['description']}", flush=True)
+
+
+def _plan_scene(s, scenes, ctx, n_chars):
+    """한 씬의 등장 캐릭터·장면 설명·키프레임 프롬프트·움직임 프롬프트를 받아 s에 넣는다."""
+    prev = scenes[s["id"] - 1].get("description") if s["id"] else None
+    prompt = PLAN_PROMPT.format(
+        **ctx,
+        prev=prev or "없음 (첫 씬)",
+        n=s["id"] + 1,
+        total=len(scenes),
+        dur=s["end"] - s["start"],
+        link="앞 씬의 마지막 장면에서 끊김 없이 이어진다" if s["link"] == "continue" else "새 장면으로 컷 전환",
+        scene_lyrics=s["lyrics"] or "(간주, 가사 없음)",
+    )
+    resp = ollama.chat(
+        model=PLAN_MODEL,
+        messages=[{"role": "user", "content": prompt}],
+        format=plan_schema(n_chars),
+        options={"num_ctx": 8192, "temperature": 0.7},
+        think=False,
+        keep_alive=LLM_KEEP_ALIVE,
+    )
+    s.update(json.loads(resp.message.content))
+    s["characters"] = scene_characters(s, n_chars)
+
+
+@contextmanager
+def llm(model):
+    """LLM을 쓰는 구간. 정상 종료든 에러든 중지(SIGTERM)든 빠져나가면 반드시 모델을 내린다."""
+    try:
+        yield
+    finally:
+        unload(model)
 
 
 def unload(model):
-    """Ollama는 별도 프로세스라 명시적으로 내려야 메모리가 풀린다."""
-    ollama.generate(model=model, keep_alive=0)
+    """Ollama는 모델을 별도 프로세스(llama-server)에 올려 둔다. 내리면 그 프로세스가 끝나 메모리가 풀린다.
+    실제로 내려갈 때까지 기다린다: 바로 다음 단계(ComfyUI)가 그 메모리를 쓴다.
+    올라가 있지 않은 모델은 건드리지 않는다 (내리라는 호출만으로도 모델이 한 번 올라간다)."""
+    for _ in range(60):
+        if model not in [m.model for m in ollama.ps().models]:
+            return
+        ollama.generate(model=model, keep_alive=0)
+        time.sleep(0.5)
+    raise RuntimeError(f"Ollama 모델 {model}이(가) 30초 안에 내려가지 않았습니다. Ollama를 재시작하세요.")
 
 
 # ── ComfyUI ──────────────────────────────────────────────────────
@@ -328,9 +379,9 @@ def _fill(node, values):
 
 
 def comfy(workflow, image, out, **values):
-    """image를 올리고 워크플로를 실행해 첫 번째 out 확장자 출력 파일을 out에 저장한다."""
+    """image(PIL, 흰 배경)를 올리고 워크플로를 실행해 첫 번째 out 확장자 출력 파일을 out에 저장한다."""
     buf = BytesIO()
-    _on_white(image).save(buf, "PNG")  # LoadImage는 투명도를 버린다. 투명 배경이 검게 나오지 않게 흰 배경에 얹어 올린다
+    image.save(buf, "PNG")
     up = httpx.post(
         f"{COMFY}/upload/image",
         files={"image": (f"kidsyt_{time.time_ns()}.png", buf.getvalue())},
@@ -368,17 +419,33 @@ def comfy_free():
 # ── 5. 키프레임 ──────────────────────────────────────────────────
 
 
+def ref_image(proj, ids):
+    """씬에 나오는 캐릭터 원본을 번호순으로 왼쪽부터 나란히 붙인 한 장. 워크플로는 참조 이미지를 하나만 받는다."""
+    chars = characters(proj)
+    ims = [_on_white(chars[i - 1][0]) for i in ids]
+    h = 768
+    ims = [im.resize((round(im.width * h / im.height), h)) for im in ims]
+    sheet = Image.new("RGB", (sum(im.width for im in ims), h), "white")
+    x = 0
+    for im in ims:
+        sheet.paste(im, (x, 0))
+        x += im.width
+    return sheet
+
+
 def keyframes(proj):
-    """컷 전환 씬마다 캐릭터 원본을 참조해 시작 이미지를 만든다. continue 씬은 앞 클립의 마지막 프레임을 쓴다."""
+    """컷 전환 씬마다 등장 캐릭터 원본을 참조해 시작 이미지를 만든다. continue 씬은 앞 클립의 마지막 프레임을 쓴다."""
     scenes = _load(proj / "manifest.json")["scenes"]
-    for s in scenes:
-        out = scene_dir(proj, s["id"]) / "keyframe.png"
-        if s["link"] == "cut" and not out.exists():
-            out.parent.mkdir(parents=True, exist_ok=True)
-            comfy("keyframe.json", proj / "character.png", out,
-                  prompt=s["keyframe_prompt"], seed=random.randrange(2**31), width=W, height=H)
-            print(f"키프레임 {s['id'] + 1}/{len(scenes)}", flush=True)
-    comfy_free()
+    try:
+        for s in scenes:
+            out = scene_dir(proj, s["id"]) / "keyframe.png"
+            if s["link"] == "cut" and not out.exists():
+                out.parent.mkdir(parents=True, exist_ok=True)
+                comfy("keyframe.json", ref_image(proj, s.get("characters") or [1]), out,
+                      prompt=s["keyframe_prompt"], seed=random.randrange(2**31), width=W, height=H)
+                print(f"키프레임 {s['id'] + 1}/{len(scenes)}", flush=True)
+    finally:
+        comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
 
 
 # ── 6~7. 영상 생성 + 검수 ────────────────────────────────────────
@@ -420,8 +487,15 @@ def score(proj):
             out = model(**proc(images=images, return_tensors="pt").to(device)).pooler_output
         return torch.nn.functional.normalize(out, dim=-1)
 
-    ref = embed([_on_white(proj / "character.png")])
-    for d in sorted((proj / "scenes").iterdir()):
+    refs = {}  # 등장 캐릭터 조합별 참조 임베딩
+    for s in _load(proj / "manifest.json")["scenes"]:
+        d = scene_dir(proj, s["id"])
+        if not d.exists():
+            continue
+        ids = tuple(s.get("characters") or [1])
+        if ids not in refs:
+            refs[ids] = embed([ref_image(proj, ids)])
+        ref = refs[ids]
         path = d / "scores.json"
         scores = _load(path) or {}
         for c in sorted(d.glob("c*_*.mp4")):
@@ -439,7 +513,7 @@ VLM_SCHEMA = {
     "properties": {"ok": {"type": "boolean"}, "reason": {"type": "string"}},
     "required": ["ok", "reason"],
 }
-VLM_PROMPT = """첫 번째 이미지는 캐릭터 원본이고, 나머지 4장은 어린이 애니메이션 클립에서 시간 순서대로 뽑은 프레임이다.
+VLM_PROMPT = """첫 번째 이미지는 이 장면에 나오는 캐릭터 원본이고(여러 명이면 왼쪽부터 나란히), 나머지 4장은 어린이 애니메이션 클립에서 시간 순서대로 뽑은 프레임이다.
 클립 속 캐릭터의 형태가 무너졌는지 판정하라.
 무너짐: 얼굴이나 몸이 녹거나 뭉개짐, 팔다리·눈·손가락 개수 이상, 원본과 다른 캐릭터로 바뀜, 몸 일부가 갑자기 사라지거나 생김.
 - ok: 무너지지 않았으면 true
@@ -452,15 +526,16 @@ def _jpeg(img):
     return buf.getvalue()
 
 
-def vlm_check(proj, clip):
+def vlm_check(proj, clip, ids):
     frames = _frames(clip, 512, 288)
     idx = np.linspace(0, len(frames) - 1, 4).astype(int)
-    images = [_jpeg(_on_white(proj / "character.png"))] + [_jpeg(Image.fromarray(frames[i])) for i in idx]
+    images = [_jpeg(ref_image(proj, ids))] + [_jpeg(Image.fromarray(frames[i])) for i in idx]
     resp = ollama.chat(
         model=VLM_MODEL,
         messages=[{"role": "user", "content": VLM_PROMPT, "images": images}],
         format=VLM_SCHEMA,
         options={"temperature": 0},
+        keep_alive=LLM_KEEP_ALIVE,
     )
     return json.loads(resp.message.content)
 
@@ -485,7 +560,7 @@ def judge(proj, s):
              if scores[c.name]["dino"] >= DINO_MIN and scores[c.name]["flicker"] <= FLICKER_MAX]
     cands.sort(key=lambda c: -scores[c.name]["dino"])
     for c in cands[:VLM_TOP]:
-        qa["vlm"][c.name] = vlm_check(proj, c)
+        qa["vlm"][c.name] = vlm_check(proj, c, s.get("characters") or [1])
         if qa["vlm"][c.name]["ok"]:
             shutil.copy(c, d / "clip.part")
             (d / "clip.part").rename(d / "clip.mp4")
@@ -522,20 +597,23 @@ def clips(proj):
                 ready.append(s)
         if not ready:
             raise RuntimeError("시작 이미지가 있는 씬이 없습니다. 키프레임 단계를 먼저 실행하세요.")
-        for s in ready:
-            d = scene_dir(proj, s["id"])
-            attempt = (_load(d / "qa.json") or {"attempt": 0})["attempt"]
-            for k in range(SEEDS):
-                out = d / f"c{attempt}_{k}.mp4"
-                if not out.exists():
-                    comfy("i2v.json", d / "keyframe.png", out, prompt=s["motion_prompt"], seed=random.randrange(2**31),
-                          width=W, height=H, frames=gen_frames(scene_frames(s)), fps=FPS)
-            print(f"영상 생성 씬 {s['id'] + 1}/{len(scenes)} (시도 {attempt + 1})", flush=True)
-        comfy_free()
+        try:
+            for s in ready:
+                d = scene_dir(proj, s["id"])
+                attempt = (_load(d / "qa.json") or {"attempt": 0})["attempt"]
+                for k in range(SEEDS):
+                    out = d / f"c{attempt}_{k}.mp4"
+                    if not out.exists():
+                        comfy("i2v.json", _on_white(d / "keyframe.png"), out, prompt=s["motion_prompt"],
+                              seed=random.randrange(2**31), width=W, height=H,
+                              frames=gen_frames(scene_frames(s)), fps=FPS)
+                print(f"영상 생성 씬 {s['id'] + 1}/{len(scenes)} (시도 {attempt + 1})", flush=True)
+        finally:
+            comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
         _sub("score", proj)
-        for s in ready:
-            judge(proj, s)
-        unload(VLM_MODEL)
+        with llm(VLM_MODEL):
+            for s in ready:
+                judge(proj, s)
 
 
 # ── 8. 합성 ──────────────────────────────────────────────────────
@@ -586,26 +664,30 @@ def run(proj, until=None):
 def start(proj, until=None):
     """화면을 닫거나 Streamlit이 재시작돼도 끝까지 돌도록 새 세션으로 띄운다. caffeinate로 잠자기 방지."""
     cmd = ["/usr/bin/caffeinate", "-i", sys.executable, __file__, "run", str(proj)] + (["--until", until] if until else [])
+    if running(proj):
+        return
     with open(proj / "run.log", "a") as log:
-        p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, cwd=ROOT)
-    (proj / "run.pid").write_text(str(p.pid))
+        subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, cwd=ROOT)
+
+
+def _lock(proj):
+    """프로젝트당 실행은 하나만. 잠금은 프로세스가 어떻게 끝나든(정상·에러·강제 종료) 운영체제가 푼다."""
+    fd = os.open(proj / "run.lock", os.O_CREAT | os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except BlockingIOError:
+        os.close(fd)
+        return None
 
 
 def running(proj):
-    try:
-        pid = int((proj / "run.pid").read_text())
-    except FileNotFoundError:
-        return False
-    try:
-        if os.waitpid(pid, os.WNOHANG)[0]:  # 끝난 자식 프로세스를 정리한다 (안 하면 계속 살아 있는 것처럼 보인다)
-            return False
-    except ChildProcessError:
-        pass
-    try:
-        os.kill(pid, 0)
+    """run.lock이 잠겨 있으면 실행 중이다. pid 파일과 달리 덮어쓰이거나 죽은 프로세스를 가리킬 일이 없다."""
+    fd = _lock(proj)
+    if fd is None:
         return True
-    except ProcessLookupError:
-        return False
+    os.close(fd)
+    return False
 
 
 def stop(proj):
@@ -628,6 +710,16 @@ def reset_scene(proj, i, keyframe=False):
 if __name__ == "__main__":
     cmd, proj = sys.argv[1], Path(sys.argv[2])
     if cmd == "run":
+        # 화면이 실행 여부를 확인하느라 잠깐 잠금을 쥘 수 있어서 몇 번 더 시도한다
+        for _ in range(20):
+            if lock := _lock(proj):
+                break
+            time.sleep(0.1)
+        else:
+            sys.exit("이미 실행 중입니다.")
+        (proj / "run.pid").write_text(str(os.getpgrp()))  # 중지 버튼이 이 프로세스 그룹을 통째로 끈다
+        # 중지 버튼(SIGTERM)을 정상 종료로 바꿔 finally가 돌게 한다. 기본 동작은 정리 없이 바로 죽어서 모델이 남는다.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit("중지됨"))
         run(proj, sys.argv[4] if sys.argv[3:4] == ["--until"] else None)
     else:
         {"align": align, "score": score}[cmd](proj)

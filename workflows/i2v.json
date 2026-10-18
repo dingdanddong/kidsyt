@@ -22,7 +22,7 @@
   "class_type": "ModelSamplingSD3",
   "inputs": {
    "model": [
-    "1",
+    "13",
     0
    ],
    "shift": 8
@@ -79,9 +79,9 @@
     0
    ],
    "seed": "{{SEED}}",
-   "steps": 20,
-   "cfg": 5,
-   "sampler_name": "uni_pc",
+   "steps": 4,
+   "cfg": 1,
+   "sampler_name": "euler",
    "scheduler": "simple",
    "positive": [
     "5",
@@ -131,6 +131,17 @@
    "filename_prefix": "kidsyt/clip",
    "format": "auto",
    "format.codec": "auto"
+  }
+ },
+ "13": {
+  "class_type": "LoraLoaderModelOnly",
+  "inputs": {
+   "model": [
+    "1",
+    0
+   ],
+   "lora_name": "Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors",
+   "strength_model": 1.0
   }
  }
 }
