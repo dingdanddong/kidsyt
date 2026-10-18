@@ -256,7 +256,7 @@ justify-content:center;gap:.6rem;background:rgba(255,255,255,.82);border-radius:
 .scene-busy i{width:42px;height:42px;border:5px solid #ddd;border-top-color:#ff4b4b;border-radius:50%;
 animation:scene-spin 1s linear infinite}
 @keyframes scene-spin{to{transform:rotate(360deg)}}
-[data-testid="stVerticalBlockBorderWrapper"]:has(> div > .scene-busy){position:relative}
+[data-testid="stVerticalBlockBorderWrapper"]:has(.scene-busy){position:relative}
 </style>""", unsafe_allow_html=True)
 current = (p._load(proj / "current.json") or {}) if running else {}
 

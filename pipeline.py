@@ -691,7 +691,9 @@ def start(proj, until=None):
     cmd = ["/usr/bin/caffeinate", "-i", sys.executable, __file__, "run", str(proj)] + (["--until", until] if until else [])
     if running(proj):
         return
-    with open(proj / "run.log", "a") as log:
+    with open(proj / "run.log", "w") as log:  # 이전 실행 기록은 지우고 이번 실행만 보여준다
+        log.write("== 키프레임까지 실행합니다\n" if until == "keyframes" else "== 전체 실행합니다\n")
+        log.flush()
         subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, cwd=ROOT)
 
 
