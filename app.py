@@ -167,7 +167,7 @@ with st.sidebar:
                     redo = "시나리오·캐릭터가 바뀌어 **기획부터** 다시 합니다 (분리·정렬·씬 분할은 그대로)."
                 if m:
                     n = len(m["scenes"])
-                    redo += f" 씬 {n}개의 키프레임·영상을 모두 새로 만들어 약 {n * p.SEEDS * p.CLIP_SEC / 3600:.1f}시간 걸립니다."
+                    redo += f" 첫 키프레임과 씬 {n}개 영상을 모두 새로 만들어 약 {n * p.SEEDS * p.CLIP_SEC / 3600:.1f}시간 걸립니다."
                 if (proj / "final.mp4").exists():
                     redo += " 지금 완성 영상은 `final_이전_날짜.mp4`로 남겨 둡니다."
                 st.warning(redo + " 저장한 뒤 실행 버튼을 누르면 그 단계부터 이어서 합니다.")
@@ -231,7 +231,8 @@ if mid.button("전체 실행", type="primary", disabled=running or editing, widt
 if right.button("중지", disabled=not running, width="stretch"):
     p.stop(proj)
     st.rerun()
-st.caption("키프레임까지 먼저 돌려 캐릭터가 씬마다 똑같이 나오는지 확인한 뒤 전체 실행(밤새)을 권장합니다. "
+st.caption("키프레임까지 먼저 돌려 첫 장면(모든 캐릭터와 배경)을 확인한 뒤 전체 실행(밤새)을 권장합니다. "
+           "영상은 씬마다 앞 씬의 마지막 프레임에서 이어집니다. "
            "중단돼도 다시 누르면 이어서 합니다." + (" 왼쪽에서 수정 중이라 실행할 수 없습니다." if editing else ""))
 status()
 
@@ -250,18 +251,18 @@ if scenes:
     st.subheader(f"씬 {len(scenes)}개")
 for s in scenes:
     d = p.scene_dir(proj, s["id"])
+    start = p.start_image(proj, s["id"])
     qa = p._load(d / "qa.json") or {}
     scores = p._load(d / "scores.json") or {}
     with st.container(border=True):
         info, kf, clip = st.columns([2, 1, 1])
-        link = "컷" if s["link"] == "cut" else "이어짐"
-        who = f" · 캐릭터 {', '.join(map(str, s['characters']))}" if s.get("characters") else ""
-        info.markdown(f"**{s['id'] + 1}. {mmss(s['start'])}–{mmss(s['end'])}** · {s['end'] - s['start']:.1f}초 · {link}{who}")
+        info.markdown(f"**{s['id'] + 1}. {mmss(s['start'])}–{mmss(s['end'])}** · {s['end'] - s['start']:.1f}초")
         info.caption(s["lyrics"] or "(간주)")
         if s.get("description"):
             info.write(s["description"])
             with info.expander("프롬프트"):
-                st.text(f"키프레임: {s['keyframe_prompt']}\n움직임: {s['motion_prompt']}")
+                kf_line = f"키프레임: {p.keyframe_text(s)}\n" if s["id"] == 0 else ""
+                st.text(f"배경: {s.get('background', '-')}\n{kf_line}움직임: {s['motion_prompt']}")
         if qa.get("fallback"):
             info.warning(qa["fallback"])
         if scores:
@@ -270,13 +271,15 @@ for s in scenes:
                     v = qa.get("vlm", {}).get(c)
                     vlm = f" · VLM {'통과' if v['ok'] else '미달'}: {v['reason']}" if v else ""
                     st.text(f"{c}: 유사도 {sc['dino']} · 깜빡임 {sc['flicker']}{vlm}")
-        if (d / "keyframe.png").exists():
-            kf.image(str(d / "keyframe.png"))
+        if start.exists():
+            kf.image(str(start), caption="첫 장면 키프레임" if s["id"] == 0 else "시작 프레임 (앞 씬의 마지막)")
         if (d / "clip.mp4").exists():
-            clip.video(str(d / "clip.mp4"))
-        if any(f.name != "keyframe.png" for f in d.glob("*")):
-            info.button("영상 다시", key=f"redo_{s['id']}", on_click=p.reset_scene, args=(proj, s["id"]),
-                        disabled=running)
-        if s["link"] == "cut" and (d / "keyframe.png").exists():
-            info.button("키프레임부터 다시", key=f"redo_kf_{s['id']}", on_click=p.reset_scene,
-                        args=(proj, s["id"]), kwargs={"keyframe": True}, disabled=running)
+            clip.video(str(d / "clip.mp4"), muted=True)  # 클립에는 소리가 없다. 소리는 완성 영상의 원곡만
+        if any(f.name not in ("keyframe.png", "start.png") for f in d.glob("*")):
+            info.button("영상 다시 (이 씬부터 끝까지)", key=f"redo_{s['id']}", on_click=p.reset_scene,
+                        args=(proj, s["id"]), disabled=running or editing,
+                        help="뒤 씬은 모두 이 씬의 마지막 프레임에서 이어지므로 함께 다시 만듭니다")
+        if s["id"] == 0 and start.exists():
+            info.button("키프레임부터 다시", key="redo_kf_0", on_click=p.reset_scene, args=(proj, 0),
+                        kwargs={"keyframe": True}, disabled=running or editing,
+                        help="첫 장면부터 전부 다시 만듭니다")

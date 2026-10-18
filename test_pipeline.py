@@ -36,9 +36,25 @@ assert p._fill(wf, {"{{SEED}}": 7, "{{PROMPT}}": "a chick"}) == {
     "3": {"inputs": {"seed": 7, "text": "a chick, 2d", "model": ["4", 0]}}
 }
 
-# 등장 캐릭터: LLM이 고른 번호에서 중복·범위 밖은 버리고, 없으면 1번
-assert p.scene_characters({"characters": [3, 2, 3, 9]}, 3) == [2, 3]
-assert p.scene_characters({"characters": []}, 3) == [1]
+# 배경: 캐릭터 설명에서 옮겨 온 흰·단색 배경 표현은 씬 배경으로 바꾸고, 배경 문장을 끝에 붙인다
+kf = p.keyframe_text({"background": "a sunny prehistoric valley.",
+                      "keyframe_prompt": "The puff sits against a plain white background, smiling, with no environment."})
+assert kf == ("The puff sits against a sunny prehistoric valley background, smiling. "
+              "The background is a sunny prehistoric valley, filling the whole frame."), kf
+assert p.keyframe_text({"keyframe_prompt": "x"}) == "x"  # 예전 기획(배경 없음)은 그대로
+
+# 다시 만들기: 그 씬은 시작 이미지만 남기고, 뒤 씬은 모두 앞 씬 마지막 프레임에서 이어지므로 통째로 지운다
+d = Path(tempfile.mkdtemp())
+p._save(d / "manifest.json", {"scenes": [{"id": i} for i in range(3)]})
+for i, names in enumerate([("keyframe.png", "clip.mp4"), ("start.png", "c0_0.mp4", "clip.mp4"), ("start.png", "clip.mp4")]):
+    (d / f"scenes/{i:03d}").mkdir(parents=True)
+    for f in names:
+        (d / f"scenes/{i:03d}/{f}").write_text("x")
+p.reset_scene(d, 1)
+assert [f.name for f in (d / "scenes/001").iterdir()] == ["start.png"] and not (d / "scenes/002").exists()
+assert sorted(f.name for f in (d / "scenes/000").iterdir()) == ["clip.mp4", "keyframe.png"]
+p.reset_scene(d, 0, keyframe=True)
+assert not any((d / "scenes/000").iterdir()) and not (d / "scenes/001").exists()
 
 # 입력 수정: 바뀐 항목에 따라 그 단계부터 다시 하도록 결과를 지우고, 이전 완성 영상은 남긴다
 d = Path(tempfile.mkdtemp())
