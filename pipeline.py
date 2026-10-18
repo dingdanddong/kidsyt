@@ -63,6 +63,14 @@ def _load(path):
     return json.loads(path.read_text()) if path.exists() else None
 
 
+def working(proj, scene=None, stage=None):
+    """지금 만드는 씬과 단계를 current.json에 적는다 (화면의 씬별 진행 표시용). 인자 없이 부르면 지운다."""
+    if scene is None:
+        (proj / "current.json").unlink(missing_ok=True)
+    else:
+        _save(proj / "current.json", {"scene": scene, "stage": stage})
+
+
 def _ffmpeg(*args, cwd=None):
     subprocess.run(["ffmpeg", "-y", "-v", "error", *args], check=True, cwd=cwd)
 
@@ -453,6 +461,7 @@ def keyframes(proj):
     if out.exists():
         return
     out.parent.mkdir(parents=True, exist_ok=True)
+    working(proj, 0, "키프레임 만드는 중")
     try:
         comfy("keyframe.json", ref_image(proj), out, prompt=keyframe_text(s), seed=random.randrange(2**31),
               width=W, height=H)
@@ -611,6 +620,7 @@ def clips(proj):
             for s in ready:
                 d = scene_dir(proj, s["id"])
                 attempt = (_load(d / "qa.json") or {"attempt": 0})["attempt"]
+                working(proj, s["id"], f"영상 만드는 중 (시도 {attempt + 1})")
                 for k in range(SEEDS):
                     out = d / f"c{attempt}_{k}.mp4"
                     if not out.exists():
@@ -623,6 +633,7 @@ def clips(proj):
         _sub("score", proj)
         with llm(VLM_MODEL):
             for s in ready:
+                working(proj, s["id"], "검수 중")
                 judge(proj, s)
 
 
@@ -661,14 +672,18 @@ def run(proj, until=None):
     step("가사 정렬", (proj / "align.json").exists(), lambda: _sub("align", proj))
     step("자막", (proj / "lyrics.ass").exists(), lambda: write_ass(proj))
     step("씬 분할", (proj / "manifest.json").exists(), lambda: split_scenes(proj))
-    step("기획", False, lambda: plan(proj))
-    step("키프레임", False, lambda: keyframes(proj))
-    if until == "keyframes":
-        print("== 키프레임까지 완료. 화면에서 확인 후 전체 실행", flush=True)
-        return
-    step("영상 생성·검수", False, lambda: clips(proj))
-    step("합성", (proj / "final.mp4").exists(), lambda: compose(proj))
-    print("== 완료. 대체 처리된 씬을 확인한 뒤 업로드하세요.", flush=True)
+    try:
+        step("기획", False, lambda: plan(proj))
+        step("키프레임", False, lambda: keyframes(proj))
+        if until == "keyframes":
+            print("== 키프레임까지 완료. 화면에서 확인 후 전체 실행", flush=True)
+            return
+        step("영상 생성·검수", False, lambda: clips(proj))
+        working(proj)
+        step("합성", (proj / "final.mp4").exists(), lambda: compose(proj))
+        print("== 완료. 대체 처리된 씬을 확인한 뒤 업로드하세요.", flush=True)
+    finally:
+        working(proj)
 
 
 def start(proj, until=None):

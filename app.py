@@ -217,8 +217,10 @@ def status():
         st.info("실행 중입니다. 브라우저를 닫아도 계속됩니다.")
     if log:
         st.code("\n".join(log.splitlines()[-15:]), language=None)
-    if running and not now:
-        st.rerun()
+    cur = (proj / "current.json").read_text() if (proj / "current.json").exists() else ""
+    if (running and not now) or (now and cur != st.session_state.get("seen_current", cur)):
+        st.rerun()  # 끝났거나 만드는 씬이 바뀌면 씬 카드의 진행 표시를 다시 그린다
+    st.session_state.seen_current = cur
 
 
 left, mid, right, _ = st.columns([1, 1, 1, 3])
@@ -247,6 +249,17 @@ if final.exists():
     st.warning("아동 콘텐츠입니다. 업로드 전에 끝까지 직접 확인하세요."
                + (f" 특히 대체 처리된 씬: {', '.join(map(str, fallbacks))}" if fallbacks else ""))
 
+# 씬별 진행 표시: 지금 만드는 씬 카드 위에 빙글빙글 도는 모달을 덮는다
+st.markdown("""<style>
+.scene-busy{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;
+justify-content:center;gap:.6rem;background:rgba(255,255,255,.82);border-radius:.5rem;font-weight:600;color:#333}
+.scene-busy i{width:42px;height:42px;border:5px solid #ddd;border-top-color:#ff4b4b;border-radius:50%;
+animation:scene-spin 1s linear infinite}
+@keyframes scene-spin{to{transform:rotate(360deg)}}
+[data-testid="stVerticalBlockBorderWrapper"]:has(> div > .scene-busy){position:relative}
+</style>""", unsafe_allow_html=True)
+current = (p._load(proj / "current.json") or {}) if running else {}
+
 if scenes:
     st.subheader(f"씬 {len(scenes)}개")
 for s in scenes:
@@ -255,6 +268,8 @@ for s in scenes:
     qa = p._load(d / "qa.json") or {}
     scores = p._load(d / "scores.json") or {}
     with st.container(border=True):
+        if current.get("scene") == s["id"]:
+            st.markdown(f'<div class="scene-busy"><i></i>{s["id"] + 1}번 씬 {current["stage"]}</div>', unsafe_allow_html=True)
         info, kf, clip = st.columns([2, 1, 1])
         info.markdown(f"**{s['id'] + 1}. {mmss(s['start'])}–{mmss(s['end'])}** · {s['end'] - s['start']:.1f}초")
         info.caption(s["lyrics"] or "(간주)")
