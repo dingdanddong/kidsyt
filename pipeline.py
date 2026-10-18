@@ -1,0 +1,633 @@
+"""어린이 노래 2D 애니메이션 파이프라인.
+
+보컬 분리(Demucs) → 가사 정렬(WhisperX) → 씬 분할 → 기획(Ollama) → 키프레임(ComfyUI)
+→ 영상 생성(ComfyUI I2V, 씬당 3개) → 검수(DINOv2·깜빡임 + Qwen3-VL) → 합성(FFmpeg).
+
+결과는 projects/<이름>/ 에 파일로 남기고, 이미 있는 파일은 건너뛴다 (중단 후 이어하기).
+메모리: torch를 쓰는 단계(분리, 정렬, 수치 검수)는 별도 프로세스로 돌려 끝나면 반환된다.
+Ollama 모델은 단계가 끝나면 내리고(keep_alive=0), ComfyUI는 /free를 부른다.
+
+실행: python pipeline.py run projects/<이름> [--until keyframes]
+"""
+
+import json
+import math
+import os
+import random
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from io import BytesIO
+from pathlib import Path
+
+import httpx
+import numpy as np
+import ollama
+from PIL import Image
+
+ROOT = Path(__file__).parent
+PROJECTS = ROOT / "projects"
+FONTS = ROOT / "assets/fonts"  # Pretendard (OFL)
+WORKFLOWS = ROOT / "workflows"  # ComfyUI에서 API 형식으로 내보낸 keyframe.json, i2v.json
+COMFY = "http://127.0.0.1:8188"
+COMFY_TIMEOUT_SEC = 3600  # 작업 하나가 이보다 오래 걸리면 멈춘 것으로 본다
+PLAN_MODEL = "qwen3:14b"
+VLM_MODEL = "qwen3-vl:8b"
+DINO_MODEL = "facebook/dinov2-base"
+
+W, H = 1024, 576  # 생성 해상도: 16:9, 32의 배수. Wan 2.2 5B 기본은 1280×704인데, 생성 시간을 줄이려고 낮췄다
+OUT_W, OUT_H = 1920, 1080  # 최종 영상
+FPS = 24
+FRAME_STEP = 4  # 영상 모델의 프레임 수 규칙: Wan 4n+1 (LTX로 바꾸면 8n+1)
+SCENE_MIN, SCENE_MAX = 3.0, 5.0
+SEEDS = 3  # 씬당 후보 수
+
+# 검수 기준값. 샘플 몇 곡을 돌려 화면에 나오는 점수를 보고 정한다.
+DINO_MIN = 0.45  # 캐릭터 원본과 프레임 유사도(가장 낮은 프레임 기준) 이상
+FLICKER_MAX = 4.0  # 프레임 간 변화량 최대치 / 중앙값 이하 (깜빡임·급변)
+VLM_TOP = 2  # 수치 통과 후보 중 VLM에 보낼 개수
+
+
+def _save(path, data):
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=1))
+
+
+def _load(path):
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def _ffmpeg(*args, cwd=None):
+    subprocess.run(["ffmpeg", "-y", "-v", "error", *args], check=True, cwd=cwd)
+
+
+def _sub(stage, proj):
+    """torch를 쓰는 단계는 별도 프로세스로 돌린다. 끝나면 메모리가 운영체제로 돌아간다."""
+    subprocess.run([sys.executable, __file__, stage, str(proj)], check=True)
+
+
+def song(proj):
+    return next(proj.glob("song.*"))
+
+
+def scene_dir(proj, i):
+    return proj / "scenes" / f"{i:03d}"
+
+
+def scene_frames(s):
+    """씬 경계를 전체 타임라인의 프레임 번호로 반올림해서, 씬이 많아도 오디오와 어긋나지 않는다."""
+    return round(s["end"] * FPS) - round(s["start"] * FPS)
+
+
+def gen_frames(n):
+    """영상 모델이 받는 프레임 수(FRAME_STEP·k+1) 중 n 이상인 가장 작은 값."""
+    return FRAME_STEP * math.ceil((n - 1) / FRAME_STEP) + 1
+
+
+# ── 1. 보컬 분리 ─────────────────────────────────────────────────
+
+
+def separate(proj):
+    out = proj / "demucs"
+    subprocess.run(
+        [sys.executable, "-m", "demucs", "--two-stems", "vocals", "-n", "htdemucs", "-o", str(out), str(song(proj))],
+        check=True,
+    )
+    shutil.move(next(out.glob("htdemucs/*/vocals.wav")), proj / "vocals.wav")
+    shutil.rmtree(out)
+
+
+# ── 2. 가사 정렬 ─────────────────────────────────────────────────
+
+
+def lyric_lines(proj):
+    return [line.strip() for line in (proj / "lyrics.txt").read_text().splitlines() if line.strip()]
+
+
+def align(proj):
+    """받아쓰기가 아니라, 가진 가사를 보컬 트랙에 강제 정렬해 글자(음절)마다 시간을 붙인다."""
+    import whisperx
+
+    lines = lyric_lines(proj)
+    audio = whisperx.load_audio(str(proj / "vocals.wav"))
+    duration = len(audio) / whisperx.audio.SAMPLE_RATE
+    model, meta = whisperx.load_align_model("ko", "cpu")
+    # 가사 전체를 한 구간으로 정렬한다. 줄별 대략적인 시간이 없어서다.
+    # ponytail: 3분 곡 약 23초·최대 9GB (길이 제곱으로 늘어남). 5분 넘는 곡에서 메모리가 모자라면 구간을 나눠 정렬
+    res = whisperx.align(
+        [{"start": 0.0, "end": duration, "text": " ".join(lines)}],
+        model, meta, audio, "cpu", return_char_alignments=True,
+    )
+    timed = iter(c for seg in res["segments"] for c in seg["chars"] if c["char"].strip())
+    out, last = [], 0.0
+    for text in lines:
+        chars = []
+        for ch in text:
+            if not ch.strip():
+                chars.append({"char": ch})
+                continue
+            c = next(timed)
+            assert c["char"] == ch, f"정렬 결과의 글자 순서가 가사와 다릅니다: {c['char']!r} != {ch!r}"
+            # 정렬 못 한 글자(숫자·기호 등)는 앞 글자 끝에 붙인다
+            start, end = c.get("start", last), c.get("end", last)
+            chars.append({"char": ch, "start": start, "end": end})
+            last = end
+        timed_chars = [c for c in chars if "start" in c]
+        out.append({"text": text, "start": timed_chars[0]["start"], "end": timed_chars[-1]["end"], "chars": chars})
+    _save(proj / "align.json", {"duration": duration, "lines": out})
+
+
+# ── 자막 (.ass, 음절 단위 노래방 효과) ───────────────────────────
+
+ASS_HEADER = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {OUT_W}
+PlayResY: {OUT_H}
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Lyric,Pretendard-ExtraBold,84,&H0000E5FF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,6,2,2,80,80,70,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+# 폰트 이름은 PostScript 이름으로 쓴다 ("Pretendard ExtraBold"는 libass가 못 찾는다).
+# 노래방 효과: 아직 안 부른 글자는 흰색(Secondary), 부르는 순간 노란색(Primary)으로 채워진다.
+SUB_LEAD_SEC = 0.3  # 부르기 직전에 미리 띄우는 시간
+SUB_HOLD_SEC = 1.0  # 다 부른 뒤 남겨 두는 시간
+
+
+def _ass_time(t):
+    t = max(t, 0)
+    return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
+
+
+def _ass_text(s):
+    return s.replace("\\", "").replace("{", "(").replace("}", ")")
+
+
+def karaoke(line, shown):
+    """{\\k}는 쉬는 시간, {\\kf}는 글자를 채우는 시간(1/100초). 줄 시작 기준 누적값으로 반올림해 오차가 쌓이지 않는다."""
+    def cs(t):
+        return round((t - shown) * 100)
+
+    out, pos = "", 0
+    for c in line["chars"]:
+        if "start" not in c:
+            out += _ass_text(c["char"])
+            continue
+        if cs(c["start"]) > pos:
+            out += f"{{\\k{cs(c['start']) - pos}}}"
+        out += f"{{\\kf{max(cs(c['end']) - cs(c['start']), 1)}}}{_ass_text(c['char'])}"
+        pos = max(cs(c["end"]), pos + 1)
+    return out
+
+
+def write_ass(proj):
+    lines = _load(proj / "align.json")["lines"]
+    events, hidden = [], 0.0
+    for i, line in enumerate(lines):
+        nxt = lines[i + 1]["start"] if i + 1 < len(lines) else math.inf
+        shown = max(line["start"] - SUB_LEAD_SEC, hidden)  # 앞 줄과 겹쳐 두 줄이 동시에 뜨지 않게
+        hidden = max(min(line["end"] + SUB_HOLD_SEC, nxt - SUB_LEAD_SEC), line["end"])
+        events.append(f"Dialogue: 0,{_ass_time(shown)},{_ass_time(hidden)},Lyric,,0,0,0,,{karaoke(line, shown)}")
+    (proj / "lyrics.ass").write_text(ASS_HEADER + "\n".join(events) + "\n")
+
+
+# ── 3. 씬 분할 ───────────────────────────────────────────────────
+
+
+def cut_points(line_starts, beats, end):
+    """SCENE_MIN~SCENE_MAX초 간격의 씬 경계. 가사 줄 시작을 먼저, 없으면 가운데에 가장 가까운 비트를 고른다."""
+    cuts = [0.0]
+    while end - cuts[-1] > SCENE_MAX:
+        t = cuts[-1]
+        lo, hi = t + SCENE_MIN, min(t + SCENE_MAX, end - SCENE_MIN)
+        if lo > hi:  # 남은 길이가 5~6초: 반으로 나눈다
+            cuts.append((t + end) / 2)
+            continue
+        mid = (lo + hi) / 2
+        starts = [x for x in line_starts if lo <= x <= hi]
+        in_beats = [x for x in beats if lo <= x <= hi]
+        cuts.append(starts[0] if starts else min(in_beats, key=lambda x: abs(x - mid)) if in_beats else mid)
+    return cuts + [end]
+
+
+def split_scenes(proj):
+    """manifest.json 뼈대. 노래하는 줄 중간에서 나뉜 씬은 앞 클립의 마지막 프레임에서 이어간다(continue)."""
+    import librosa
+
+    a = _load(proj / "align.json")
+    y, sr = librosa.load(song(proj), sr=22050)
+    _, beats = librosa.beat.beat_track(y=y, sr=sr, units="time")
+    lines = a["lines"]
+    cuts = cut_points([line["start"] for line in lines], list(beats), a["duration"])
+    scenes = []
+    for i, (start, end) in enumerate(zip(cuts, cuts[1:])):
+        mid_line = any(line["start"] < start < line["end"] for line in lines)
+        sung = [line["text"] for line in lines if line["start"] < end and line["end"] > start]
+        scenes.append({
+            "id": i,
+            "start": round(start, 3),
+            "end": round(end, 3),
+            "link": "continue" if i and mid_line else "cut",
+            "lyrics": " / ".join(sung),
+        })
+    _save(proj / "manifest.json", {"scenes": scenes})
+
+
+# ── 4. 기획 (LLM) ────────────────────────────────────────────────
+
+PLAN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "description": {"type": "string"},
+        "keyframe_prompt": {"type": "string"},
+        "motion_prompt": {"type": "string"},
+    },
+    "required": ["description", "keyframe_prompt", "motion_prompt"],
+}
+
+PLAN_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 노래 한 곡을 짧은 씬으로 나눴고, 지금은 그중 한 씬을 기획한다.
+
+주인공 캐릭터: {character}
+
+전체 가사
+{lyrics}
+
+앞 씬: {prev}
+이번 씬: {n}/{total}번째, {dur:.1f}초, {link}
+이번 씬 가사: {scene_lyrics}
+
+필드
+- description: 장면 설명 한국어 한 줄 (사람이 검수할 때 읽는다)
+- keyframe_prompt: 이 씬 첫 장면 이미지 프롬프트, 영어. 주인공의 동작·표정, 배경, 구도. 2D cartoon, flat colors, children's animation style.
+- motion_prompt: 이 씬 {dur:.0f}초 동안의 움직임 프롬프트, 영어. 주인공이 하는 단순한 동작 하나와 카메라 움직임만. 장면 전환·새 인물 등장은 넣지 않는다.
+
+조건
+- 아이에게 무섭거나 위험한 장면은 넣지 않는다.
+- 영어 프롬프트에서 주인공은 종류·생김새를 쓰지 말고 "the character"로만 부른다. 생김새는 참조 이미지가 정한다
+  (씬마다 표현이 달라지면 캐릭터가 바뀐다)."""
+
+
+def plan(proj):
+    """씬마다 프롬프트를 쓴다. 시간 값은 LLM에 출력시키지 않고 코드가 그대로 둔다."""
+    m = _load(proj / "manifest.json")
+    scenes = m["scenes"]
+    character = (proj / "character.txt").read_text().strip()
+    lyrics = "\n".join(lyric_lines(proj))
+    for s in scenes:
+        if s.get("description"):
+            continue
+        prev = scenes[s["id"] - 1].get("description") if s["id"] else None
+        prompt = PLAN_PROMPT.format(
+            character=character,
+            lyrics=lyrics,
+            prev=prev or "없음 (첫 씬)",
+            n=s["id"] + 1,
+            total=len(scenes),
+            dur=s["end"] - s["start"],
+            link="앞 씬의 마지막 장면에서 끊김 없이 이어진다" if s["link"] == "continue" else "새 장면으로 컷 전환",
+            scene_lyrics=s["lyrics"] or "(간주, 가사 없음)",
+        )
+        resp = ollama.chat(
+            model=PLAN_MODEL,
+            messages=[{"role": "user", "content": prompt}],
+            format=PLAN_SCHEMA,
+            options={"num_ctx": 8192, "temperature": 0.7},
+            think=False,
+        )
+        s.update(json.loads(resp.message.content))
+        _save(proj / "manifest.json", m)
+        print(f"기획 {s['id'] + 1}/{len(scenes)}: {s['description']}", flush=True)
+    unload(PLAN_MODEL)
+
+
+def unload(model):
+    """Ollama는 별도 프로세스라 명시적으로 내려야 메모리가 풀린다."""
+    ollama.generate(model=model, keep_alive=0)
+
+
+# ── ComfyUI ──────────────────────────────────────────────────────
+
+
+def _fill(node, values):
+    """워크플로 JSON의 {{PROMPT}} 같은 자리표시자를 채운다. 값 전체가 자리표시자면 숫자도 그대로 넣는다."""
+    if isinstance(node, dict):
+        return {k: _fill(v, values) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_fill(v, values) for v in node]
+    if isinstance(node, str):
+        if node in values:
+            return values[node]
+        for k, v in values.items():
+            node = node.replace(k, str(v))
+    return node
+
+
+def comfy(workflow, image, out, **values):
+    """image를 올리고 워크플로를 실행해 첫 번째 out 확장자 출력 파일을 out에 저장한다."""
+    buf = BytesIO()
+    _on_white(image).save(buf, "PNG")  # LoadImage는 투명도를 버린다. 투명 배경이 검게 나오지 않게 흰 배경에 얹어 올린다
+    up = httpx.post(
+        f"{COMFY}/upload/image",
+        files={"image": (f"kidsyt_{time.time_ns()}.png", buf.getvalue())},
+        data={"overwrite": "true"},
+    ).raise_for_status().json()
+    values = {f"{{{{{k.upper()}}}}}": v for k, v in values.items()}
+    values["{{IMAGE}}"] = up["name"]
+    wf = _fill(json.loads((WORKFLOWS / workflow).read_text()), values)
+    r = httpx.post(f"{COMFY}/prompt", json={"prompt": wf})
+    if r.status_code != 200:
+        raise RuntimeError(f"ComfyUI가 워크플로를 거부했습니다: {r.text[:1000]}")
+    pid = r.json()["prompt_id"]
+    deadline = time.time() + COMFY_TIMEOUT_SEC
+    while not (h := httpx.get(f"{COMFY}/history/{pid}").json().get(pid)):
+        if time.time() > deadline:
+            raise TimeoutError(f"ComfyUI 작업이 {COMFY_TIMEOUT_SEC}초 안에 끝나지 않았습니다.")
+        time.sleep(2)
+    if h["status"]["status_str"] != "success":
+        raise RuntimeError(f"ComfyUI 실행 실패: {json.dumps(h['status']['messages'], ensure_ascii=False)[:1000]}")
+    files = [f for o in h["outputs"].values() for v in o.values() if isinstance(v, list) for f in v if isinstance(f, dict)]
+    f = next((f for f in files if f.get("filename", "").endswith(out.suffix)), None)
+    if not f:
+        raise RuntimeError(f"{workflow} 출력에 {out.suffix} 파일이 없습니다: {files}")
+    params = {k: f.get(k, "") for k in ("filename", "subfolder", "type")}
+    # 받는 도중 중단돼도 반쪽 파일이 완성본으로 보이지 않게 다 받은 뒤 이름을 바꾼다
+    part = out.with_suffix(".part")
+    part.write_bytes(httpx.get(f"{COMFY}/view", params=params, timeout=120).raise_for_status().content)
+    part.rename(out)
+
+
+def comfy_free():
+    httpx.post(f"{COMFY}/free", json={"unload_models": True, "free_memory": True})
+
+
+# ── 5. 키프레임 ──────────────────────────────────────────────────
+
+
+def keyframes(proj):
+    """컷 전환 씬마다 캐릭터 원본을 참조해 시작 이미지를 만든다. continue 씬은 앞 클립의 마지막 프레임을 쓴다."""
+    scenes = _load(proj / "manifest.json")["scenes"]
+    for s in scenes:
+        out = scene_dir(proj, s["id"]) / "keyframe.png"
+        if s["link"] == "cut" and not out.exists():
+            out.parent.mkdir(parents=True, exist_ok=True)
+            comfy("keyframe.json", proj / "character.png", out,
+                  prompt=s["keyframe_prompt"], seed=random.randrange(2**31), width=W, height=H)
+            print(f"키프레임 {s['id'] + 1}/{len(scenes)}", flush=True)
+    comfy_free()
+
+
+# ── 6~7. 영상 생성 + 검수 ────────────────────────────────────────
+
+
+def _frames(video, w=256, h=144):
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(video), "-vf", f"scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        capture_output=True, check=True,
+    ).stdout
+    return np.frombuffer(raw, np.uint8).reshape(-1, h, w, 3)
+
+
+def _on_white(path):
+    """투명 배경 캐릭터 원본은 흰 배경에 얹는다 (그냥 RGB로 바꾸면 검은 배경이 된다)."""
+    img = Image.open(path).convert("RGBA")
+    bg = Image.new("RGBA", img.size, "white")
+    return Image.alpha_composite(bg, img).convert("RGB")
+
+
+def flicker(frames):
+    """프레임 간 변화량의 최대치 / 중앙값. 움직임이 많아도 꾸준하면 낮고, 한 번 확 바뀌면 높다."""
+    gray = frames.mean(-1)
+    diffs = np.abs(np.diff(gray, axis=0)).mean((1, 2))
+    return float(diffs.max() / (np.median(diffs) + 1))
+
+
+def score(proj):
+    """점수가 없는 후보 클립 전부에 수치 지표를 매긴다 (별도 프로세스에서 실행)."""
+    import torch
+    from transformers import AutoImageProcessor, AutoModel
+
+    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    proc = AutoImageProcessor.from_pretrained(DINO_MODEL)
+    model = AutoModel.from_pretrained(DINO_MODEL).to(device).eval()
+
+    def embed(images):
+        with torch.no_grad():
+            out = model(**proc(images=images, return_tensors="pt").to(device)).pooler_output
+        return torch.nn.functional.normalize(out, dim=-1)
+
+    ref = embed([_on_white(proj / "character.png")])
+    for d in sorted((proj / "scenes").iterdir()):
+        path = d / "scores.json"
+        scores = _load(path) or {}
+        for c in sorted(d.glob("c*_*.mp4")):
+            if c.name in scores:
+                continue
+            frames = _frames(c)
+            idx = np.linspace(0, len(frames) - 1, 8).astype(int)
+            sim = (embed([Image.fromarray(frames[i]) for i in idx]) @ ref.T).min().item()
+            scores[c.name] = {"dino": round(sim, 3), "flicker": round(flicker(frames), 2)}
+        _save(path, scores)
+
+
+VLM_SCHEMA = {
+    "type": "object",
+    "properties": {"ok": {"type": "boolean"}, "reason": {"type": "string"}},
+    "required": ["ok", "reason"],
+}
+VLM_PROMPT = """첫 번째 이미지는 캐릭터 원본이고, 나머지 4장은 어린이 애니메이션 클립에서 시간 순서대로 뽑은 프레임이다.
+클립 속 캐릭터의 형태가 무너졌는지 판정하라.
+무너짐: 얼굴이나 몸이 녹거나 뭉개짐, 팔다리·눈·손가락 개수 이상, 원본과 다른 캐릭터로 바뀜, 몸 일부가 갑자기 사라지거나 생김.
+- ok: 무너지지 않았으면 true
+- reason: 판정 이유 한국어 한 줄"""
+
+
+def _jpeg(img):
+    buf = BytesIO()
+    img.save(buf, "JPEG", quality=90)
+    return buf.getvalue()
+
+
+def vlm_check(proj, clip):
+    frames = _frames(clip, 512, 288)
+    idx = np.linspace(0, len(frames) - 1, 4).astype(int)
+    images = [_jpeg(_on_white(proj / "character.png"))] + [_jpeg(Image.fromarray(frames[i])) for i in idx]
+    resp = ollama.chat(
+        model=VLM_MODEL,
+        messages=[{"role": "user", "content": VLM_PROMPT, "images": images}],
+        format=VLM_SCHEMA,
+        options={"temperature": 0},
+    )
+    return json.loads(resp.message.content)
+
+
+def still_clip(keyframe, out, frames):
+    """후보가 모두 미달일 때 대체: 키프레임 정지 이미지에 천천히 줌인. 확대 후 줌해야 떨리지 않는다."""
+    z = f"min(1+0.15*on/{frames},1.15)"
+    vf = (f"scale={W * 4}:{H * 4},zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+          f":d={frames}:s={W}x{H}:fps={FPS}")
+    _ffmpeg("-i", str(keyframe), "-vf", vf, "-frames:v", str(frames), "-c:v", "h264_videotoolbox", "-b:v", "8M",
+            "-pix_fmt", "yuv420p", "-f", "mp4", str(out.with_suffix(".part")))
+    out.with_suffix(".part").rename(out)
+
+
+def judge(proj, s):
+    """수치 기준 통과 후보 중 상위 VLM_TOP개를 VLM에 보내 처음 통과한 것을 고른다.
+    모두 미달이면 시드를 바꿔 한 번 더, 그래도 미달이면 정지 이미지 + 줌으로 대체하고 기록한다."""
+    d = scene_dir(proj, s["id"])
+    qa = _load(d / "qa.json") or {"attempt": 0, "vlm": {}}
+    scores = _load(d / "scores.json")
+    cands = [c for c in sorted(d.glob(f"c{qa['attempt']}_*.mp4"))
+             if scores[c.name]["dino"] >= DINO_MIN and scores[c.name]["flicker"] <= FLICKER_MAX]
+    cands.sort(key=lambda c: -scores[c.name]["dino"])
+    for c in cands[:VLM_TOP]:
+        qa["vlm"][c.name] = vlm_check(proj, c)
+        if qa["vlm"][c.name]["ok"]:
+            shutil.copy(c, d / "clip.part")
+            (d / "clip.part").rename(d / "clip.mp4")
+            qa["selected"] = c.name
+            break
+    else:
+        if qa["attempt"] == 0:
+            qa["attempt"] = 1
+            print(f"씬 {s['id'] + 1}: 후보 {SEEDS}개 모두 미달, 시드를 바꿔 다시 생성", flush=True)
+        else:
+            still_clip(d / "keyframe.png", d / "clip.mp4", gen_frames(scene_frames(s)))
+            qa["fallback"] = f"후보 {SEEDS * 2}개 모두 기준 미달 → 키프레임 + 줌으로 대체"
+            print(f"씬 {s['id'] + 1}: {qa['fallback']}", flush=True)
+    _save(d / "qa.json", qa)
+
+
+def last_frame(video, out):
+    _ffmpeg("-sseof", "-0.5", "-i", str(video), "-update", "1", "-q:v", "1", str(out))
+
+
+def clips(proj):
+    """한 바퀴마다 시작 이미지가 준비된 씬을 모아 후보 생성 → ComfyUI 메모리 반환 → 검수.
+    continue 씬은 앞 씬이 확정된 다음 바퀴에 들어간다. 모델을 씬마다 번갈아 올리지 않으려고 이렇게 묶는다."""
+    scenes = _load(proj / "manifest.json")["scenes"]
+    while todo := [s for s in scenes if not (scene_dir(proj, s["id"]) / "clip.mp4").exists()]:
+        ready = []
+        for s in todo:
+            d = scene_dir(proj, s["id"])
+            prev = scene_dir(proj, s["id"] - 1) / "clip.mp4"
+            if s["link"] == "continue" and not (d / "keyframe.png").exists() and prev.exists():
+                d.mkdir(parents=True, exist_ok=True)
+                last_frame(prev, d / "keyframe.png")
+            if (d / "keyframe.png").exists():
+                ready.append(s)
+        if not ready:
+            raise RuntimeError("시작 이미지가 있는 씬이 없습니다. 키프레임 단계를 먼저 실행하세요.")
+        for s in ready:
+            d = scene_dir(proj, s["id"])
+            attempt = (_load(d / "qa.json") or {"attempt": 0})["attempt"]
+            for k in range(SEEDS):
+                out = d / f"c{attempt}_{k}.mp4"
+                if not out.exists():
+                    comfy("i2v.json", d / "keyframe.png", out, prompt=s["motion_prompt"], seed=random.randrange(2**31),
+                          width=W, height=H, frames=gen_frames(scene_frames(s)), fps=FPS)
+            print(f"영상 생성 씬 {s['id'] + 1}/{len(scenes)} (시도 {attempt + 1})", flush=True)
+        comfy_free()
+        _sub("score", proj)
+        for s in ready:
+            judge(proj, s)
+        unload(VLM_MODEL)
+
+
+# ── 8. 합성 ──────────────────────────────────────────────────────
+
+
+def compose(proj):
+    """선정 클립을 씬 길이(프레임 단위)로 잘라 잇고, 원곡 오디오와 노래방 자막을 합친다."""
+    scenes = _load(proj / "manifest.json")["scenes"]
+    inputs, parts = [], []
+    for i, s in enumerate(scenes):
+        inputs += ["-i", f"scenes/{i:03d}/clip.mp4"]
+        n = scene_frames(s)
+        # 모델이 프레임을 덜 만들었으면 마지막 프레임을 늘려서라도 길이를 맞춘다
+        parts.append(f"[{i}:v]fps={FPS},tpad=stop_mode=clone:stop={n},trim=end_frame={n},setpts=PTS-STARTPTS,"
+                     f"scale={OUT_W}:{OUT_H}:flags=lanczos,setsar=1[v{i}]")
+    chain = "".join(f"[v{i}]" for i in range(len(scenes)))
+    fonts = os.path.relpath(FONTS, proj)
+    graph = ";".join(parts) + f";{chain}concat=n={len(scenes)}:v=1:a=0,ass=lyrics.ass:fontsdir={fonts}[out]"
+    _ffmpeg(*inputs, "-i", song(proj).name, "-filter_complex", graph, "-map", "[out]", "-map", f"{len(scenes)}:a",
+            "-c:v", "h264_videotoolbox", "-b:v", "12M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+            "-shortest", "final.tmp.mp4", cwd=proj)
+    (proj / "final.tmp.mp4").rename(proj / "final.mp4")
+
+
+# ── 실행 ─────────────────────────────────────────────────────────
+
+
+def run(proj, until=None):
+    def step(name, done, fn):
+        if not done:
+            print(f"== {name}", flush=True)
+            fn()
+
+    step("보컬 분리", (proj / "vocals.wav").exists(), lambda: separate(proj))
+    step("가사 정렬", (proj / "align.json").exists(), lambda: _sub("align", proj))
+    step("자막", (proj / "lyrics.ass").exists(), lambda: write_ass(proj))
+    step("씬 분할", (proj / "manifest.json").exists(), lambda: split_scenes(proj))
+    step("기획", False, lambda: plan(proj))
+    step("키프레임", False, lambda: keyframes(proj))
+    if until == "keyframes":
+        print("== 키프레임까지 완료. 화면에서 확인 후 전체 실행", flush=True)
+        return
+    step("영상 생성·검수", False, lambda: clips(proj))
+    step("합성", (proj / "final.mp4").exists(), lambda: compose(proj))
+    print("== 완료. 대체 처리된 씬을 확인한 뒤 업로드하세요.", flush=True)
+
+
+def start(proj, until=None):
+    """화면을 닫거나 Streamlit이 재시작돼도 끝까지 돌도록 새 세션으로 띄운다. caffeinate로 잠자기 방지."""
+    cmd = ["/usr/bin/caffeinate", "-i", sys.executable, __file__, "run", str(proj)] + (["--until", until] if until else [])
+    with open(proj / "run.log", "a") as log:
+        p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, cwd=ROOT)
+    (proj / "run.pid").write_text(str(p.pid))
+
+
+def running(proj):
+    try:
+        pid = int((proj / "run.pid").read_text())
+    except FileNotFoundError:
+        return False
+    try:
+        if os.waitpid(pid, os.WNOHANG)[0]:  # 끝난 자식 프로세스를 정리한다 (안 하면 계속 살아 있는 것처럼 보인다)
+            return False
+    except ChildProcessError:
+        pass
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def stop(proj):
+    os.killpg(int((proj / "run.pid").read_text()), signal.SIGTERM)
+
+
+def reset_scene(proj, i, keyframe=False):
+    """씬 i의 결과를 지운다. 뒤에 이어지는(continue) 씬은 시작 이미지가 바뀌므로 함께 지운다."""
+    scenes = _load(proj / "manifest.json")["scenes"]
+    d = scene_dir(proj, i)
+    for f in d.glob("*"):
+        if keyframe or f.name != "keyframe.png":
+            f.unlink()
+    while i + 1 < len(scenes) and scenes[i + 1]["link"] == "continue":
+        i += 1
+        shutil.rmtree(scene_dir(proj, i), ignore_errors=True)
+    (proj / "final.mp4").unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    cmd, proj = sys.argv[1], Path(sys.argv[2])
+    if cmd == "run":
+        run(proj, sys.argv[4] if sys.argv[3:4] == ["--until"] else None)
+    else:
+        {"align": align, "score": score}[cmd](proj)

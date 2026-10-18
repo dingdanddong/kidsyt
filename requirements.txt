@@ -1,0 +1,6 @@
+streamlit
+ollama
+imageio-ffmpeg
+demucs
+whisperx
+librosa

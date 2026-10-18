@@ -1,0 +1,7 @@
+[server]
+port = 8502  # 8501은 shorts 앱이 쓴다
+address = "127.0.0.1"  # 이 Mac에서만 열고, 휴대폰은 tailscale serve로 들어온다
+headless = true
+
+[browser]
+gatherUsageStats = false
