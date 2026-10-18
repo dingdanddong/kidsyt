@@ -212,7 +212,9 @@ st.header(project)
 def status():
     """3초마다 실행 로그를 보여준다. 실행이 끝나면 화면 전체를 다시 그려 결과를 띄운다."""
     now = p.running(proj)
-    log = (proj / "run.log").read_text() if (proj / "run.log").exists() else ""
+    lines = (proj / "run.log").read_text().splitlines() if (proj / "run.log").exists() else []
+    starts = [i for i, l in enumerate(lines) if l in p.RUN_START]
+    log = "\n".join(lines[starts[-1]:] if starts else lines)  # 이번 실행 로그만 (파일 전체는 서버에 그대로 남는다)
     if now:
         st.info("실행 중입니다. 브라우저를 닫아도 계속됩니다.")
     if log:

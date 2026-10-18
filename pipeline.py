@@ -63,6 +63,9 @@ def _load(path):
     return json.loads(path.read_text()) if path.exists() else None
 
 
+RUN_START = ("== 전체 실행합니다", "== 키프레임까지 실행합니다")  # 화면 로그는 마지막으로 이 줄이 나온 곳부터 보여준다
+
+
 def working(proj, scene=None, stage=None):
     """지금 만드는 씬과 단계를 current.json에 적는다 (화면의 씬별 진행 표시용). 인자 없이 부르면 지운다."""
     if scene is None:
@@ -691,8 +694,8 @@ def start(proj, until=None):
     cmd = ["/usr/bin/caffeinate", "-i", sys.executable, __file__, "run", str(proj)] + (["--until", until] if until else [])
     if running(proj):
         return
-    with open(proj / "run.log", "w") as log:  # 이전 실행 기록은 지우고 이번 실행만 보여준다
-        log.write("== 키프레임까지 실행합니다\n" if until == "keyframes" else "== 전체 실행합니다\n")
+    with open(proj / "run.log", "a") as log:  # 서버 로그는 지우지 않는다. 화면은 마지막 시작 줄부터만 보여준다
+        log.write(RUN_START[until == "keyframes"] + "\n")
         log.flush()
         subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, cwd=ROOT)
 
