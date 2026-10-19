@@ -49,7 +49,7 @@ def fake_score(f):
 p.comfy, p.comfy_free = fake_comfy, lambda: None
 lib.make_images("뽀삐", score=fake_score)
 n = len(lib.spec()["items"])
-assert n == 15 and len(calls) == 1 + 6 + (n - 2), calls
+assert n == 14 and len(calls) == 1 + 6 + (n - 2), calls
 assert calls[:3] == ["01_a0.png", "02_a0.png", "02_a1.png"]
 imgs = {i["no"]: i for i in lib.images("뽀삐")}
 assert imgs["01"]["state"] == "ok" and imgs["02"]["state"] == "low" and imgs["02"]["sim"] == 0.75
@@ -57,14 +57,27 @@ assert lib.low_count("뽀삐") == 1 and Image.open(tmp / "library/뽀삐/trainin
 lib.make_images("뽀삐", score=fake_score)  # 다 만든 뒤에는 다시 만들지 않는다
 assert len(calls) == 1 + 6 + (n - 2)
 
+# 목록이 바뀌어 번호의 항목이 달라지면: 예전 이미지는 없는 것으로 보고, 예전 시도를 지우고 새로 만든다
+d = lib.train_dir("뽀삐")
+picked = p._load(d / "picked.json")
+picked["03"]["name"] = "3/4 오른쪽"  # 예전 목록의 03번
+p._save(d / "picked.json", picked)
+(d / "03_a1.png").write_text("old")
+(d / "15.png").write_text("old")  # 예전 목록에만 있던 번호
+assert {i["no"]: i for i in lib.images("뽀삐")}["03"]["state"] == "missing"
+calls.clear()
+lib.make_images("뽀삐", score=fake_score)
+assert calls == ["03_a0.png"] and not (d / "03_a1.png").exists()
+assert {i["no"]: i for i in lib.images("뽀삐")}["03"]["state"] == "ok"
+
 # 직접 올리기: 그 번호를 바꾸고 유사도는 재지 않는다
 lib.reupload("뽀삐", "02", tmp / "pup.png")
 assert {i["no"]: i for i in lib.images("뽀삐")}["02"]["state"] == "uploaded" and lib.low_count("뽀삐") == 0
 
-# 노트북: 이 캐릭터의 이름·트리거 단어와 현재 프롬프트의 설명 글 15개
+# 노트북: 이 캐릭터의 이름·트리거 단어와 현재 프롬프트의 설명 글 14개
 src = "".join("".join(c["source"]) for c in lib.notebook("뽀삐")["cells"])
 assert f'NAME = "{cid}"' in src and f'TRIGGER = "{lib.trigger("뽀삐")}"' in src
-assert '"15": "greeting' in src and '"16":' not in src
+assert '"14": "greeting' in src and '"15":' not in src
 
 
 # Kaggle 학습: 데이터셋 올리기 → 노트북 올리기 → 상태 확인 → 결과 LoRA를 ComfyUI에 넣기
@@ -117,7 +130,7 @@ class FakeApi:
 
 api = FakeApi([Status.QUEUED, Status.RUNNING, Status.COMPLETE])
 lib.train("뽀삐", api=api, sleep=lambda s: None)
-assert api.log[0] == ("new", ["00.png", *[f"{i:02d}.png" for i in range(1, 16)], "dataset-metadata.json"], False)
+assert api.log[0] == ("new", ["00.png", *[f"{i:02d}.png" for i in range(1, 15)], "dataset-metadata.json"], False)
 assert api.log[1] == ("push", f"me/kidsyt-train-{cid}", [f"me/kidsyt-{cid}"], True, True, "NvidiaTeslaT4")
 info = lib.lora("뽀삐")
 assert info["state"] == "done" and info["file"] == lib.lora_file("뽀삐") and info["url"] == "https://kaggle.com/x"

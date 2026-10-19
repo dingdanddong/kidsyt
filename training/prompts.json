@@ -11,96 +11,89 @@
   {
    "no": "02",
    "group": "각도",
-   "name": "3/4 왼쪽",
-   "prompt": "Three-quarter view facing left, standing, neutral expression, full body, plain white background.",
-   "caption": "three-quarter view facing left, standing, neutral expression, full body, white background"
-  },
-  {
-   "no": "03",
-   "group": "각도",
-   "name": "3/4 오른쪽",
-   "prompt": "Three-quarter view facing right, standing, neutral expression, full body, plain white background.",
-   "caption": "three-quarter view facing right, standing, neutral expression, full body, white background"
-  },
-  {
-   "no": "04",
-   "group": "각도",
    "name": "옆 (왼쪽 보기)",
    "prompt": "Side view, profile facing left, standing, full body, plain white background.",
    "caption": "side view facing left, standing, full body, white background"
   },
   {
-   "no": "05",
+   "no": "03",
    "group": "각도",
    "name": "옆 (오른쪽 보기)",
    "prompt": "Side view, profile facing right, standing, full body, plain white background.",
    "caption": "side view facing right, standing, full body, white background"
   },
   {
-   "no": "06",
+   "no": "04",
    "group": "각도",
    "name": "뒤",
    "prompt": "Back view, seen from behind, standing, full body, plain white background.",
    "caption": "back view, standing, full body, white background"
   },
   {
-   "no": "07",
-   "group": "각도",
-   "name": "위에서",
-   "prompt": "Seen slightly from above, looking up at the viewer, full body, plain white background.",
-   "caption": "high angle view from above, looking up, full body, white background"
+   "no": "05",
+   "group": "표정",
+   "name": "얼굴 클로즈업",
+   "prompt": "Close-up of the face, front view, calm neutral expression, plain white background.",
+   "caption": "close-up of the face, front view, neutral expression, white background"
   },
   {
-   "no": "08",
-   "group": "각도",
-   "name": "아래에서",
-   "prompt": "Seen slightly from below, standing proudly, full body, plain white background.",
-   "caption": "low angle view from below, standing proudly, full body, white background"
-  },
-  {
-   "no": "09",
+   "no": "06",
    "group": "표정",
    "name": "웃음",
    "prompt": "Close-up of the face and upper body, three-quarter view, laughing with mouth wide open, eyes closed happily, plain white background.",
    "caption": "close-up, three-quarter view, laughing with open mouth, eyes closed, white background"
   },
   {
-   "no": "10",
+   "no": "07",
    "group": "표정",
    "name": "놀람",
    "prompt": "Close-up of the face and upper body, front view, surprised expression, wide eyes and small open mouth, plain white background.",
    "caption": "close-up, front view, surprised expression, wide eyes, white background"
   },
   {
-   "no": "11",
+   "no": "08",
    "group": "표정",
    "name": "슬픔",
    "prompt": "Close-up of the face and upper body, front view, a little sad expression with droopy eyes, plain white background.",
    "caption": "close-up, front view, sad expression, white background"
   },
   {
-   "no": "12",
+   "no": "09",
+   "group": "표정",
+   "name": "화남",
+   "prompt": "Close-up of the face and upper body, front view, angry expression with frowning eyebrows and puffed cheeks, plain white background.",
+   "caption": "close-up, front view, angry expression, frowning, white background"
+  },
+  {
+   "no": "10",
    "group": "동작",
    "name": "점프",
    "prompt": "Jumping happily in the air, three-quarter view, full body, plain white background.",
    "caption": "jumping, three-quarter view, happy, full body, white background"
   },
   {
-   "no": "13",
+   "no": "11",
    "group": "동작",
    "name": "걷기",
    "prompt": "Walking to the right, side view, full body, plain white background.",
    "caption": "walking, side view facing right, full body, white background"
   },
   {
-   "no": "14",
+   "no": "12",
+   "group": "동작",
+   "name": "달리기",
+   "prompt": "Running fast to the left, side view, full body, plain white background.",
+   "caption": "running, side view facing left, full body, white background"
+  },
+  {
+   "no": "13",
    "group": "동작",
    "name": "앉기",
    "prompt": "Sitting on the ground, front view, relaxed, full body, plain white background.",
    "caption": "sitting, front view, relaxed, full body, white background"
   },
   {
-   "no": "15",
+   "no": "14",
    "group": "동작",
    "name": "인사",
    "prompt": "Saying hello with a cheerful gesture using only body parts it already has, front view, full body, plain white background.",

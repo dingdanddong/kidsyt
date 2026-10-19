@@ -3,7 +3,7 @@
 library/<이름>/
   meta.json      {"id": 영문 고유 id, "desc": 설명}. id로 Kaggle 이름·트리거 단어·LoRA 파일 이름을 만든다
   image.png      캐릭터 원본
-  training/      학습 이미지: 00.png(원본), 01~15.png(고른 것), <번호>_a<시도>.png(생성 시도), picked.json
+  training/      학습 이미지: 00.png(원본), <번호>.png(고른 것), <번호>_a<시도>.png(생성 시도), picked.json
   lora.json      Kaggle 학습 상태 {"state", "kernel", "url", "file", "trigger", "message", ...}
   job.log        학습 이미지 생성·학습 작업 기록 (화면에 보여준다)
 
@@ -116,14 +116,20 @@ def _scorer(ref):
 
 def make_images(name, score=None):
     """학습 이미지를 만든다. 번호마다 1장 만들어 원본과 유사도를 재고, SIM_MIN 미만이면 RETRIES번까지 다시 만든다.
-    가장 나은 시도를 <번호>.png로 둔다. 이미 고른 번호(직접 올린 것 포함)는 건너뛴다. score: 시험용 대체 점수 함수."""
+    가장 나은 시도를 <번호>.png로 둔다. 이미 고른 번호(직접 올린 것 포함)는 건너뛴다. score: 시험용 대체 점수 함수.
+    prompts.json이 바뀌어 번호의 항목이 달라졌으면 그 번호의 예전 시도는 지우고 새로 만든다."""
     d, sp = train_dir(name), spec()
     d.mkdir(parents=True, exist_ok=True)
     ref = p._on_white(char_dir(name) / "image.png")
     ref.save(d / "00.png")  # 원본도 학습에 넣는다
     picked = p._load(d / "picked.json") or {}
     scores = p._load(d / "scores.json") or {}
-    todo = [it for it in sp["items"] if it["no"] not in picked]
+    todo = [it for it in sp["items"] if picked.get(it["no"], {}).get("name") != it["name"]]
+    for it in todo:  # 예전 항목으로 만든 시도·점수가 새 항목에 섞이지 않게
+        for f in d.glob(f"{it['no']}_a*.png"):
+            f.unlink()
+        scores = {f: v for f, v in scores.items() if not f.startswith(f"{it['no']}_a")}
+        picked.pop(it["no"], None)
     score = score or _scorer(ref)
     try:
         for n, it in enumerate(todo, 1):
@@ -141,7 +147,7 @@ def make_images(name, score=None):
                 if ok:
                     break
             shutil.copy(d / best, d / f"{no}.png")
-            picked[no] = {"from": best, "sim": scores[best], "ok": ok}
+            picked[no] = {"name": it["name"], "from": best, "sim": scores[best], "ok": ok}
             p._save(d / "picked.json", picked)
             mark = "" if ok else f" ⚠ {1 + RETRIES}번 모두 {SIM_MIN} 미만"
             print(f"학습 이미지 {n}/{len(todo)}: {no} {it['name']} · 유사도 {scores[best]}{mark}", flush=True)
@@ -157,17 +163,20 @@ def reupload(name, no, file):
     d.mkdir(parents=True, exist_ok=True)
     p._on_white(file).save(d / f"{no}.png")
     picked = p._load(d / "picked.json") or {}
-    picked[no] = {"uploaded": True}
+    picked[no] = {"name": next(it["name"] for it in spec()["items"] if it["no"] == no), "uploaded": True}
     p._save(d / "picked.json", picked)
 
 
 def images(name):
-    """번호마다 {"no", "name", "path", "sim", "state"}. state: ok, low(기준 미달), uploaded(직접 올림), missing."""
+    """번호마다 {"no", "name", "path", "sim", "state"}. state: ok, low(기준 미달), uploaded(직접 올림), missing.
+    다른 항목으로 만든 이미지(prompts.json이 바뀌기 전)는 missing으로 본다."""
     d = train_dir(name)
     picked = p._load(d / "picked.json") or {}
     out = []
     for it in spec()["items"]:
         info, f = picked.get(it["no"]), d / f"{it['no']}.png"
+        if info and info.get("name") != it["name"]:
+            info = None
         state = ("missing" if not info or not f.exists() else "uploaded" if info.get("uploaded")
                  else "ok" if info["ok"] else "low")
         out.append({"no": it["no"], "name": it["name"], "path": f, "sim": (info or {}).get("sim"), "state": state})
@@ -220,8 +229,9 @@ def _upload(api, name, user, work):
     data = work / "data"
     shutil.rmtree(data, ignore_errors=True)
     data.mkdir(parents=True)
-    for f in sorted(train_dir(name).glob("[0-9][0-9].png")):
-        shutil.copy(f, data / f.name)
+    shutil.copy(train_dir(name) / "00.png", data / "00.png")
+    for it in images(name):  # 지금 목록의 이미지만 (예전 목록에서 남은 번호 파일은 올리지 않는다)
+        shutil.copy(it["path"], data / it["path"].name)
     p._save(data / "dataset-metadata.json", {"title": f"kidsyt {cid}", "id": ds, "licenses": [{"name": "CC0-1.0"}]})
     try:
         api.dataset_status(ds)

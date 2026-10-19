@@ -1,6 +1,6 @@
 # 캐릭터 학습 이미지 프롬프트
 
-캐릭터 그림 한 장(원본)으로 학습 이미지 15장을 만드는 프롬프트. 어떤 캐릭터든 그대로 쓴다. 원본은 `prompts.json`.
+캐릭터 그림 한 장(원본)으로 학습 이미지 14장을 만드는 프롬프트. 어떤 캐릭터든 그대로 쓴다. 원본은 `prompts.json`.
 
 앱의 **캐릭터** 화면에서 **학습 이미지 생성**을 누르면 이 프롬프트로 자동으로 만든다.
 원본과의 유사도가 0.8 미만이면 최대 5번 다시 만들고, 그래도 미달이면 빨간색으로 표시한다.
@@ -23,102 +23,95 @@ Draw the same character as in the reference image. Keep its design exactly the s
 ```
 설명 글: `front view, standing, neutral expression, full body, white background`
 
-### 02. 3/4 왼쪽
-
-```
-Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Three-quarter view facing left, standing, neutral expression, full body, plain white background.
-```
-설명 글: `three-quarter view facing left, standing, neutral expression, full body, white background`
-
-### 03. 3/4 오른쪽
-
-```
-Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Three-quarter view facing right, standing, neutral expression, full body, plain white background.
-```
-설명 글: `three-quarter view facing right, standing, neutral expression, full body, white background`
-
-### 04. 옆 (왼쪽 보기)
+### 02. 옆 (왼쪽 보기)
 
 ```
 Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Side view, profile facing left, standing, full body, plain white background.
 ```
 설명 글: `side view facing left, standing, full body, white background`
 
-### 05. 옆 (오른쪽 보기)
+### 03. 옆 (오른쪽 보기)
 
 ```
 Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Side view, profile facing right, standing, full body, plain white background.
 ```
 설명 글: `side view facing right, standing, full body, white background`
 
-### 06. 뒤
+### 04. 뒤
 
 ```
 Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Back view, seen from behind, standing, full body, plain white background.
 ```
 설명 글: `back view, standing, full body, white background`
 
-### 07. 위에서
-
-```
-Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Seen slightly from above, looking up at the viewer, full body, plain white background.
-```
-설명 글: `high angle view from above, looking up, full body, white background`
-
-### 08. 아래에서
-
-```
-Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Seen slightly from below, standing proudly, full body, plain white background.
-```
-설명 글: `low angle view from below, standing proudly, full body, white background`
-
 ## 표정
 
-### 09. 웃음
+### 05. 얼굴 클로즈업
+
+```
+Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Close-up of the face, front view, calm neutral expression, plain white background.
+```
+설명 글: `close-up of the face, front view, neutral expression, white background`
+
+### 06. 웃음
 
 ```
 Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Close-up of the face and upper body, three-quarter view, laughing with mouth wide open, eyes closed happily, plain white background.
 ```
 설명 글: `close-up, three-quarter view, laughing with open mouth, eyes closed, white background`
 
-### 10. 놀람
+### 07. 놀람
 
 ```
 Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Close-up of the face and upper body, front view, surprised expression, wide eyes and small open mouth, plain white background.
 ```
 설명 글: `close-up, front view, surprised expression, wide eyes, white background`
 
-### 11. 슬픔
+### 08. 슬픔
 
 ```
 Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Close-up of the face and upper body, front view, a little sad expression with droopy eyes, plain white background.
 ```
 설명 글: `close-up, front view, sad expression, white background`
 
+### 09. 화남
+
+```
+Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Close-up of the face and upper body, front view, angry expression with frowning eyebrows and puffed cheeks, plain white background.
+```
+설명 글: `close-up, front view, angry expression, frowning, white background`
+
 ## 동작
 
-### 12. 점프
+### 10. 점프
 
 ```
 Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Jumping happily in the air, three-quarter view, full body, plain white background.
 ```
 설명 글: `jumping, three-quarter view, happy, full body, white background`
 
-### 13. 걷기
+### 11. 걷기
 
 ```
 Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Walking to the right, side view, full body, plain white background.
 ```
 설명 글: `walking, side view facing right, full body, white background`
 
-### 14. 앉기
+### 12. 달리기
+
+```
+Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Running fast to the left, side view, full body, plain white background.
+```
+설명 글: `running, side view facing left, full body, white background`
+
+### 13. 앉기
 
 ```
 Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Sitting on the ground, front view, relaxed, full body, plain white background.
 ```
 설명 글: `sitting, front view, relaxed, full body, white background`
 
-### 15. 인사
+### 14. 인사
 
 ```
 Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Saying hello with a cheerful gesture using only body parts it already has, front view, full body, plain white background.
