@@ -98,25 +98,29 @@ def render():
 
     st.subheader(f"학습 이미지 {len(imgs) - missing}/{len(imgs)}")
     current = (p._load(d / "current.json") or {}) if running else {}
-    cols = st.columns(4)
-    cols[0].image(str(lib.train_dir(name) / "00.png") if (lib.train_dir(name) / "00.png").exists() else str(d / "image.png"),
-                  caption="00 원본")
+    # 번호 순서대로 한 줄에 4장씩. 줄마다 칸을 새로 나눠야 높이가 다른 칸이 섞여도 순서가 흐트러지지 않는다
+    orig = lib.train_dir(name) / "00.png"
+    tiles = [None, *imgs]  # None: 원본
     v = st.session_state.setdefault("upload_v", 0)
-    for i, it in enumerate(imgs, 1):
-        col = cols[i % 4]
-        if it["state"] == "missing":
-            col.caption(f"{it['no']} {it['name']}: " + (":orange[만드는 중…]" if current.get("scene") == it["no"] else "아직 없음"))
-        else:
-            col.image(str(it["path"]), caption=f"{it['no']} {it['name']}")
-            col.markdown({"ok": f"유사도 {it['sim']}", "low": f":red[● 기준 미달 · 유사도 {it['sim']}]",
-                          "uploaded": ":blue[직접 올림 (유사도 검사 안 함)]"}[it["state"]])
-        with col.popover("다시 올리기", disabled=running):
-            f = st.file_uploader(f"{it['no']} {it['name']} 이미지", type=["png", "jpg", "jpeg", "webp"],
-                                 key=f"up_{name}_{it['no']}_{v}")
-            if f:
-                lib.reupload(name, it["no"], f)
-                st.session_state.upload_v = v + 1  # 올린 파일 칸을 비운다 (다시 그려도 같은 파일을 또 저장하지 않게)
-                st.rerun()
+    for row in range(0, len(tiles), 4):
+        for col, it in zip(st.columns(4), tiles[row:row + 4]):
+            if it is None:
+                col.image(str(orig if orig.exists() else d / "image.png"), caption="00 원본")
+                continue
+            if it["state"] == "missing":
+                col.caption(f"{it['no']} {it['name']}: "
+                            + (":orange[만드는 중…]" if current.get("scene") == it["no"] else "아직 없음"))
+            else:
+                col.image(str(it["path"]), caption=f"{it['no']} {it['name']}")
+                col.markdown({"ok": f"유사도 {it['sim']}", "low": f":red[● 기준 미달 · 유사도 {it['sim']}]",
+                              "uploaded": ":blue[직접 올림 (유사도 검사 안 함)]"}[it["state"]])
+            with col.popover("다시 올리기", disabled=running):
+                f = st.file_uploader(f"{it['no']} {it['name']} 이미지", type=["png", "jpg", "jpeg", "webp"],
+                                     key=f"up_{name}_{it['no']}_{v}")
+                if f:
+                    lib.reupload(name, it["no"], f)
+                    st.session_state.upload_v = v + 1  # 올린 파일 칸을 비운다 (다시 그려도 같은 파일을 또 저장하지 않게)
+                    st.rerun()
 
     if (d / "samples").exists():
         st.subheader("학습 중 확인용 그림 (마지막)")
