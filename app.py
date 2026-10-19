@@ -116,7 +116,7 @@ with st.sidebar:
                     st.text_input("설명", desc, disabled=True, key=f"v_desc_{project}_{k}_{ev}")
                     st.button("학습용 그림 만들기", key=f"train_{project}_{k}", width="stretch",
                               disabled=p.running(proj), on_click=p.start, args=(proj,), kwargs={"train": k},
-                              help="이 캐릭터 원본 한 장으로 각도·표정·동작별 그림을 만듭니다 (LoRA 학습용, 약 15~20분)")
+                              help="이 캐릭터 원본 한 장으로 각도·표정·동작별 그림을 만듭니다 (LoRA 학습용, 약 25분)")
             if st.button("수정", width="stretch", disabled=p.running(proj), help="실행 중에는 수정할 수 없습니다"):
                 # 캐릭터 칸마다 번호와 상관없는 id를 붙여, 중간 칸을 지워도 다른 칸의 입력이 섞이지 않게 한다
                 st.session_state.update(editing=project, edit_v=ev + 1, next_slot=len(chars),

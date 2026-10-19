@@ -879,7 +879,7 @@ def compose(proj):
 TRAIN_PROMPTS = ROOT / "training/prompts.json"
 TRAIN_W, TRAIN_H = 1024, 1024  # 학습 그림은 긴 변 1024 이상 (BFL 권장)
 TRAIN_CANDIDATES = 3  # 번호마다 후보 수
-TRAIN_SIM_MIN = 0.6  # 원본과 유사도가 이보다 낮으면 화면에 '확인 필요'로 표시 (임시값)
+TRAIN_SIM_MIN = 0.7  # 원본과 유사도가 이보다 낮으면 화면에 '확인 필요'로 표시. 시험: 틀어진 그림 0.57~0.65, 괜찮은 그림 0.84 이상
 TRAIN_SIM_COPY = 0.97  # 이보다 높으면 프롬프트를 무시하고 원본을 거의 그대로 낸 것으로 보고 고르지 않는다 (임시값)
 
 
@@ -932,7 +932,7 @@ def train_images(proj, k):
 def train_score(proj):
     """학습용 그림 후보마다 캐릭터 원본(00.png)과의 DINOv2 유사도를 매긴다 (별도 프로세스에서 실행)."""
     embed = _dino()
-    for d in sorted((proj / "training").iterdir()):
+    for d in sorted(f.parent for f in (proj / "training").glob("*/00.png")):
         path = d / "scores.json"
         scores = _load(path) or {}
         new = [c for c in sorted(d.glob("*_c*.png")) if c.name not in scores]
