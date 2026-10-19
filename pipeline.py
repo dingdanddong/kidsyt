@@ -1,7 +1,7 @@
 """어린이 노래 2D 애니메이션 파이프라인.
 
-보컬 분리(Demucs) → 가사 정렬(WhisperX) → 씬 분할 → 기획(Ollama) → 키프레임(ComfyUI)
-→ 영상 생성(ComfyUI I2V, 씬당 3개) → 검수(DINOv2·깜빡임 + Qwen3-VL) → 합성(FFmpeg).
+보컬 분리(Demucs) → 가사 정렬(WhisperX) → 씬 분할 → 기획(Ollama: 곡 전체 콘티 → 씬별 프롬프트)
+→ 키프레임(ComfyUI, 새 컷마다) → 영상 생성(ComfyUI I2V, 씬당 3개) → 검수(DINOv2·깜빡임 + Qwen3-VL) → 합성(FFmpeg).
 
 결과는 projects/<이름>/ 에 파일로 남기고, 이미 있는 파일은 건너뛴다 (중단 후 이어하기).
 메모리: torch를 쓰는 단계(분리, 정렬, 수치 검수)는 별도 프로세스로 돌려 끝나면 반환된다.
@@ -47,6 +47,8 @@ FPS = 24
 FRAME_STEP = 4  # 영상 모델의 프레임 수 규칙: Wan 4n+1 (LTX로 바꾸면 8n+1)
 SCENE_MIN, SCENE_MAX = 3.0, 5.0
 SEEDS = 3  # 씬당 후보 수
+SHOT_MAX = 3  # 한 컷에서 앞 씬의 마지막 프레임으로 이어 붙이는 최대 씬 수. 넘으면 새 키프레임으로 다시 시작해 변형이 쌓이지 않게 한다
+LOCATION_REF = True  # 같은 장소가 앞 컷에 나왔으면 그 키프레임을 배경 참조로 함께 넣는다. 캐릭터가 겹쳐 그려지면 False로
 CLIP_SEC = 85  # 클립 하나 생성 시간 실측 (M5 Max, FastWan 4스텝, 1024×576). 화면의 예상 시간 안내용
 
 # 검수 기준값. 샘플 몇 곡을 돌려 화면에 나오는 점수를 보고 정한다.
@@ -248,51 +250,92 @@ def split_scenes(proj):
 
 
 # ── 4. 기획 (LLM) ────────────────────────────────────────────────
+# 두 번에 나눠 쓴다.
+# ① 콘티 (곡 전체를 한 번에): 캐릭터 영어 이름, 장소 목록, 씬마다 새 컷 여부·장소·등장 캐릭터·장면 설명.
+# ② 씬마다 영상 프롬프트: 콘티 전체를 보고 이번 씬의 키프레임(새 컷만)·움직임 프롬프트를 쓴다.
+# 같은 장소는 콘티의 배경 문장을 글자 그대로 같이 쓰고, 캐릭터는 늘 번호순으로 화면 왼쪽부터 서서 컷이 바뀌어도 자리가 같다.
 
-PLAN_SCHEMA = {
+STORY_SCHEMA = {
     "type": "object",
     "properties": {
-        "description": {"type": "string"},
-        "background": {"type": "string"},
-        "keyframe_prompt": {"type": "string"},
-        "motion_prompt": {"type": "string"},
+        "characters": {"type": "array", "items": {"type": "string"}},
+        "locations": {"type": "array", "items": {"type": "string"}},
+        "scenes": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "scene": {"type": "integer"},
+                    "cut": {"type": "boolean"},
+                    "location": {"type": "integer"},
+                    "characters": {"type": "array", "items": {"type": "integer"}},
+                    "description": {"type": "string"},
+                },
+                "required": ["scene", "cut", "location", "characters", "description"],
+            },
+        },
     },
-    "required": ["description", "background", "keyframe_prompt", "motion_prompt"],
+    "required": ["characters", "locations", "scenes"],
 }
 
-PLAN_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 노래 한 곡을 짧은 씬으로 나눴고, 지금은 그중 한 씬을 기획한다.
-영상은 처음부터 끝까지 한 번도 끊기지 않는 연속 장면이다. 씬마다 앞 씬 영상의 마지막 프레임에서 시작한다.
+STORY_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 노래 한 곡을 {total}개의 짧은 씬(3~5초)으로 나눴다. 곡 전체의 콘티를 짠다.
 
 시나리오 (어떤 내용의 영상인지)
 {scenario}
 
-캐릭터 (모두 첫 장면부터 끝까지 함께 나온다)
+캐릭터 (번호. 설명)
 {characters}
 
-전체 가사
-{lyrics}
-
-앞 씬: {prev}
-이번 씬: {n}/{total}번째, {dur:.1f}초, {link}
-이번 씬 가사: {scene_lyrics}
+씬 (번호. 길이: 가사)
+{scene_list}
 
 필드
-- description: 장면 설명 한국어 한 줄 (사람이 검수할 때 읽는다)
-- background: 배경, 영어. 시나리오·가사에 맞는 구체적인 장소·풍경·시간대 (예: a sunny prehistoric valley with volcanoes,
-  palm trees and a blue sky). 흰 배경, 단색 배경, 배경 없음은 안 된다. 앞 씬과 같은 장소면 같은 배경을 쓴다.
-- keyframe_prompt: 첫 장면 이미지 프롬프트, 영어 (첫 씬에서만 쓰인다). 모든 캐릭터가 배경 속에 함께 있는 모습,
-  캐릭터의 동작·표정, 구도. 2D cartoon, flat colors, children's animation style.
-- motion_prompt: 이 씬 {dur:.0f}초 동안의 움직임 프롬프트, 영어. 앞 장면에서 이어지는 캐릭터의 단순한 동작과 카메라 움직임.
-  장면 전환·컷·새 인물 등장은 넣지 않는다. 다른 장소를 보여주고 싶으면 카메라를 천천히 움직여 보여준다.
-- 프롬프트에서 캐릭터는 짧은 영어 이름(예: the chick, the rabbit)으로만 부르고 색·옷 같은 생김새는 쓰지 않는다.
-  생김새는 참조 이미지가 정한다.
+- characters: 캐릭터마다 짧은 영어 이름 (예: the chick, the rabbit). 위 번호 순서대로 {n_chars}개. 생김새·색은 넣지 않는다.
+- locations: 영상에 나오는 장소의 배경 설명, 영어. 구체적인 장소·풍경·시간대
+  (예: a sunny prehistoric valley with volcanoes, palm trees and a blue sky). 흰 배경, 단색 배경, 배경 없음은 안 된다.
+  장소는 줄거리에 꼭 필요한 만큼만 (보통 1~4개).
+- scenes: 씬마다 하나씩, 1번부터 {total}번까지 빠짐없이.
+  - scene: 씬 번호
+  - cut: 새 컷으로 시작하면 true, 앞 씬 화면에서 끊김 없이 이어지면 false. 1번 씬은 true.
+    가사 구절이 바뀌거나 장소·등장 캐릭터가 바뀔 때 컷을 나눈다. 한 컷은 {shot_max}씬을 넘지 않는다.
+  - location: 장소 번호 (locations의 몇 번째인지, 1부터)
+  - characters: 이 씬에 나오는 캐릭터 번호 목록 (1명 이상). 한 컷 안에서는 바꾸지 않는다.
+  - description: 장면 설명 한국어 한 줄 (사람이 검수할 때 읽는다)
 
 조건
-- 시나리오의 줄거리와 분위기를 따른다.
+- 시나리오의 줄거리와 분위기를 따르고, 장면이 그 씬의 가사 내용과 맞게 한다.
 - 아이에게 무섭거나 위험한 장면은 넣지 않는다.
-- 캐릭터 설명에 있는 배경 표현(흰 배경, 배경 없음 등)은 원본 사진에 대한 설명일 뿐이니 무시한다.
+- 캐릭터 설명에 있는 배경 표현(흰 배경, 배경 없음 등)은 원본 사진에 대한 설명일 뿐이니 무시한다."""
+
+SCENE_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 곡 전체 콘티는 정해졌고, 지금은 그중 한 씬의 영상 프롬프트를 쓴다.
+
+시나리오
+{scenario}
+
+전체 콘티 (번호. [새 컷] 장소 · 등장 캐릭터 · 장면)
+{outline}
+
+이번 씬: {n}/{total}번째, {dur:.1f}초, {link}
+이번 씬 가사: {scene_lyrics}
+장면: {description}
+배경: {background}
+등장 캐릭터 (화면 왼쪽부터): {cast}
+앞 씬 움직임: {prev}
+
+필드
+{fields}
+
+조건
+- 캐릭터는 위 영어 이름으로만 부르고 색·옷 같은 생김새는 쓰지 않는다. 생김새는 참조 이미지가 정한다.
+- 등장 캐릭터 말고 다른 인물·동물은 넣지 않는다.
+- 아이에게 무섭거나 위험한 장면은 넣지 않는다.
 - 동작은 캐릭터 몸에 있는 부위로만 한다. 병아리처럼 팔·손이 없는 캐릭터에게 "arms", "hands"를 쓰면
   영상 모델이 사람 팔을 새로 그려 캐릭터가 바뀐다. 날개를 파닥이기, 깡충 뛰기, 고개 끄덕이기처럼 쓴다."""
+
+KEYFRAME_FIELD = """- keyframe_prompt: 이 컷 첫 장면 이미지 프롬프트, 영어. 등장 캐릭터가 배경 속에 함께 있는 모습,
+  캐릭터의 동작·표정, 구도. 2D cartoon, flat colors, children's animation style."""
+MOTION_FIELD = """- motion_prompt: 이 씬 {dur:.0f}초 동안의 움직임 프롬프트, 영어. {start}
+  캐릭터의 단순한 동작과 카메라 움직임. 컷·장면 전환·새 인물 등장은 넣지 않는다."""
 
 
 def characters(proj):
@@ -301,44 +344,133 @@ def characters(proj):
     return [(f, f.with_suffix(".txt").read_text().strip()) for f in pngs]
 
 
+def is_shot(s):
+    """새 컷의 첫 씬인지. 새 컷은 캐릭터 원본으로 만든 키프레임에서, 나머지는 앞 씬의 마지막 프레임에서 시작한다.
+    예전 기획(콘티 없음)은 첫 씬만 새 컷이다."""
+    return s.get("shot", s["id"] == 0)
+
+
+def cast(s, n_chars):
+    """씬에 나오는 캐릭터 번호 (1부터). 예전 기획은 전원."""
+    return s.get("cast") or list(range(1, n_chars + 1))
+
+
+def layout(names, who):
+    """캐릭터는 늘 번호순으로 화면 왼쪽부터 선다. 컷이 바뀌어도 자리가 같아야 아이가 헷갈리지 않는다 (180도 규칙)."""
+    return "From left to right: " + ", ".join(names[k - 1] for k in who) + "." if len(who) > 1 else ""
+
+
+def fix_story(raw, n_scenes, n_chars):
+    """LLM 콘티를 규칙에 맞게 고쳐 (story, 씬별 값 목록)을 돌려준다. 빠진 씬이 있으면 None (다시 요청한다).
+    새 컷: 첫 씬, 장소나 등장 캐릭터가 바뀌는 씬, 이어진 씬이 SHOT_MAX개가 된 다음 씬.
+    컷 중간에 캐릭터가 새로 들어오면 영상 모델이 참조 없이 지어내 그리므로 등장 캐릭터가 바뀌면 컷을 나눈다."""
+    by_id = {s.get("scene"): s for s in raw.get("scenes", [])}
+    if any(i not in by_id for i in range(1, n_scenes + 1)):
+        return None
+    names = [n.strip() for n in raw.get("characters", []) if n.strip()][:n_chars]
+    names += [f"character {k}" for k in range(len(names) + 1, n_chars + 1)]
+    locs = [x.strip() for x in raw.get("locations", []) if x.strip()] or ["a sunny green meadow with flowers and a blue sky"]
+    out, run = [], 0
+    for i in range(1, n_scenes + 1):
+        s, prev = by_id[i], out[-1] if out else None
+        loc = s.get("location") if 1 <= s.get("location", 0) <= len(locs) else prev["location"] if prev else 1
+        who = (sorted({k for k in s.get("characters", []) if 1 <= k <= n_chars})
+               or (prev["cast"] if prev else list(range(1, n_chars + 1))))
+        shot = not prev or s.get("cut", False) or loc != prev["location"] or who != prev["cast"] or run >= SHOT_MAX
+        run = 1 if shot else run + 1
+        out.append({"shot": bool(shot), "location": loc, "cast": who, "description": s.get("description", "").strip()})
+    return {"characters": names, "locations": locs}, out
+
+
 def plan(proj):
-    """씬마다 프롬프트를 쓴다. 시간 값은 LLM에 출력시키지 않고 코드가 그대로 둔다."""
+    """곡 전체 콘티를 한 번 짜고, 씬마다 영상 프롬프트를 쓴다. 시간 값은 LLM에 출력시키지 않고 코드가 그대로 둔다.
+    예전 방식으로 기획이 끝난 프로젝트(콘티 없음)는 그대로 둔다. 화면의 '기획부터 다시'로 새 방식으로 바꾼다."""
     m = _load(proj / "manifest.json")
     scenes = m["scenes"]
-    ctx = {
-        "scenario": (proj / "scenario.txt").read_text().strip(),
-        "characters": "\n".join(f"{i}. {desc}" for i, (_, desc) in enumerate(characters(proj), 1)),
-        "lyrics": "\n".join(lyric_lines(proj)),
-    }
+    if "story" not in m and all(s.get("motion_prompt") for s in scenes):
+        return
+    chars = characters(proj)
+    scenario = (proj / "scenario.txt").read_text().strip()
     with llm(PLAN_MODEL):
+        if "story" not in m:
+            _plan_story(m, chars, scenario)
+            _save(proj / "manifest.json", m)
+            print(f"콘티: 컷 {sum(s['shot'] for s in scenes)}개, 장소 {len(m['story']['locations'])}개", flush=True)
         for s in scenes:
-            if not s.get("description"):
-                _plan_scene(s, scenes, ctx)
+            if not s.get("motion_prompt"):
+                _plan_scene(s, m, scenario)
                 _save(proj / "manifest.json", m)
                 print(f"기획 {s['id'] + 1}/{len(scenes)}: {s['description']}", flush=True)
 
 
-def _plan_scene(s, scenes, ctx):
-    """한 씬의 장면 설명·배경·키프레임 프롬프트·움직임 프롬프트를 받아 s에 넣는다."""
-    prev = scenes[s["id"] - 1].get("description") if s["id"] else None
-    prompt = PLAN_PROMPT.format(
-        **ctx,
-        prev=prev or "없음 (첫 씬)",
-        n=s["id"] + 1,
-        total=len(scenes),
-        dur=s["end"] - s["start"],
-        link="앞 씬의 마지막 장면에서 끊김 없이 이어진다" if s["id"] else "영상의 첫 장면",
-        scene_lyrics=s["lyrics"] or "(간주, 가사 없음)",
-    )
+def _ask(prompt, schema, num_ctx):
     resp = ollama.chat(
         model=PLAN_MODEL,
         messages=[{"role": "user", "content": prompt}],
-        format=PLAN_SCHEMA,
-        options={"num_ctx": 8192, "temperature": 0.7},
+        format=schema,
+        options={"num_ctx": num_ctx, "num_predict": -1, "temperature": 0.7},
         think=False,
         keep_alive=LLM_KEEP_ALIVE,
     )
-    s.update(json.loads(resp.message.content))
+    return json.loads(resp.message.content)
+
+
+def _plan_story(m, chars, scenario):
+    """곡 전체 콘티를 받아 m["story"]와 씬마다 새 컷 여부·장소·등장 캐릭터·장면 설명·배경·배치를 넣는다."""
+    scenes = m["scenes"]
+    prompt = STORY_PROMPT.format(
+        scenario=scenario,
+        total=len(scenes),
+        n_chars=len(chars),
+        shot_max=SHOT_MAX,
+        characters="\n".join(f"{k}. {desc}" for k, (_, desc) in enumerate(chars, 1)),
+        scene_list="\n".join(f"{s['id'] + 1}. {s['end'] - s['start']:.1f}초: {s['lyrics'] or '(간주)'}" for s in scenes),
+    )
+    for _ in range(3):
+        try:
+            fixed = fix_story(_ask(prompt, STORY_SCHEMA, 16384), len(scenes), len(chars))
+        except ValueError:  # 출력이 잘려 JSON이 깨진 경우
+            fixed = None
+        if fixed:
+            break
+        print("콘티에 빠진 씬이 있어 다시 요청합니다", flush=True)
+    else:
+        raise RuntimeError("기획 LLM이 3번 모두 콘티를 끝까지 쓰지 못했습니다. 다시 실행하세요.")
+    story, per_scene = fixed
+    m["story"] = story
+    for s, f in zip(scenes, per_scene):
+        for k in ("keyframe_prompt", "motion_prompt"):  # 콘티가 바뀌었으니 프롬프트는 새로 쓴다
+            s.pop(k, None)
+        s.update(f, background=story["locations"][f["location"] - 1], layout=layout(story["characters"], f["cast"]))
+
+
+def _plan_scene(s, m, scenario):
+    """한 씬의 키프레임 프롬프트(새 컷만)·움직임 프롬프트를 받아 s에 넣는다."""
+    scenes, names = m["scenes"], m["story"]["characters"]
+    shot, dur = s["shot"], s["end"] - s["start"]
+    outline = "\n".join(
+        f"{t['id'] + 1}. {'[새 컷] ' if t['shot'] else ''}장소{t['location']} · "
+        f"{', '.join(names[k - 1] for k in t['cast'])} · {t['description']}"
+        for t in scenes
+    )
+    start = "컷의 첫 장면(키프레임)에서 시작한다." if shot else "앞 씬의 마지막 장면에서 끊김 없이 이어진다."
+    fields = ([KEYFRAME_FIELD] if shot else []) + [MOTION_FIELD.format(dur=dur, start=start)]
+    prompt = SCENE_PROMPT.format(
+        scenario=scenario,
+        outline=outline,
+        n=s["id"] + 1,
+        total=len(scenes),
+        dur=dur,
+        link="새 컷의 첫 씬" if shot else "앞 씬에서 이어지는 씬",
+        scene_lyrics=s["lyrics"] or "(간주, 가사 없음)",
+        description=s["description"],
+        background=s["background"],
+        cast=", ".join(names[k - 1] for k in s["cast"]),
+        prev="없음 (새 컷)" if shot else scenes[s["id"] - 1].get("motion_prompt", "-"),
+        fields="\n".join(fields),
+    )
+    keys = (["keyframe_prompt"] if shot else []) + ["motion_prompt"]
+    s.update(_ask(prompt, {"type": "object", "properties": {k: {"type": "string"} for k in keys}, "required": keys}, 8192))
 
 
 @contextmanager
@@ -379,18 +511,70 @@ def _fill(node, values):
     return node
 
 
-def comfy(workflow, image, out, **values):
-    """image(PIL, 흰 배경)를 올리고 워크플로를 실행해 첫 번째 out 확장자 출력 파일을 out에 저장한다."""
-    buf = BytesIO()
-    image.save(buf, "PNG")
-    up = httpx.post(
-        f"{COMFY}/upload/image",
-        files={"image": (f"kidsyt_{time.time_ns()}.png", buf.getvalue())},
-        data={"overwrite": "true"},
-    ).raise_for_status().json()
+def _users(wf, k):
+    """노드 k의 출력을 입력으로 쓰는 노드들."""
+    return [j for j, v in wf.items() if any(isinstance(x, list) and x[:1] == [k] for x in v["inputs"].values())]
+
+
+def _add_refs(wf, n):
+    """참조 이미지를 n장 받게 워크플로를 늘린다 (FLUX.2 다중 참조: ReferenceLatent를 이미지마다 하나씩 이어 붙인다).
+    {{IMAGE}}를 읽는 노드부터 ReferenceLatent 앞까지(불러오기·크기 조정·인코딩)를 이미지마다 복제해 {{IMAGE2}}, {{IMAGE3}}…을
+    읽게 하고, 기존 ReferenceLatent 뒤마다 새 ReferenceLatent를 끼운다."""
+    load = next(k for k, v in wf.items() if v["inputs"].get("image") == "{{IMAGE}}")
+    branch, refs, todo = [], [], [load]
+    while todo:
+        k = todo.pop()
+        branch.append(k)
+        for j in _users(wf, k):
+            if wf[j]["class_type"] == "ReferenceLatent":
+                refs.append(j)
+            elif j not in branch and j not in todo:
+                todo.append(j)
+    tail = {r: r for r in refs}
+    nid = max((int(k) for k in wf if k.isdigit()), default=0)
+    for i in range(2, n + 1):
+        new = {}
+        for k in branch:
+            nid += 1
+            new[k] = str(nid)
+        for k in branch:
+            node = json.loads(json.dumps(wf[k]))
+            node["inputs"] = {a: [new[x[0]], x[1]] if isinstance(x, list) and x[0] in new else x
+                              for a, x in node["inputs"].items()}
+            if k == load:
+                node["inputs"]["image"] = f"{{{{IMAGE{i}}}}}"
+            wf[new[k]] = node
+        for r in refs:
+            nid += 1
+            rid, latent = str(nid), wf[r]["inputs"]["latent"]
+            for j in _users(wf, tail[r]):  # 지금 꼬리를 쓰던 노드가 새 노드를 쓰게 한다
+                wf[j]["inputs"] = {a: [rid, x[1]] if isinstance(x, list) and x[0] == tail[r] else x
+                                   for a, x in wf[j]["inputs"].items()}
+            wf[rid] = {"class_type": "ReferenceLatent",
+                       "inputs": {"conditioning": [tail[r], 0], "latent": [new[latent[0]], latent[1]]}}
+            tail[r] = rid
+    return wf
+
+
+def comfy(workflow, images, out, **values):
+    """images(PIL 한 장 또는 목록)를 올리고 워크플로를 실행해 첫 번째 out 확장자 출력 파일을 out에 저장한다.
+    여러 장이면 모두 참조 이미지로 넣는다 (_add_refs)."""
+    images = images if isinstance(images, list) else [images]
+    names = []
+    for image in images:
+        buf = BytesIO()
+        image.save(buf, "PNG")
+        names.append(httpx.post(
+            f"{COMFY}/upload/image",
+            files={"image": (f"kidsyt_{time.time_ns()}.png", buf.getvalue())},
+            data={"overwrite": "true"},
+        ).raise_for_status().json()["name"])
     values = {f"{{{{{k.upper()}}}}}": v for k, v in values.items()}
-    values["{{IMAGE}}"] = up["name"]
-    wf = _fill(json.loads((WORKFLOWS / workflow).read_text()), values)
+    values.update({"{{IMAGE}}" if i == 1 else f"{{{{IMAGE{i}}}}}": name for i, name in enumerate(names, 1)})
+    wf = json.loads((WORKFLOWS / workflow).read_text())
+    if len(names) > 1:
+        wf = _add_refs(wf, len(names))
+    wf = _fill(wf, values)
     r = httpx.post(f"{COMFY}/prompt", json={"prompt": wf})
     if r.status_code != 200:
         raise RuntimeError(f"ComfyUI가 워크플로를 거부했습니다: {r.text[:1000]}")
@@ -424,10 +608,10 @@ def comfy_free():
 # ── 5. 키프레임 ──────────────────────────────────────────────────
 
 
-def ref_image(proj):
-    """캐릭터 원본을 번호순으로 왼쪽부터 나란히 붙인 한 장. 워크플로는 참조 이미지를 하나만 받는다.
-    영상이 끊기지 않고 이어지므로 모든 캐릭터가 첫 장면부터 함께 나온다."""
-    ims = [_on_white(img) for img, _ in characters(proj)]
+def ref_image(proj, who=None):
+    """캐릭터 원본을 번호순으로 왼쪽부터 나란히 붙인 한 장 (검수 때 비교 기준). who: 캐릭터 번호 목록, 없으면 전원."""
+    chars = characters(proj)
+    ims = [_on_white(chars[k - 1][0]) for k in (who or range(1, len(chars) + 1))]
     h = 768
     ims = [im.resize((round(im.width * h / im.height), h)) for im in ims]
     sheet = Image.new("RGB", (sum(im.width for im in ims), h), "white")
@@ -444,31 +628,41 @@ NONE_BG = re.compile(r",?\s*\b(?:with\s+no|without(?:\s+any)?)\s+(?:background|e
 
 
 def keyframe_text(s):
-    """첫 장면 프롬프트에 배경을 확실히 넣는다: 흰·단색 배경 표현은 씬 배경으로 바꾸고, 배경 문장을 끝에 붙인다."""
+    """컷 첫 장면 프롬프트에 배경과 캐릭터 배치를 확실히 넣는다.
+    흰·단색 배경 표현은 씬 배경으로 바꾸고, 배치(왼쪽부터 누구)와 배경 문장을 끝에 붙인다."""
     bg = s.get("background", "").strip().rstrip(".")
     if not bg:
         return s["keyframe_prompt"]
     text = NONE_BG.sub("", NO_BG.sub(f"{bg} background", s["keyframe_prompt"]))
-    return f"{text.rstrip()} The background is {bg}, filling the whole frame."
+    return " ".join(x for x in (text.rstrip(), s.get("layout"), f"The background is {bg}, filling the whole frame.") if x)
 
 
-def start_image(proj, i):
-    """씬 i의 시작 이미지. 첫 씬은 캐릭터로 만든 키프레임, 나머지는 앞 씬 확정 클립의 마지막 프레임."""
-    return scene_dir(proj, i) / ("keyframe.png" if i == 0 else "start.png")
+def start_image(proj, s):
+    """씬의 시작 이미지. 새 컷은 캐릭터 원본으로 만든 키프레임, 나머지는 앞 씬 확정 클립의 마지막 프레임."""
+    return scene_dir(proj, s["id"]) / ("keyframe.png" if is_shot(s) else "start.png")
 
 
 def keyframes(proj):
-    """첫 씬의 시작 이미지를 모든 캐릭터 원본을 참조해 만든다. 나머지 씬은 앞 클립의 마지막 프레임에서 시작한다."""
-    s = _load(proj / "manifest.json")["scenes"][0]
-    out = start_image(proj, 0)
-    if out.exists():
-        return
-    out.parent.mkdir(parents=True, exist_ok=True)
-    working(proj, 0, "키프레임 만드는 중")
+    """새 컷마다 첫 장면을 만든다. 그 컷에 나오는 캐릭터 원본을 한 장씩 따로 참조로 넣는다 (한 장에 붙이면 서로 섞이기 쉽다).
+    같은 장소가 앞 컷에 나왔으면 그 키프레임도 배경 참조로 넣어 장소 모습을 맞춘다 (LOCATION_REF)."""
+    scenes = _load(proj / "manifest.json")["scenes"]
+    chars = characters(proj)
+    place = {}  # 장소 번호 → 그 장소가 처음 나온 컷의 키프레임
     try:
-        comfy("keyframe.json", ref_image(proj), out, prompt=keyframe_text(s), seed=random.randrange(2**31),
-              width=W, height=H)
-        print("키프레임 (첫 장면)", flush=True)
+        for s in filter(is_shot, scenes):
+            out = start_image(proj, s)
+            if not out.exists():
+                out.parent.mkdir(parents=True, exist_ok=True)
+                working(proj, s["id"], "키프레임 만드는 중")
+                refs = [_on_white(chars[k - 1][0]) for k in cast(s, len(chars))]
+                prompt = keyframe_text(s)
+                if LOCATION_REF and (bg := place.get(s.get("location"))):
+                    refs.append(Image.open(bg).convert("RGB"))
+                    prompt += (" Use the last reference image only for the place, background and art style."
+                               " Draw the characters only from the other reference images.")
+                comfy("keyframe.json", refs, out, prompt=prompt, seed=random.randrange(2**31), width=W, height=H)
+                print(f"키프레임 씬 {s['id'] + 1}", flush=True)
+            place.setdefault(s.get("location"), out)
     finally:
         comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
 
@@ -512,9 +706,17 @@ def score(proj):
             out = model(**proc(images=images, return_tensors="pt").to(device)).pooler_output
         return torch.nn.functional.normalize(out, dim=-1)
 
-    # 캐릭터 원본과 비교한다. 클립을 이어 붙이며 캐릭터가 조금씩 변해 가는 것도 잡으려면 시작 프레임이 아니라 원본이 기준이어야 한다
-    ref = embed([ref_image(proj)])
-    for d in sorted((proj / "scenes").iterdir()):
+    # 그 씬에 나오는 캐릭터 원본과 비교한다. 클립을 이어 붙이며 캐릭터가 조금씩 변해 가는 것도 잡으려면
+    # 시작 프레임이 아니라 원본이 기준이어야 한다
+    n_chars, refs = len(characters(proj)), {}
+    for s in _load(proj / "manifest.json")["scenes"]:
+        d = scene_dir(proj, s["id"])
+        if not d.exists():
+            continue
+        who = tuple(cast(s, n_chars))
+        if who not in refs:
+            refs[who] = embed([ref_image(proj, who)])
+        ref = refs[who]
         path = d / "scores.json"
         scores = _load(path) or {}
         for c in sorted(d.glob("c*_*.mp4")):
@@ -545,10 +747,10 @@ def _jpeg(img):
     return buf.getvalue()
 
 
-def vlm_check(proj, clip):
+def vlm_check(proj, s, clip):
     frames = _frames(clip, 512, 288)
     idx = np.linspace(0, len(frames) - 1, 4).astype(int)
-    images = [_jpeg(ref_image(proj))] + [_jpeg(Image.fromarray(frames[i])) for i in idx]
+    images = [_jpeg(ref_image(proj, cast(s, len(characters(proj)))))] + [_jpeg(Image.fromarray(frames[i])) for i in idx]
     resp = ollama.chat(
         model=VLM_MODEL,
         messages=[{"role": "user", "content": VLM_PROMPT, "images": images}],
@@ -580,7 +782,7 @@ def judge(proj, s):
              if scores[c.name]["dino"] >= DINO_MIN and scores[c.name]["flicker"] <= FLICKER_MAX]
     cands.sort(key=lambda c: -scores[c.name]["dino"])
     for c in cands[:VLM_TOP]:
-        qa["vlm"][c.name] = vlm_check(proj, c)
+        qa["vlm"][c.name] = vlm_check(proj, s, c)
         if qa["vlm"][c.name]["ok"]:
             shutil.copy(c, d / "clip.part")
             (d / "clip.part").rename(d / "clip.mp4")
@@ -591,7 +793,7 @@ def judge(proj, s):
             qa["attempt"] = 1
             print(f"씬 {s['id'] + 1}: 후보 {SEEDS}개 모두 미달, 시드를 바꿔 다시 생성", flush=True)
         else:
-            still_clip(start_image(proj, s["id"]), d / "clip.mp4", gen_frames(scene_frames(s)))
+            still_clip(start_image(proj, s), d / "clip.mp4", gen_frames(scene_frames(s)))
             qa["fallback"] = f"후보 {SEEDS * 2}개 모두 기준 미달 → 시작 프레임 줌인·줌아웃으로 대체"
             print(f"씬 {s['id'] + 1}: {qa['fallback']}", flush=True)
     _save(d / "qa.json", qa)
@@ -604,15 +806,15 @@ def last_frame(video, out, n):
 
 
 def clips(proj):
-    """씬마다 앞 씬 확정 클립의 마지막 프레임에서 후보 생성 → ComfyUI 메모리 반환 → 검수.
-    앞 씬이 확정돼야 다음 씬의 시작 프레임이 생기므로 한 바퀴에 한 씬씩 (재생성이면 같은 씬을 한 번 더) 돈다."""
+    """씬마다 시작 이미지(새 컷은 키프레임, 나머지는 앞 씬 확정 클립의 마지막 프레임)에서 후보 생성 → ComfyUI 메모리 반환 → 검수.
+    앞 씬이 확정돼야 다음 씬의 시작 프레임이 생기므로 한 바퀴에 컷마다 한 씬씩 (재생성이면 같은 씬을 한 번 더) 돈다."""
     scenes = _load(proj / "manifest.json")["scenes"]
     while todo := [s for s in scenes if not (scene_dir(proj, s["id"]) / "clip.mp4").exists()]:
         ready = []
         for s in todo:
-            d, start = scene_dir(proj, s["id"]), start_image(proj, s["id"])
+            d, start = scene_dir(proj, s["id"]), start_image(proj, s)
             prev = scene_dir(proj, s["id"] - 1) / "clip.mp4"
-            if s["id"] and not start.exists() and prev.exists():
+            if not is_shot(s) and not start.exists() and prev.exists():
                 d.mkdir(parents=True, exist_ok=True)
                 last_frame(prev, start, scene_frames(scenes[s["id"] - 1]))
             if start.exists():
@@ -627,7 +829,7 @@ def clips(proj):
                 for k in range(SEEDS):
                     out = d / f"c{attempt}_{k}.mp4"
                     if not out.exists():
-                        comfy("i2v.json", _on_white(start_image(proj, s["id"])), out, prompt=s["motion_prompt"],
+                        comfy("i2v.json", _on_white(start_image(proj, s)), out, prompt=s["motion_prompt"],
                               seed=random.randrange(2**31), width=W, height=H,
                               frames=gen_frames(scene_frames(s)), fps=FPS)
                 print(f"영상 생성 씬 {s['id'] + 1}/{len(scenes)} (시도 {attempt + 1})", flush=True)
@@ -724,7 +926,8 @@ def stop(proj):
     os.killpg(int((proj / "run.pid").read_text()), signal.SIGTERM)
 
 
-PLAN_FIELDS = ("description", "background", "keyframe_prompt", "motion_prompt", "characters", "link")  # 뒤 둘은 예전 형식
+PLAN_FIELDS = ("description", "background", "keyframe_prompt", "motion_prompt", "shot", "location", "cast", "layout",
+               "characters", "link")  # 뒤 둘은 예전 형식
 
 
 def invalidate(proj, changed):
@@ -737,7 +940,8 @@ def invalidate(proj, changed):
         ["align.json", "lyrics.ass", "manifest.json"] if changed & {"song", "lyrics"} else [])
     for f in redo:
         (proj / f).unlink(missing_ok=True)
-    if m := _load(proj / "manifest.json"):  # 기획만 다시: 씬 시간·연결은 두고 기획 내용만 지운다
+    if m := _load(proj / "manifest.json"):  # 기획만 다시: 씬 시간·가사는 두고 콘티·기획 내용만 지운다
+        m.pop("story", None)
         for s in m["scenes"]:
             for k in PLAN_FIELDS:
                 s.pop(k, None)
@@ -748,15 +952,18 @@ def invalidate(proj, changed):
 
 
 def reset_scene(proj, i, keyframe=False):
-    """씬 i의 결과를 지운다 (시작 이미지는 남긴다. keyframe=True면 첫 씬 키프레임도).
-    뒤 씬은 모두 앞 씬의 마지막 프레임에서 이어지므로 시작 이미지가 바뀐다. 함께 지운다."""
-    n = len(_load(proj / "manifest.json")["scenes"])
+    """씬 i의 결과를 지운다 (시작 이미지는 남긴다. keyframe=True면 새 컷의 키프레임도).
+    같은 컷의 뒤 씬은 앞 씬의 마지막 프레임에서 이어지므로 시작 이미지가 바뀐다. 함께 지운다.
+    다음 컷부터는 자기 키프레임에서 시작하므로 그대로 둔다."""
+    scenes = _load(proj / "manifest.json")["scenes"]
     keep = {"start.png"} | (set() if keyframe else {"keyframe.png"})
     for f in scene_dir(proj, i).glob("*"):
         if f.name not in keep:
             f.unlink()
-    for j in range(i + 1, n):
-        shutil.rmtree(scene_dir(proj, j), ignore_errors=True)
+    for s in scenes[i + 1:]:
+        if is_shot(s):
+            break
+        shutil.rmtree(scene_dir(proj, s["id"]), ignore_errors=True)
     (proj / "final.mp4").unlink(missing_ok=True)
 
 
