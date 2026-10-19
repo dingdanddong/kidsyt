@@ -177,6 +177,13 @@ LLM(기획·검수)은 호출 구간이 어떻게 끝나든(정상·에러·**�
 - `scenes/<번호>/`: 시작 이미지(새 컷 `keyframe.png`, 나머지 `start.png`), 후보 `c<시도>_<n>.mp4`, `scores.json`(수치), `qa.json`(VLM 판정·선정·대체 기록), `clip.mp4`(확정)
 - `final.mp4`, 수정 전 완성 영상 `final_이전_<날짜>.mp4`, `run.log`
 
+## 캐릭터 LoRA 학습 (선택)
+
+`training/kaggle_lora.ipynb`: 캐릭터 그림 15~30장으로 키프레임 모델(FLUX.2 klein 4B)이 그 캐릭터를 외우게 하는
+LoRA(`<이름>.safetensors`)를 Kaggle 무료 GPU(T4)에서 만든다. 사용법은 노트북 맨 위에 있다.
+학습 도구는 [ai-toolkit](https://github.com/ostris/ai-toolkit) (확인한 커밋으로 고정), 학습은 klein Base 4B로 한다.
+만든 파일은 `ComfyUI/models/loras/`에 넣는다. 키프레임 워크플로에 LoRA를 거는 기능은 아직 없다.
+
 ## 자막 폰트
 
 `assets/fonts/` Pretendard ExtraBold (SIL OFL, `LICENSE.txt` 참고).
