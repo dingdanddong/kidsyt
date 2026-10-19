@@ -92,7 +92,8 @@ Mac에선 FP8/INT8을 못 쓰니 bf16·GGUF·MLX 버전을 쓴다.
 ## 사용
 
 1. 왼쪽 맨 위 **프로젝트**에서 **＋ 새 프로젝트**를 고르고: 이름, 시나리오(어떤 내용의 영상인지: 줄거리·분위기·배경), 음원, 가사(한 줄에 한 소절),
-   캐릭터 사진과 설명. 캐릭터가 여럿이면 **＋ 캐릭터 추가**로 칸을 늘린다 (비워 둔 칸은 무시).
+   캐릭터. 캐릭터는 **캐릭터 저장소**에서 고르거나(다른 영상에서 만든 캐릭터) **＋ 새 캐릭터**로 이름·사진·설명을 넣는다.
+   새 캐릭터도 저장소에 들어가 다음 영상에서 다시 고를 수 있다. 캐릭터가 여럿이면 **＋ 캐릭터 추가**로 칸을 늘린다 (비워 둔 칸은 무시).
    시나리오와 캐릭터 설명은 기획 LLM이 읽는다.
 2. **키프레임까지 실행**: 분리 → 정렬 → 씬 분할 → 기획 → 컷마다 첫 장면 키프레임. 캐릭터가 원본대로, 배경 속에 나오는지 본다.
    마음에 안 드는 컷은 그 씬의 **키프레임부터 다시**를 누르고 다시 실행한다.
@@ -172,21 +173,31 @@ LLM(기획·검수)은 호출 구간이 어떻게 끝나든(정상·에러·**�
 
 `projects/<이름>/`
 
-- 입력: `scenario.txt`, `song.*`, `lyrics.txt`, `characters/1.png`·`1.txt`, `2.png`·`2.txt` … (캐릭터 번호 = 파일 이름)
+- 입력: `scenario.txt`, `song.*`, `lyrics.txt`, `characters/1.png`·`1.txt`, `2.png`·`2.txt` … (캐릭터 번호 = 파일 이름),
+  저장소 캐릭터면 `1.name`(저장소 이름)
 - `vocals.wav`, `align.json`(글자별 시간), `lyrics.ass`, `manifest.json`(씬 시간, 콘티: 컷·장소·등장 캐릭터, 프롬프트)
 - `scenes/<번호>/`: 시작 이미지(새 컷 `keyframe.png`, 나머지 `start.png`), 후보 `c<시도>_<n>.mp4`, `scores.json`(수치), `qa.json`(VLM 판정·선정·대체 기록), `clip.mp4`(확정)
 - `final.mp4`, 수정 전 완성 영상 `final_이전_<날짜>.mp4`, `run.log`
 
-## 캐릭터 LoRA 학습 (선택)
+## 캐릭터 저장소와 LoRA 학습 (선택)
 
-`training/kaggle_lora.ipynb`: 캐릭터 그림 15~30장으로 키프레임 모델(FLUX.2 klein 4B)이 그 캐릭터를 외우게 하는
-LoRA(`<이름>.safetensors`)를 Kaggle 무료 GPU(T4)에서 만든다. 사용법은 노트북 맨 위에 있다.
-학습 도구는 [ai-toolkit](https://github.com/ostris/ai-toolkit) (확인한 커밋으로 고정), 학습은 klein Base 4B로 한다.
-학습용 그림은 `training/prompts.json`(설명: `training/prompts.md`)의 각도·표정·동작별 프롬프트 26개(모든 캐릭터 공통)로
-원본 한 장에서 만든다. 왼쪽 캐릭터 칸의 **학습용 그림 만들기**를 누르면 키프레임 모델로 번호마다 후보 3장을 만들고,
-원본과의 DINOv2 유사도로 고른다 (원본을 거의 그대로 낸 후보는 뺀다). 화면에서 빼거나 다시 만든 뒤 **zip 받기**로 받아 노트북에 올린다.
-결과는 `projects/<이름>/training/<캐릭터 번호>/`.
-만든 파일은 `ComfyUI/models/loras/`에 넣는다. 키프레임 워크플로에 LoRA를 거는 기능은 아직 없다.
+맨 위 화면 전환에서 **캐릭터**를 고르면 캐릭터 저장소가 나온다 (`library.py`, `characters_page.py`). 여러 영상이 같은 캐릭터를 쓴다.
+
+1. **학습 이미지 생성**: 캐릭터 원본 한 장으로 `training/prompts.json`의 15장(앞·3/4·옆·뒤·위·아래, 표정 3, 동작 4)을 키프레임 모델로 만든다.
+   한 장 만들 때마다 원본과의 DINOv2 유사도를 재서 `SIM_MIN`(0.8) 미만이면 `RETRIES`(5)번까지 다시 만들고, 가장 나은 것을 남긴다.
+   원본을 거의 그대로 낸 시도(0.97 이상)는 미달로 친다. 그래도 미달이면 그 이미지와 캐릭터 이름 옆에 🔴로 표시한다.
+2. **다시 올리기**: 고칠 이미지만 직접 그린 이미지로 바꾼다. 직접 올린 이미지는 유사도를 재지 않는다.
+3. **학습 시작**: 15장을 Kaggle 비공개 데이터셋으로 올리고 `training/kaggle_lora.ipynb`(이 캐릭터의 이름·트리거 단어를 넣어서)를
+   비공개 노트북으로 올려 무료 GPU(T4)에서 돌린다. 2분마다 상태를 확인하고, 끝나면 LoRA를 `../ComfyUI/models/loras/`에 넣는다.
+   처음 한 번 Kaggle 휴대폰 인증과 API 키(`~/.kaggle/access_token`)가 필요하다 (화면에 안내가 나온다).
+4. 학습을 마친 캐릭터는 그 캐릭터가 나오는 컷의 키프레임에 LoRA(`LORA_STRENGTH`)와 트리거 단어가 자동으로 들어간다.
+
+학습 도구는 [ai-toolkit](https://github.com/ostris/ai-toolkit) (확인한 커밋으로 고정), 학습은 klein Base 4B로 하고 쓰는 건 klein 4B다.
+노트북은 Kaggle에서 직접 열어 돌려도 된다 (사용법은 노트북 맨 위). 저장소 이전에 만든 프로젝트의 캐릭터는 프로젝트 화면의
+캐릭터 칸에서 **캐릭터 저장소에 등록**하면 연결된다.
+
+`library/<캐릭터 이름>/`: `meta.json`(영문 id, 설명), `image.png`(원본), `training/`(00 원본, 01~15, 시도 `<번호>_a<n>.png`,
+`picked.json`, `scores.json`), `lora.json`(학습 상태), `samples/`(학습 중 확인용 그림), `job.log`
 
 ## 자막 폰트
 
@@ -196,6 +207,7 @@ LoRA(`<이름>.safetensors`)를 Kaggle 무료 GPU(T4)에서 만든다. 사용법
 
 ```sh
 .venv/bin/python test_pipeline.py
+.venv/bin/python test_library.py
 ```
 
 씬 분할, 프레임 계산, 노래방 자막, 깜빡임 지표, 워크플로 자리표시자를 모델 없이 확인한다.

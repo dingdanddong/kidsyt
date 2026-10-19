@@ -1,0 +1,147 @@
+"""캐릭터 화면: 캐릭터 저장소의 캐릭터마다 학습 이미지를 만들고, 고치고, Kaggle에서 학습시킨다 (app.py의 '캐릭터' 화면)."""
+
+import streamlit as st
+
+import library as lib
+import pipeline as p
+
+NEW_CHAR = "＋ 새 캐릭터"
+KAGGLE_HELP = """**Kaggle API 키가 필요합니다** (처음 한 번)
+1. Kaggle 계정에서 휴대폰 인증 (GPU·인터넷을 쓰려면 필요)
+2. kaggle.com → 프로필 → Settings → API → **Generate New Token**으로 토큰을 만든다
+3. Mac 터미널에서: `mkdir -p ~/.kaggle && echo '토큰' > ~/.kaggle/access_token && chmod 600 ~/.kaggle/access_token`"""
+LORA_STATE = {"uploading": "Kaggle에 올리는 중", "queued": "Kaggle에서 GPU 기다리는 중", "running": "Kaggle에서 학습 중",
+              "done": "학습 완료", "error": "학습 실패"}
+
+
+def label(name):
+    """캐릭터 이름 옆 표시: 🔴 기준 미달 이미지 있음, ⏳ 학습 중, ✅ 학습 완료."""
+    if name == NEW_CHAR:
+        return name
+    state = lib.lora(name).get("state")
+    return name + (" 🔴" if lib.low_count(name) else "") + (
+        " ✅" if state == "done" else " ⏳" if state in ("uploading", "queued", "running") else "")
+
+
+def new_character_form():
+    v = st.session_state.setdefault("newchar_v", 0)
+    name = st.text_input("캐릭터 이름", placeholder="뽀삐 (영상을 만들 때 이 이름으로 고른다)", key=f"nc_name_{v}")
+    img = st.file_uploader("사진", type=["png", "jpg", "jpeg", "webp"], key=f"nc_img_{v}")
+    desc = st.text_input("설명", placeholder="노란 병아리, 빨간 모자, 동그란 몸", key=f"nc_desc_{v}")
+    if st.button("만들기", type="primary", width="stretch"):
+        name = lib.clean_name(name)
+        if not (name and img and desc.strip()):
+            st.error("이름·사진·설명을 모두 채우세요.")
+        elif name in lib.names() or name == NEW_CHAR:
+            st.error("이미 있는 이름입니다.")
+        else:
+            lib.create(name, img, desc.strip())
+            st.session_state.update(char_next=name, newchar_v=v + 1)
+            st.rerun()
+
+
+def render():
+    with st.sidebar:
+        names = lib.names()
+        if "char_next" in st.session_state:  # 만든 직후에는 그 캐릭터 (선택 칸이 생긴 뒤에는 값을 못 바꾼다)
+            st.session_state.char = st.session_state.pop("char_next")
+        if st.session_state.get("char") not in [NEW_CHAR, *names]:
+            st.session_state.char = names[0] if names else NEW_CHAR
+        name = st.selectbox("캐릭터", [NEW_CHAR, *names], key="char", format_func=label)
+        st.caption("🔴 기준 미달 학습 이미지 있음 · ⏳ 학습 중 · ✅ 학습 완료")
+        st.divider()
+        if name == NEW_CHAR:
+            new_character_form()
+    if name == NEW_CHAR:
+        st.info("왼쪽에서 새 캐릭터를 만드세요. 만든 캐릭터는 프로젝트를 만들 때 고를 수 있습니다.")
+        return
+
+    d = lib.char_dir(name)
+    running = p.running(d)
+    imgs = lib.images(name)
+    info = lib.lora(name)
+    st.header(name)
+    left, right = st.columns([1, 3])
+    left.image(str(d / "image.png"))
+    right.write(lib.meta(name)["desc"])
+    state = info.get("state")
+    if state:
+        text = f"**학습:** {LORA_STATE.get(state, state)}" + (f" · {info['updated']}" if info.get("updated") else "")
+        right.markdown(text + (f" · [Kaggle에서 보기]({info['url']})" if info.get("url") else ""))
+        if state == "done":
+            right.success(f"이 캐릭터가 나오는 컷의 키프레임에 자동으로 적용됩니다 (`{info['file']}`, 트리거 단어 `{info['trigger']}`)")
+        elif state == "error":
+            right.error(info.get("message", ""))
+            if tail := lib.log_tail(name):
+                with right.expander("Kaggle 실행 기록 끝부분"):
+                    st.code(tail, language=None)
+        elif not running:  # 상태를 확인하던 프로세스가 끝났다 (서버 재시작 등). Kaggle 학습은 계속되고 있을 수 있다
+            right.button("상태 다시 확인", on_click=lib.start, args=(name, "train"))
+
+    low = sum(i["state"] == "low" for i in imgs)
+    missing = sum(i["state"] == "missing" for i in imgs)
+    a, b, c, _ = st.columns([1, 1, 1, 2])
+    a.button("학습 이미지 생성", width="stretch", disabled=running or not missing, on_click=lib.start, args=(name, "images"),
+             help=f"원본 한 장으로 {len(imgs)}장(각도·표정·동작)을 만듭니다. 유사도 {lib.SIM_MIN} 미만이면 최대 "
+                  f"{lib.RETRIES}번 다시 만듭니다 (약 10~30분)")
+    b.button("다시 학습" if state == "done" else "학습 시작", type="primary", width="stretch",
+             disabled=running or bool(missing) or not lib.kaggle_ready(), on_click=lib.start, args=(name, "train"),
+             help="학습 이미지를 Kaggle에 올려 무료 GPU에서 학습합니다 (몇 시간). 브라우저를 닫아도 계속됩니다")
+    if c.button("중지", width="stretch", disabled=not running):
+        p.stop(d)
+        st.rerun()
+    if not lib.kaggle_ready():
+        st.info(KAGGLE_HELP)
+    if low:
+        st.error(f"🔴 유사도 {lib.SIM_MIN} 미만 이미지 {low}장. 직접 그린 이미지로 **다시 올리거나**, 그대로 학습할 수 있습니다.")
+    status(name, running)
+
+    st.subheader(f"학습 이미지 {len(imgs) - missing}/{len(imgs)}")
+    current = (p._load(d / "current.json") or {}) if running else {}
+    cols = st.columns(4)
+    cols[0].image(str(lib.train_dir(name) / "00.png") if (lib.train_dir(name) / "00.png").exists() else str(d / "image.png"),
+                  caption="00 원본")
+    v = st.session_state.setdefault("upload_v", 0)
+    for i, it in enumerate(imgs, 1):
+        col = cols[i % 4]
+        if it["state"] == "missing":
+            col.caption(f"{it['no']} {it['name']}: " + (":orange[만드는 중…]" if current.get("scene") == it["no"] else "아직 없음"))
+        else:
+            col.image(str(it["path"]), caption=f"{it['no']} {it['name']}")
+            col.markdown({"ok": f"유사도 {it['sim']}", "low": f":red[● 기준 미달 · 유사도 {it['sim']}]",
+                          "uploaded": ":blue[직접 올림 (유사도 검사 안 함)]"}[it["state"]])
+        with col.popover("다시 올리기", disabled=running):
+            f = st.file_uploader(f"{it['no']} {it['name']} 이미지", type=["png", "jpg", "jpeg", "webp"],
+                                 key=f"up_{name}_{it['no']}_{v}")
+            if f:
+                lib.reupload(name, it["no"], f)
+                st.session_state.upload_v = v + 1  # 올린 파일 칸을 비운다 (다시 그려도 같은 파일을 또 저장하지 않게)
+                st.rerun()
+
+    if (d / "samples").exists():
+        st.subheader("학습 중 확인용 그림 (마지막)")
+        samples = sorted((d / "samples").glob("*"))[-3:]
+        for col, f in zip(st.columns(3), samples):
+            col.image(str(f))
+
+
+def status(name, running):
+    """3초마다 작업 기록을 보여준다. 작업이 시작·종료되거나 새 이미지가 생기면 화면 전체를 다시 그린다."""
+    d = lib.char_dir(name)
+
+    def sig():
+        f = lib.train_dir(name) / "picked.json"
+        return p.running(d), f.stat().st_mtime if f.exists() else 0, lib.lora(name).get("state")
+
+    shown = sig()
+
+    @st.fragment(run_every=3)
+    def body():
+        if lines := lib.job_log(name):
+            if p.running(d):
+                st.info("작업 중입니다. 브라우저를 닫아도 계속됩니다.")
+            st.code("\n".join(lines[-12:]), language=None)
+        if sig() != shown:
+            st.rerun()
+
+    body()

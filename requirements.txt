@@ -4,3 +4,4 @@ imageio-ffmpeg
 demucs
 whisperx
 librosa
+kaggle

@@ -1,0 +1,162 @@
+"""캐릭터 저장소 확인 (모델·Kaggle 없이). 실행: .venv/bin/python test_library.py"""
+
+import json
+import tempfile
+from enum import Enum
+from pathlib import Path
+from types import SimpleNamespace
+
+from PIL import Image
+
+import library as lib
+import pipeline as p
+
+tmp = Path(tempfile.mkdtemp())
+lib.LIBRARY = p.LIBRARY = tmp / "library"
+p.COMFY_LORAS = tmp / "loras"
+Image.new("RGBA", (64, 48), (255, 0, 0, 0)).save(tmp / "pup.png")
+
+# 저장소: 만들기·고유 id로 만든 트리거 단어와 LoRA 파일 이름·프로젝트로 복사
+lib.create("뽀삐", tmp / "pup.png", "주황 강아지")
+assert lib.names() == ["뽀삐"] and lib.meta("뽀삐")["desc"] == "주황 강아지"
+cid = lib.meta("뽀삐")["id"]
+assert lib.trigger("뽀삐") == f"kds{cid}" and lib.lora_file("뽀삐") == f"kidsyt_{cid}.safetensors"
+assert lib.clean_name(' 뽀/삐. ') == "뽀삐"
+proj = tmp / "proj"
+lib.copy_to_project("뽀삐", proj, 1)
+assert p.char_name(proj, 1) == "뽀삐" and (proj / "characters/1.txt").read_text() == "주황 강아지"
+assert p.char_name(proj, 2) is None and p.char_lora(proj, 1) is None  # 학습 전에는 LoRA 없음
+
+# 고르기: 원본을 거의 그대로 낸 시도는 0점, 가장 나은 것과 기준 통과 여부
+assert lib.best_attempt({"01_a0.png": 0.9}) == ("01_a0.png", True)
+assert lib.best_attempt({"02_a0.png": 0.6, "02_a1.png": 0.99, "02_a2.png": 0.75}) == ("02_a2.png", False)
+
+# 학습 이미지: 기준 통과하면 그 번호는 멈추고, 미달이면 RETRIES번까지 다시 만들어 가장 나은 것을 남긴다
+plan = {"01": [0.9], "02": [0.5, 0.6, 0.99, 0.7, 0.75, 0.65]}  # 나머지 번호는 0.85
+calls = []
+
+
+def fake_comfy(workflow, image, out, **values):
+    calls.append(out.name)
+    Image.new("RGB", (8, 8)).save(out)
+
+
+def fake_score(f):
+    no, a = f.stem.split("_a")
+    return plan.get(no, [0.85] * 6)[int(a)]
+
+
+p.comfy, p.comfy_free = fake_comfy, lambda: None
+lib.make_images("뽀삐", score=fake_score)
+n = len(lib.spec()["items"])
+assert n == 15 and len(calls) == 1 + 6 + (n - 2), calls
+assert calls[:3] == ["01_a0.png", "02_a0.png", "02_a1.png"]
+imgs = {i["no"]: i for i in lib.images("뽀삐")}
+assert imgs["01"]["state"] == "ok" and imgs["02"]["state"] == "low" and imgs["02"]["sim"] == 0.75
+assert lib.low_count("뽀삐") == 1 and Image.open(tmp / "library/뽀삐/training/00.png").getpixel((0, 0)) == (255, 255, 255)
+lib.make_images("뽀삐", score=fake_score)  # 다 만든 뒤에는 다시 만들지 않는다
+assert len(calls) == 1 + 6 + (n - 2)
+
+# 직접 올리기: 그 번호를 바꾸고 유사도는 재지 않는다
+lib.reupload("뽀삐", "02", tmp / "pup.png")
+assert {i["no"]: i for i in lib.images("뽀삐")}["02"]["state"] == "uploaded" and lib.low_count("뽀삐") == 0
+
+# 노트북: 이 캐릭터의 이름·트리거 단어와 현재 프롬프트의 설명 글 15개
+src = "".join("".join(c["source"]) for c in lib.notebook("뽀삐")["cells"])
+assert f'NAME = "{cid}"' in src and f'TRIGGER = "{lib.trigger("뽀삐")}"' in src
+assert '"15": "greeting' in src and '"16":' not in src
+
+
+# Kaggle 학습: 데이터셋 올리기 → 노트북 올리기 → 상태 확인 → 결과 LoRA를 ComfyUI에 넣기
+class Status(Enum):
+    QUEUED = 0
+    RUNNING = 1
+    COMPLETE = 2
+    ERROR = 3
+
+
+class FakeApi:
+    CONFIG_NAME_USER = "username"
+
+    def __init__(self, statuses, dataset_exists=False):
+        self.statuses, self.exists, self.log = list(statuses), dataset_exists, []
+
+    def get_config_value(self, k):
+        return "me"
+
+    def dataset_status(self, ds):
+        if not self.exists:
+            self.exists = True
+            raise RuntimeError("404")
+        return "ready"
+
+    def dataset_create_new(self, folder, public, quiet):
+        self.log.append(("new", sorted(f.name for f in Path(folder).iterdir()), public))
+        return SimpleNamespace(error=None)
+
+    def dataset_create_version(self, folder, notes, quiet):
+        self.log.append(("version",))
+        return SimpleNamespace(error=None)
+
+    def kernels_push(self, folder, acc):
+        meta = json.loads((Path(folder) / "kernel-metadata.json").read_text())
+        self.log.append(("push", meta["id"], meta["dataset_sources"], meta["enable_gpu"], meta["is_private"], acc))
+        return SimpleNamespace(error=None, url="https://kaggle.com/x")
+
+    def kernels_status(self, kernel):
+        return SimpleNamespace(status=self.statuses.pop(0), failure_message="boom")
+
+    def kernels_output(self, kernel, path, file_pattern, force):
+        out = Path(path)
+        (out / f"output/{cid}/samples").mkdir(parents=True, exist_ok=True)
+        (out / f"{cid}.safetensors").write_text("lora")
+        (out / f"output/{cid}/samples/s1.jpg").write_text("x")
+        (out / "kidsyt-train.log").write_text("line1\nline2")
+        self.log.append(("output", file_pattern))
+
+
+api = FakeApi([Status.QUEUED, Status.RUNNING, Status.COMPLETE])
+lib.train("뽀삐", api=api, sleep=lambda s: None)
+assert api.log[0] == ("new", ["00.png", *[f"{i:02d}.png" for i in range(1, 16)], "dataset-metadata.json"], False)
+assert api.log[1] == ("push", f"me/kidsyt-train-{cid}", [f"me/kidsyt-{cid}"], True, True, "NvidiaTeslaT4")
+info = lib.lora("뽀삐")
+assert info["state"] == "done" and info["file"] == lib.lora_file("뽀삐") and info["url"] == "https://kaggle.com/x"
+assert (p.COMFY_LORAS / lib.lora_file("뽀삐")).read_text() == "lora" and (tmp / "library/뽀삐/samples/s1.jpg").exists()
+assert p.char_lora(proj, 1) == (lib.lora_file("뽀삐"), lib.trigger("뽀삐"))  # 이제 프로젝트 키프레임에 걸린다
+
+# 다시 학습: 데이터셋은 새 버전으로 올린다
+api = FakeApi([Status.COMPLETE], dataset_exists=True)
+lib.train("뽀삐", api=api, sleep=lambda s: None)
+assert api.log[0] == ("version",)
+
+# 진행 중인 학습이 있으면(화면을 다시 띄운 경우) 올리지 않고 상태 확인부터 이어 한다
+p._save(tmp / "library/뽀삐/lora.json", {"state": "running", "kernel": "me/k"})
+api = FakeApi([Status.COMPLETE])
+lib.train("뽀삐", api=api, sleep=lambda s: None)
+assert api.log[0][0] == "output" and lib.lora("뽀삐")["state"] == "done"
+
+# 실패: 상태와 원인을 남기고 Kaggle 실행 기록을 받아 둔다
+api = FakeApi([Status.RUNNING, Status.ERROR])
+try:
+    lib.train("뽀삐", api=api, sleep=lambda s: None)
+    raise AssertionError("실패해야 한다")
+except RuntimeError:
+    pass
+info = lib.lora("뽀삐")
+assert info["state"] == "error" and "error" in info["message"] and "boom" in info["message"]
+assert lib.log_tail("뽀삐") == "line1\nline2"
+
+# 작업 기록: 마지막 시작 줄부터
+(tmp / "library/뽀삐/job.log").write_text("== 학습 이미지를 만듭니다\nold\n== 학습을 시작합니다\nnew\n")
+assert lib.job_log("뽀삐") == ["== 학습을 시작합니다", "new"]
+
+# 키프레임 LoRA: 모델을 불러오는 노드 뒤에 LoRA를 차례로 붙이고, 모델을 쓰던 노드는 마지막 LoRA를 쓴다
+wf = p._add_loras(json.loads((p.WORKFLOWS / "keyframe.json").read_text()), ["a.safetensors", "b.safetensors"])
+guider = next(v for v in wf.values() if v["class_type"] == "CFGGuider")["inputs"]
+chain, k = [], guider["model"][0]
+while wf[k]["class_type"] == "LoraLoaderModelOnly":
+    chain.append(wf[k]["inputs"]["lora_name"])
+    k = wf[k]["inputs"]["model"][0]
+assert chain == ["b.safetensors", "a.safetensors"] and wf[k]["class_type"] == "UNETLoader"
+
+print("ok")

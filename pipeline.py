@@ -21,7 +21,6 @@ import signal
 import subprocess
 import sys
 import time
-import zipfile
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
@@ -35,6 +34,9 @@ ROOT = Path(__file__).parent
 PROJECTS = ROOT / "projects"
 FONTS = ROOT / "assets/fonts"  # Pretendard (OFL)
 WORKFLOWS = ROOT / "workflows"  # ComfyUI에서 API 형식으로 내보낸 keyframe.json, i2v.json
+LIBRARY = ROOT / "library"  # 캐릭터 저장소: 여러 프로젝트가 같이 쓰는 캐릭터·학습 이미지·LoRA (library.py)
+COMFY_LORAS = ROOT.parent / "ComfyUI/models/loras"  # setup.sh가 ComfyUI를 이 폴더 옆에 설치한다
+LORA_STRENGTH = 1.0  # 학습된 캐릭터 LoRA를 키프레임에 거는 세기
 COMFY = "http://127.0.0.1:8188"
 COMFY_TIMEOUT_SEC = 3600  # 작업 하나가 이보다 오래 걸리면 멈춘 것으로 본다
 PLAN_MODEL = "qwen3:14b"
@@ -66,7 +68,7 @@ def _load(path):
     return json.loads(path.read_text()) if path.exists() else None
 
 
-RUN_START = ("== 전체 실행합니다", "== 키프레임까지 실행합니다", "== 학습용 그림을 만듭니다")  # 화면 로그는 마지막으로 이 줄로 시작하는 곳부터 보여준다
+RUN_START = ("== 전체 실행합니다", "== 키프레임까지 실행합니다")  # 화면 로그는 마지막으로 이 줄로 시작하는 곳부터 보여준다
 
 
 def working(proj, scene=None, stage=None):
@@ -340,9 +342,23 @@ MOTION_FIELD = """- motion_prompt: 이 씬 {dur:.0f}초 동안의 움직임 프�
 
 
 def characters(proj):
-    """[(원본 이미지, 설명), ...]. 캐릭터 번호는 1부터: characters/1.png, characters/1.txt"""
+    """[(원본 이미지, 설명), ...]. 캐릭터 번호는 1부터: characters/1.png, characters/1.txt
+    캐릭터 저장소에서 가져온 캐릭터는 characters/1.name에 저장소 이름이 있다."""
     pngs = sorted((proj / "characters").glob("*.png"), key=lambda f: int(f.stem))
     return [(f, f.with_suffix(".txt").read_text().strip()) for f in pngs]
+
+
+def char_name(proj, k):
+    """프로젝트 캐릭터 k의 캐릭터 저장소 이름 (저장소와 연결 안 된 캐릭터는 None)."""
+    f = proj / "characters" / f"{k}.name"
+    return f.read_text().strip() if f.exists() else None
+
+
+def char_lora(proj, k):
+    """캐릭터 k가 학습을 마친 저장소 캐릭터면 (LoRA 파일 이름, 트리거 단어), 아니면 None."""
+    name = char_name(proj, k)
+    info = _load(LIBRARY / name / "lora.json") if name else None
+    return (info["file"], info["trigger"]) if info and info.get("state") == "done" else None
 
 
 def is_shot(s):
@@ -557,9 +573,24 @@ def _add_refs(wf, n):
     return wf
 
 
-def comfy(workflow, images, out, **values):
+def _add_loras(wf, loras):
+    """모델을 불러오는 노드 바로 뒤에 LoRA를 이어 붙인다. loras: [LoRA 파일 이름, ...] (ComfyUI models/loras 안)."""
+    loader = next(k for k, v in wf.items() if v["class_type"] in ("UNETLoader", "UnetLoaderGGUF", "CheckpointLoaderSimple"))
+    users = _users(wf, loader)
+    nid, tail = max((int(k) for k in wf if k.isdigit()), default=0), loader
+    for lora in loras:
+        nid += 1
+        wf[str(nid)] = {"class_type": "LoraLoaderModelOnly",
+                        "inputs": {"model": [tail, 0], "lora_name": lora, "strength_model": LORA_STRENGTH}}
+        tail = str(nid)
+    for j in users:  # 모델(출력 0)을 쓰던 노드가 마지막 LoRA를 쓰게 한다
+        wf[j]["inputs"] = {a: [tail, 0] if x == [loader, 0] else x for a, x in wf[j]["inputs"].items()}
+    return wf
+
+
+def comfy(workflow, images, out, loras=(), **values):
     """images(PIL 한 장 또는 목록)를 올리고 워크플로를 실행해 첫 번째 out 확장자 출력 파일을 out에 저장한다.
-    여러 장이면 모두 참조 이미지로 넣는다 (_add_refs)."""
+    여러 장이면 모두 참조 이미지로 넣는다 (_add_refs). loras: 모델에 걸 LoRA 파일 이름들 (_add_loras)."""
     images = images if isinstance(images, list) else [images]
     names = []
     for image in images:
@@ -575,6 +606,8 @@ def comfy(workflow, images, out, **values):
     wf = json.loads((WORKFLOWS / workflow).read_text())
     if len(names) > 1:
         wf = _add_refs(wf, len(names))
+    if loras:
+        wf = _add_loras(wf, loras)
     wf = _fill(wf, values)
     r = httpx.post(f"{COMFY}/prompt", json={"prompt": wf})
     if r.status_code != 200:
@@ -645,8 +678,10 @@ def start_image(proj, s):
 
 def keyframes(proj):
     """새 컷마다 첫 장면을 만든다. 그 컷에 나오는 캐릭터 원본을 한 장씩 따로 참조로 넣는다 (한 장에 붙이면 서로 섞이기 쉽다).
-    같은 장소가 앞 컷에 나왔으면 그 키프레임도 배경 참조로 넣어 장소 모습을 맞춘다 (LOCATION_REF)."""
-    scenes = _load(proj / "manifest.json")["scenes"]
+    같은 장소가 앞 컷에 나왔으면 그 키프레임도 배경 참조로 넣어 장소 모습을 맞춘다 (LOCATION_REF).
+    학습을 마친 저장소 캐릭터는 LoRA를 걸고 프롬프트에 트리거 단어를 넣는다."""
+    m = _load(proj / "manifest.json")
+    scenes, names = m["scenes"], m.get("story", {}).get("characters")
     chars = characters(proj)
     place = {}  # 장소 번호 → 그 장소가 처음 나온 컷의 키프레임
     try:
@@ -655,13 +690,18 @@ def keyframes(proj):
             if not out.exists():
                 out.parent.mkdir(parents=True, exist_ok=True)
                 working(proj, s["id"], "키프레임 만드는 중")
-                refs = [_on_white(chars[k - 1][0]) for k in cast(s, len(chars))]
+                who = cast(s, len(chars))
+                refs = [_on_white(chars[k - 1][0]) for k in who]
                 prompt = keyframe_text(s)
+                loras = {k: lora for k in who if (lora := char_lora(proj, k))}
+                for k, (_, trigger) in loras.items():
+                    prompt += f" {names[k - 1] if names else 'The character'} is {trigger}."
                 if LOCATION_REF and (bg := place.get(s.get("location"))):
                     refs.append(Image.open(bg).convert("RGB"))
                     prompt += (" Use the last reference image only for the place, background and art style."
                                " Draw the characters only from the other reference images.")
-                comfy("keyframe.json", refs, out, prompt=prompt, seed=random.randrange(2**31), width=W, height=H)
+                comfy("keyframe.json", refs, out, loras=[f for f, _ in loras.values()], prompt=prompt,
+                      seed=random.randrange(2**31), width=W, height=H)
                 print(f"키프레임 씬 {s['id'] + 1}", flush=True)
             place.setdefault(s.get("location"), out)
     finally:
@@ -871,104 +911,6 @@ def compose(proj):
     (proj / "final.tmp.mp4").rename(proj / "final.mp4")
 
 
-# ── 학습용 그림 (선택) ───────────────────────────────────────────
-# 캐릭터 LoRA 학습(training/kaggle_lora.ipynb)에 쓸 그림을 캐릭터 원본 한 장으로 만든다.
-# training/prompts.json의 각도·표정·동작 프롬프트마다 후보를 몇 장 만들고, 원본과 비슷한 것을 <번호>.png로 고른다.
-# 결과는 projects/<이름>/training/<캐릭터 번호>/. 화면에서 빼거나 다시 만든 뒤 zip으로 받아 노트북에 올린다.
-
-TRAIN_PROMPTS = ROOT / "training/prompts.json"
-TRAIN_W, TRAIN_H = 1024, 1024  # 학습 그림은 긴 변 1024 이상 (BFL 권장)
-TRAIN_CANDIDATES = 3  # 번호마다 후보 수
-TRAIN_SIM_MIN = 0.7  # 원본과 유사도가 이보다 낮으면 화면에 '확인 필요'로 표시. 시험: 틀어진 그림 0.57~0.65, 괜찮은 그림 0.84 이상
-TRAIN_SIM_COPY = 0.97  # 이보다 높으면 프롬프트를 무시하고 원본을 거의 그대로 낸 것으로 보고 고르지 않는다 (임시값)
-
-
-def train_dir(proj, k):
-    return proj / "training" / str(k)
-
-
-def train_spec():
-    return json.loads(TRAIN_PROMPTS.read_text())
-
-
-def pick_train(sims):
-    """한 번호의 후보 {파일 이름: 원본과 유사도} 중 고를 것. 원본을 거의 그대로 낸 후보는 빼고 가장 비슷한 것, 없으면 None."""
-    ok = {c: v for c, v in sims.items() if v < TRAIN_SIM_COPY}
-    return max(ok, key=ok.get) if ok else None
-
-
-def train_images(proj, k):
-    """캐릭터 k의 학습용 그림을 만든다. 고른 번호(<번호>.png)와 뺀 번호(<번호>.skip)는 건너뛴다."""
-    d = train_dir(proj, k)
-    d.mkdir(parents=True, exist_ok=True)
-    ref = _on_white(characters(proj)[k - 1][0])
-    ref.save(d / "00.png")  # 원본도 학습에 넣는다
-    spec = train_spec()
-    todo = [it for it in spec["items"] if not any((d / f"{it['no']}{x}").exists() for x in (".png", ".skip"))]
-    try:
-        for n, it in enumerate(todo, 1):
-            for c in range(TRAIN_CANDIDATES):
-                out = d / f"{it['no']}_c{c}.png"
-                if not out.exists():
-                    comfy("keyframe.json", ref, out, prompt=f"{spec['common']} {it['prompt']}",
-                          seed=random.randrange(2**31), width=TRAIN_W, height=TRAIN_H)
-            print(f"학습용 그림 {n}/{len(todo)}: {it['no']} {it['name']}", flush=True)
-    finally:
-        comfy_free()
-    _sub("train_score", proj)
-    scores = _load(d / "scores.json")
-    picked = _load(d / "picked.json") or {}
-    for it in todo:
-        best = pick_train({c: v for c, v in scores.items() if c.startswith(f"{it['no']}_c")})
-        if best:
-            shutil.copy(d / best, d / f"{it['no']}.png")
-            picked[it["no"]] = {"from": best, "sim": scores[best]}
-        else:
-            print(f"{it['no']} {it['name']}: 후보가 모두 원본과 거의 같아 고르지 않았습니다. 화면에서 다시 만드세요.", flush=True)
-    _save(d / "picked.json", picked)
-    print("== 학습용 그림 완료. 화면에서 확인하고 zip으로 받으세요.", flush=True)
-
-
-def train_score(proj):
-    """학습용 그림 후보마다 캐릭터 원본(00.png)과의 DINOv2 유사도를 매긴다 (별도 프로세스에서 실행)."""
-    embed = _dino()
-    for d in sorted(f.parent for f in (proj / "training").glob("*/00.png")):
-        path = d / "scores.json"
-        scores = _load(path) or {}
-        new = [c for c in sorted(d.glob("*_c*.png")) if c.name not in scores]
-        if new:
-            ref = embed([Image.open(d / "00.png").convert("RGB")])
-            for c in new:
-                scores[c.name] = round((embed([Image.open(c).convert("RGB")]) @ ref.T).item(), 3)
-            _save(path, scores)
-
-
-def redo_train_image(proj, k, no):
-    """그 번호를 지워 다음 실행 때 후보부터 새로 만든다."""
-    d = train_dir(proj, k)
-    for f in [d / f"{no}.png", d / f"{no}.skip", *d.glob(f"{no}_c*.png")]:
-        f.unlink(missing_ok=True)
-    for name in ("scores.json", "picked.json"):
-        if (data := _load(d / name)) is not None:
-            _save(d / name, {c: v for c, v in data.items() if c != no and not c.startswith(f"{no}_c")})
-
-
-def skip_train_image(proj, k, no):
-    """그 번호를 학습에서 뺀다 (다음 실행 때도 만들지 않는다)."""
-    d = train_dir(proj, k)
-    (d / f"{no}.png").unlink(missing_ok=True)
-    (d / f"{no}.skip").touch()
-
-
-def train_zip(proj, k):
-    """원본(00.png)과 고른 그림(<번호>.png)을 zip으로. 노트북이 파일 이름의 번호로 설명 글을 넣는다."""
-    d, buf = train_dir(proj, k), BytesIO()
-    with zipfile.ZipFile(buf, "w") as z:
-        for f in sorted(d.glob("[0-9][0-9].png")):
-            z.write(f, f.name)
-    return buf.getvalue()
-
-
 # ── 실행 ─────────────────────────────────────────────────────────
 
 
@@ -996,15 +938,13 @@ def run(proj, until=None):
         working(proj)
 
 
-def start(proj, until=None, train=None):
-    """화면을 닫거나 Streamlit이 재시작돼도 끝까지 돌도록 새 세션으로 띄운다. caffeinate로 잠자기 방지.
-    train: 영상 대신 그 캐릭터 번호의 학습용 그림을 만든다."""
-    opt = ["--until", until] if until else ["--train", str(train)] if train else []
-    cmd = ["/usr/bin/caffeinate", "-i", sys.executable, __file__, "run", str(proj)] + opt
+def start(proj, until=None):
+    """화면을 닫거나 Streamlit이 재시작돼도 끝까지 돌도록 새 세션으로 띄운다. caffeinate로 잠자기 방지."""
+    cmd = ["/usr/bin/caffeinate", "-i", sys.executable, __file__, "run", str(proj)] + (["--until", until] if until else [])
     if running(proj):
         return
     with open(proj / "run.log", "a") as log:  # 서버 로그는 지우지 않는다. 화면은 마지막 시작 줄부터만 보여준다
-        log.write((f"{RUN_START[2]} (캐릭터 {train})" if train else RUN_START[until == "keyframes"]) + "\n")
+        log.write(RUN_START[until == "keyframes"] + "\n")
         log.flush()
         subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, cwd=ROOT)
 
@@ -1087,10 +1027,6 @@ if __name__ == "__main__":
         (proj / "run.pid").write_text(str(os.getpgrp()))  # 중지 버튼이 이 프로세스 그룹을 통째로 끈다
         # 중지 버튼(SIGTERM)을 정상 종료로 바꿔 finally가 돌게 한다. 기본 동작은 정리 없이 바로 죽어서 모델이 남는다.
         signal.signal(signal.SIGTERM, lambda *_: sys.exit("중지됨"))
-        opt, val = (sys.argv[3:5] + [None, None])[:2]
-        if opt == "--train":
-            train_images(proj, int(val))
-        else:
-            run(proj, val if opt == "--until" else None)
+        run(proj, sys.argv[4] if sys.argv[3:4] == ["--until"] else None)
     else:
-        {"align": align, "score": score, "train_score": train_score}[cmd](proj)
+        {"align": align, "score": score}[cmd](proj)

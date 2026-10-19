@@ -1,0 +1,355 @@
+"""캐릭터 저장소: 여러 프로젝트가 같이 쓰는 캐릭터와 그 학습 이미지·LoRA.
+
+library/<이름>/
+  meta.json      {"id": 영문 고유 id, "desc": 설명}. id로 Kaggle 이름·트리거 단어·LoRA 파일 이름을 만든다
+  image.png      캐릭터 원본
+  training/      학습 이미지: 00.png(원본), 01~15.png(고른 것), <번호>_a<시도>.png(생성 시도), picked.json
+  lora.json      Kaggle 학습 상태 {"state", "kernel", "url", "file", "trigger", "message", ...}
+  job.log        학습 이미지 생성·학습 작업 기록 (화면에 보여준다)
+
+작업은 프로젝트 실행처럼 별도 프로세스로 돌아서 브라우저를 닫아도 계속된다: python library.py images|train <이름>
+"""
+
+import json
+import os
+import random
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+from PIL import Image
+
+import pipeline as p
+
+LIBRARY = p.LIBRARY
+PROMPTS = p.ROOT / "training/prompts.json"
+NOTEBOOK = p.ROOT / "training/kaggle_lora.ipynb"
+
+TRAIN_W, TRAIN_H = 1024, 1024  # 학습 이미지는 긴 변 1024 이상 (BFL 권장)
+SIM_MIN = 0.8  # 원본과 유사도가 이보다 낮으면 다시 만든다
+RETRIES = 5  # 미달이면 다시 만드는 최대 횟수 (처음 포함 최대 6장). 그래도 미달이면 빨간색으로 표시
+SIM_COPY = 0.97  # 이보다 높으면 프롬프트를 무시하고 원본을 거의 그대로 낸 것으로 보고 미달로 친다
+
+KAGGLE_GPU = "NvidiaTeslaT4"
+KAGGLE_POLL_SEC = 120  # 학습 상태를 확인하는 간격
+JOB_TITLE = {"images": "== 학습 이미지를 만듭니다", "train": "== 학습을 시작합니다"}
+
+
+# ── 저장소 ───────────────────────────────────────────────────────
+
+
+def names():
+    LIBRARY.mkdir(exist_ok=True)
+    return sorted(d.name for d in LIBRARY.iterdir() if (d / "meta.json").exists())
+
+
+def char_dir(name):
+    return LIBRARY / name
+
+
+def meta(name):
+    return p._load(char_dir(name) / "meta.json")
+
+
+def clean_name(name):
+    return re.sub(r'[\\/:*?"<>|]', "", name).strip(". ")  # 폴더 이름으로 쓰므로 경로 문자 제거
+
+
+def create(name, image, desc):
+    """새 캐릭터를 저장소에 넣는다. image: 파일 경로나 업로드한 파일."""
+    d = char_dir(name)
+    d.mkdir(parents=True)
+    Image.open(image).save(d / "image.png")
+    p._save(d / "meta.json", {"id": uuid.uuid4().hex[:8], "desc": desc})
+
+
+def copy_to_project(name, proj, k):
+    """저장소 캐릭터를 프로젝트의 캐릭터 k로 넣는다 (원본·설명을 복사하고 저장소 이름으로 연결)."""
+    d, out = char_dir(name), proj / "characters"
+    out.mkdir(parents=True, exist_ok=True)
+    shutil.copy(d / "image.png", out / f"{k}.png")
+    (out / f"{k}.txt").write_text(meta(name)["desc"])
+    (out / f"{k}.name").write_text(name)
+
+
+def trigger(name):
+    return f"kds{meta(name)['id']}"  # 실제 단어와 겹치지 않는 고유 단어
+
+
+def lora_file(name):
+    return f"kidsyt_{meta(name)['id']}.safetensors"
+
+
+def lora(name):
+    return p._load(char_dir(name) / "lora.json") or {}
+
+
+# ── 학습 이미지 ──────────────────────────────────────────────────
+
+
+def spec():
+    return json.loads(PROMPTS.read_text())
+
+
+def train_dir(name):
+    return char_dir(name) / "training"
+
+
+def best_attempt(sims):
+    """시도들 {파일 이름: 원본과 유사도} 중 고를 것과 기준 통과 여부. 원본을 거의 그대로 낸 시도는 0점으로 본다."""
+    score = {f: 0 if v >= SIM_COPY else v for f, v in sims.items()}
+    best = max(score, key=score.get)
+    return best, score[best] >= SIM_MIN
+
+
+def _scorer(ref):
+    """이미지 파일 → 원본(ref)과의 DINOv2 유사도."""
+    embed = p._dino()
+    base = embed([ref])
+    return lambda f: round((embed([Image.open(f).convert("RGB")]) @ base.T).item(), 3)
+
+
+def make_images(name, score=None):
+    """학습 이미지를 만든다. 번호마다 1장 만들어 원본과 유사도를 재고, SIM_MIN 미만이면 RETRIES번까지 다시 만든다.
+    가장 나은 시도를 <번호>.png로 둔다. 이미 고른 번호(직접 올린 것 포함)는 건너뛴다. score: 시험용 대체 점수 함수."""
+    d, sp = train_dir(name), spec()
+    d.mkdir(parents=True, exist_ok=True)
+    ref = p._on_white(char_dir(name) / "image.png")
+    ref.save(d / "00.png")  # 원본도 학습에 넣는다
+    picked = p._load(d / "picked.json") or {}
+    scores = p._load(d / "scores.json") or {}
+    todo = [it for it in sp["items"] if it["no"] not in picked]
+    score = score or _scorer(ref)
+    try:
+        for n, it in enumerate(todo, 1):
+            no = it["no"]
+            p.working(char_dir(name), no, f"{no}번 만드는 중")
+            for a in range(1 + RETRIES):
+                out = d / f"{no}_a{a}.png"
+                if not out.exists():
+                    p.comfy("keyframe.json", ref, out, prompt=f"{sp['common']} {it['prompt']}",
+                            seed=random.randrange(2**31), width=TRAIN_W, height=TRAIN_H)
+                if out.name not in scores:
+                    scores[out.name] = score(out)
+                    p._save(d / "scores.json", scores)
+                best, ok = best_attempt({f: v for f, v in scores.items() if f.startswith(f"{no}_a")})
+                if ok:
+                    break
+            shutil.copy(d / best, d / f"{no}.png")
+            picked[no] = {"from": best, "sim": scores[best], "ok": ok}
+            p._save(d / "picked.json", picked)
+            mark = "" if ok else f" ⚠ {1 + RETRIES}번 모두 {SIM_MIN} 미만"
+            print(f"학습 이미지 {n}/{len(todo)}: {no} {it['name']} · 유사도 {scores[best]}{mark}", flush=True)
+    finally:
+        p.comfy_free()
+        p.working(char_dir(name))
+    print("== 학습 이미지 완료. 빨간색 이미지는 다시 올리거나 그대로 학습할 수 있습니다.", flush=True)
+
+
+def reupload(name, no, file):
+    """직접 그린 이미지로 바꾼다. 직접 올린 이미지는 유사도를 재지 않는다."""
+    d = train_dir(name)
+    d.mkdir(parents=True, exist_ok=True)
+    p._on_white(file).save(d / f"{no}.png")
+    picked = p._load(d / "picked.json") or {}
+    picked[no] = {"uploaded": True}
+    p._save(d / "picked.json", picked)
+
+
+def images(name):
+    """번호마다 {"no", "name", "path", "sim", "state"}. state: ok, low(기준 미달), uploaded(직접 올림), missing."""
+    d = train_dir(name)
+    picked = p._load(d / "picked.json") or {}
+    out = []
+    for it in spec()["items"]:
+        info, f = picked.get(it["no"]), d / f"{it['no']}.png"
+        state = ("missing" if not info or not f.exists() else "uploaded" if info.get("uploaded")
+                 else "ok" if info["ok"] else "low")
+        out.append({"no": it["no"], "name": it["name"], "path": f, "sim": (info or {}).get("sim"), "state": state})
+    return out
+
+
+def low_count(name):
+    return sum(i["state"] == "low" for i in images(name))
+
+
+# ── Kaggle 학습 ──────────────────────────────────────────────────
+
+
+def kaggle_ready():
+    """Kaggle API 키가 있는지 (새 토큰 방식 ~/.kaggle/access_token, 예전 방식 kaggle.json, 환경 변수)."""
+    home = Path.home() / ".kaggle"
+    return bool(os.environ.get("KAGGLE_API_TOKEN") or (home / "access_token").exists() or (home / "kaggle.json").exists()
+                or (os.environ.get("KAGGLE_USERNAME") and os.environ.get("KAGGLE_KEY")))
+
+
+def kaggle_api():
+    from kaggle.api.kaggle_api_extended import KaggleApi
+
+    api = KaggleApi()
+    try:
+        api.authenticate()
+    except SystemExit:  # 키가 없으면 kaggle 패키지가 안내를 찍고 프로그램을 끝내려 한다
+        raise RuntimeError("Kaggle API 키가 없습니다. 캐릭터 화면의 안내대로 키를 넣으세요.")
+    return api
+
+
+def notebook(name):
+    """학습 노트북에 이 캐릭터의 설정(이름·트리거 단어)과 현재 프롬프트의 설명 글을 넣는다."""
+    nb = json.loads(NOTEBOOK.read_text())
+    caps = "CAPTIONS = {  # training/prompts.json의 번호별 설명 글\n" + "".join(
+        f'    "{it["no"]}": "{it["caption"]}",\n' for it in spec()["items"]) + "}\n"
+    for c in nb["cells"]:
+        src = "".join(c["source"])
+        src = re.sub(r'^NAME = "[^"]*"', f'NAME = "{meta(name)["id"]}"', src, flags=re.M)
+        src = re.sub(r'^TRIGGER = "[^"]*"', f'TRIGGER = "{trigger(name)}"', src, flags=re.M)
+        src = re.sub(r"^CAPTIONS = \{.*?^\}\n", lambda _: caps, src, flags=re.M | re.S)
+        c["source"] = src.splitlines(True)
+    return nb
+
+
+def _upload(api, name, user, work):
+    """학습 이미지를 비공개 데이터셋으로 올리고(있으면 새 버전) 준비될 때까지 기다린다."""
+    cid = meta(name)["id"]
+    ds = f"{user}/kidsyt-{cid}"
+    data = work / "data"
+    shutil.rmtree(data, ignore_errors=True)
+    data.mkdir(parents=True)
+    for f in sorted(train_dir(name).glob("[0-9][0-9].png")):
+        shutil.copy(f, data / f.name)
+    p._save(data / "dataset-metadata.json", {"title": f"kidsyt {cid}", "id": ds, "licenses": [{"name": "CC0-1.0"}]})
+    try:
+        api.dataset_status(ds)
+        resp = api.dataset_create_version(str(data), "학습 이미지 갱신", quiet=True)
+    except Exception:  # 아직 없는 데이터셋
+        resp = api.dataset_create_new(str(data), public=False, quiet=True)
+    if getattr(resp, "error", None):
+        raise RuntimeError(f"Kaggle 데이터셋 올리기 실패: {resp.error}")
+    for _ in range(60):
+        if api.dataset_status(ds) == "ready":
+            return ds
+        time.sleep(10)
+    raise RuntimeError("Kaggle 데이터셋이 10분 안에 준비되지 않았습니다.")
+
+
+def _push(api, name, user, ds, work):
+    """학습 노트북을 비공개로 올린다. 올리면 Kaggle이 GPU에서 바로 실행한다."""
+    cid = meta(name)["id"]
+    kernel = work / "kernel"
+    shutil.rmtree(kernel, ignore_errors=True)
+    kernel.mkdir(parents=True)
+    (kernel / "train.ipynb").write_text(json.dumps(notebook(name), ensure_ascii=False))
+    p._save(kernel / "kernel-metadata.json", {
+        "id": f"{user}/kidsyt-train-{cid}", "title": f"kidsyt train {cid}", "code_file": "train.ipynb",
+        "language": "python", "kernel_type": "notebook", "is_private": True, "enable_gpu": True,
+        "enable_internet": True, "dataset_sources": [ds], "competition_sources": [], "kernel_sources": [],
+    })
+    resp = api.kernels_push(str(kernel), acc=KAGGLE_GPU)
+    if getattr(resp, "error", None):
+        raise RuntimeError(f"Kaggle 노트북 올리기 실패: {resp.error}")
+    return f"{user}/kidsyt-train-{cid}", getattr(resp, "url", "")
+
+
+def train(name, api=None, sleep=time.sleep):
+    """학습 이미지를 Kaggle에 올려 학습을 맡기고, 끝날 때까지 상태를 확인해 결과 LoRA를 ComfyUI에 넣는다.
+    이미 맡긴 학습이 진행 중이면(화면을 다시 띄운 경우 등) 올리지 않고 상태 확인부터 이어 한다."""
+    d, work = char_dir(name), char_dir(name) / "kaggle"
+    info = lora(name)
+    api = api or kaggle_api()
+    user = api.get_config_value(api.CONFIG_NAME_USER)
+
+    def save(**kw):
+        info.update(kw, updated=time.strftime("%Y-%m-%d %H:%M"))
+        p._save(d / "lora.json", info)
+
+    try:
+        if info.get("state") not in ("queued", "running"):
+            info.clear()
+            save(state="uploading", started=time.strftime("%Y-%m-%d %H:%M"))
+            print("Kaggle에 학습 이미지를 올립니다", flush=True)
+            ds = _upload(api, name, user, work)
+            kernel, url = _push(api, name, user, ds, work)
+            save(state="queued", kernel=kernel, url=url)
+            print(f"학습을 맡겼습니다: {url}", flush=True)
+        while True:
+            st = api.kernels_status(info["kernel"])
+            state = st.status.name.lower()
+            if state != info["state"]:
+                print(f"Kaggle 상태: {state}", flush=True)
+            save(state=state)
+            if state == "complete":
+                break
+            if state not in ("queued", "running"):
+                raise RuntimeError(f"Kaggle 학습이 끝나지 못했습니다 ({state}). {st.failure_message or ''}")
+            sleep(KAGGLE_POLL_SEC)
+        out = work / "output"
+        shutil.rmtree(out, ignore_errors=True)
+        cid = meta(name)["id"]
+        api.kernels_output(info["kernel"], str(out), file_pattern=rf"^{cid}\.safetensors$|samples/", force=True)
+        found = next(out.rglob(f"{cid}.safetensors"), None)
+        if not found:
+            raise RuntimeError("Kaggle 결과에 LoRA 파일이 없습니다. 학습 기록을 확인하세요.")
+        p.COMFY_LORAS.mkdir(parents=True, exist_ok=True)
+        shutil.copy(found, p.COMFY_LORAS / lora_file(name))
+        shutil.rmtree(d / "samples", ignore_errors=True)  # 학습 중 만든 확인용 그림
+        if (samples := out / "output" / cid / "samples").exists():
+            shutil.copytree(samples, d / "samples")
+        save(state="done", file=lora_file(name), trigger=trigger(name), message="")
+        print(f"== 학습 완료: {lora_file(name)} (트리거 단어 {trigger(name)})", flush=True)
+    except Exception as e:
+        if info.get("kernel"):  # 실패 원인을 볼 수 있게 Kaggle 실행 기록을 받아 둔다
+            try:
+                api.kernels_output(info["kernel"], str(work / "output"), file_pattern=r"^$", force=True)
+            except Exception:
+                pass
+        save(state="error", message=str(e))
+        raise
+
+
+def log_tail(name, n=8):
+    """마지막 Kaggle 실행 기록의 끝부분 (실패 원인 확인용)."""
+    logs = sorted((char_dir(name) / "kaggle" / "output").glob("*.log"))
+    return "\n".join(logs[-1].read_text().splitlines()[-n:]) if logs else ""
+
+
+# ── 작업 실행 ────────────────────────────────────────────────────
+
+
+def start(name, job):
+    """학습 이미지 생성(images) 또는 Kaggle 학습(train)을 별도 프로세스로 띄운다."""
+    d = char_dir(name)
+    if p.running(d):
+        return
+    cmd = [sys.executable, __file__, job, name]
+    if job == "images" and Path("/usr/bin/caffeinate").exists():  # 생성 중 잠자기 방지 (학습은 Kaggle에서 돈다)
+        cmd = ["/usr/bin/caffeinate", "-i", *cmd]
+    with open(d / "job.log", "a") as log:  # 화면은 마지막 시작 줄부터만 보여준다
+        log.write(JOB_TITLE[job] + "\n")
+        log.flush()
+        subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, cwd=p.ROOT)
+
+
+def job_log(name):
+    f = char_dir(name) / "job.log"
+    lines = f.read_text().splitlines() if f.exists() else []
+    starts = [i for i, line in enumerate(lines) if line.startswith(tuple(JOB_TITLE.values()))]
+    return lines[starts[-1]:] if starts else lines
+
+
+if __name__ == "__main__":
+    job, name = sys.argv[1], sys.argv[2]
+    d = char_dir(name)
+    for _ in range(20):  # 화면이 실행 여부를 확인하느라 잠깐 잠금을 쥘 수 있다
+        if lock := p._lock(d):
+            break
+        time.sleep(0.1)
+    else:
+        sys.exit("이미 실행 중입니다.")
+    (d / "run.pid").write_text(str(os.getpgrp()))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("중지됨"))
+    {"images": make_images, "train": train}[job](name)
