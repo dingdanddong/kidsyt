@@ -1,5 +1,5 @@
 {
- "common": "Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions, colors, line thickness and 2D flat cartoon style. Do not add clothes, accessories or body parts it does not have. Only this one character.",
+ "common": "Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, line thickness and 2D flat cartoon style. Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character.",
  "items": [
   {
    "no": "01",
