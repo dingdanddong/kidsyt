@@ -21,6 +21,7 @@ import signal
 import subprocess
 import sys
 import time
+import zipfile
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
@@ -65,7 +66,7 @@ def _load(path):
     return json.loads(path.read_text()) if path.exists() else None
 
 
-RUN_START = ("== 전체 실행합니다", "== 키프레임까지 실행합니다")  # 화면 로그는 마지막으로 이 줄이 나온 곳부터 보여준다
+RUN_START = ("== 전체 실행합니다", "== 키프레임까지 실행합니다", "== 학습용 그림을 만듭니다")  # 화면 로그는 마지막으로 이 줄로 시작하는 곳부터 보여준다
 
 
 def working(proj, scene=None, stage=None):
@@ -692,8 +693,8 @@ def flicker(frames):
     return float(diffs.max() / (np.median(diffs) + 1))
 
 
-def score(proj):
-    """점수가 없는 후보 클립 전부에 수치 지표를 매긴다 (별도 프로세스에서 실행)."""
+def _dino():
+    """DINOv2 이미지 임베딩 함수. torch를 올리므로 별도 프로세스(_sub)에서만 쓴다."""
     import torch
     from transformers import AutoImageProcessor, AutoModel
 
@@ -706,6 +707,12 @@ def score(proj):
             out = model(**proc(images=images, return_tensors="pt").to(device)).pooler_output
         return torch.nn.functional.normalize(out, dim=-1)
 
+    return embed
+
+
+def score(proj):
+    """점수가 없는 후보 클립 전부에 수치 지표를 매긴다 (별도 프로세스에서 실행)."""
+    embed = _dino()
     # 그 씬에 나오는 캐릭터 원본과 비교한다. 클립을 이어 붙이며 캐릭터가 조금씩 변해 가는 것도 잡으려면
     # 시작 프레임이 아니라 원본이 기준이어야 한다
     n_chars, refs = len(characters(proj)), {}
@@ -864,6 +871,104 @@ def compose(proj):
     (proj / "final.tmp.mp4").rename(proj / "final.mp4")
 
 
+# ── 학습용 그림 (선택) ───────────────────────────────────────────
+# 캐릭터 LoRA 학습(training/kaggle_lora.ipynb)에 쓸 그림을 캐릭터 원본 한 장으로 만든다.
+# training/prompts.json의 각도·표정·동작 프롬프트마다 후보를 몇 장 만들고, 원본과 비슷한 것을 <번호>.png로 고른다.
+# 결과는 projects/<이름>/training/<캐릭터 번호>/. 화면에서 빼거나 다시 만든 뒤 zip으로 받아 노트북에 올린다.
+
+TRAIN_PROMPTS = ROOT / "training/prompts.json"
+TRAIN_W, TRAIN_H = 1024, 1024  # 학습 그림은 긴 변 1024 이상 (BFL 권장)
+TRAIN_CANDIDATES = 3  # 번호마다 후보 수
+TRAIN_SIM_MIN = 0.6  # 원본과 유사도가 이보다 낮으면 화면에 '확인 필요'로 표시 (임시값)
+TRAIN_SIM_COPY = 0.97  # 이보다 높으면 프롬프트를 무시하고 원본을 거의 그대로 낸 것으로 보고 고르지 않는다 (임시값)
+
+
+def train_dir(proj, k):
+    return proj / "training" / str(k)
+
+
+def train_spec():
+    return json.loads(TRAIN_PROMPTS.read_text())
+
+
+def pick_train(sims):
+    """한 번호의 후보 {파일 이름: 원본과 유사도} 중 고를 것. 원본을 거의 그대로 낸 후보는 빼고 가장 비슷한 것, 없으면 None."""
+    ok = {c: v for c, v in sims.items() if v < TRAIN_SIM_COPY}
+    return max(ok, key=ok.get) if ok else None
+
+
+def train_images(proj, k):
+    """캐릭터 k의 학습용 그림을 만든다. 고른 번호(<번호>.png)와 뺀 번호(<번호>.skip)는 건너뛴다."""
+    d = train_dir(proj, k)
+    d.mkdir(parents=True, exist_ok=True)
+    ref = _on_white(characters(proj)[k - 1][0])
+    ref.save(d / "00.png")  # 원본도 학습에 넣는다
+    spec = train_spec()
+    todo = [it for it in spec["items"] if not any((d / f"{it['no']}{x}").exists() for x in (".png", ".skip"))]
+    try:
+        for n, it in enumerate(todo, 1):
+            for c in range(TRAIN_CANDIDATES):
+                out = d / f"{it['no']}_c{c}.png"
+                if not out.exists():
+                    comfy("keyframe.json", ref, out, prompt=f"{spec['common']} {it['prompt']}",
+                          seed=random.randrange(2**31), width=TRAIN_W, height=TRAIN_H)
+            print(f"학습용 그림 {n}/{len(todo)}: {it['no']} {it['name']}", flush=True)
+    finally:
+        comfy_free()
+    _sub("train_score", proj)
+    scores = _load(d / "scores.json")
+    picked = _load(d / "picked.json") or {}
+    for it in todo:
+        best = pick_train({c: v for c, v in scores.items() if c.startswith(f"{it['no']}_c")})
+        if best:
+            shutil.copy(d / best, d / f"{it['no']}.png")
+            picked[it["no"]] = {"from": best, "sim": scores[best]}
+        else:
+            print(f"{it['no']} {it['name']}: 후보가 모두 원본과 거의 같아 고르지 않았습니다. 화면에서 다시 만드세요.", flush=True)
+    _save(d / "picked.json", picked)
+    print("== 학습용 그림 완료. 화면에서 확인하고 zip으로 받으세요.", flush=True)
+
+
+def train_score(proj):
+    """학습용 그림 후보마다 캐릭터 원본(00.png)과의 DINOv2 유사도를 매긴다 (별도 프로세스에서 실행)."""
+    embed = _dino()
+    for d in sorted((proj / "training").iterdir()):
+        path = d / "scores.json"
+        scores = _load(path) or {}
+        new = [c for c in sorted(d.glob("*_c*.png")) if c.name not in scores]
+        if new:
+            ref = embed([Image.open(d / "00.png").convert("RGB")])
+            for c in new:
+                scores[c.name] = round((embed([Image.open(c).convert("RGB")]) @ ref.T).item(), 3)
+            _save(path, scores)
+
+
+def redo_train_image(proj, k, no):
+    """그 번호를 지워 다음 실행 때 후보부터 새로 만든다."""
+    d = train_dir(proj, k)
+    for f in [d / f"{no}.png", d / f"{no}.skip", *d.glob(f"{no}_c*.png")]:
+        f.unlink(missing_ok=True)
+    for name in ("scores.json", "picked.json"):
+        if (data := _load(d / name)) is not None:
+            _save(d / name, {c: v for c, v in data.items() if c != no and not c.startswith(f"{no}_c")})
+
+
+def skip_train_image(proj, k, no):
+    """그 번호를 학습에서 뺀다 (다음 실행 때도 만들지 않는다)."""
+    d = train_dir(proj, k)
+    (d / f"{no}.png").unlink(missing_ok=True)
+    (d / f"{no}.skip").touch()
+
+
+def train_zip(proj, k):
+    """원본(00.png)과 고른 그림(<번호>.png)을 zip으로. 노트북이 파일 이름의 번호로 설명 글을 넣는다."""
+    d, buf = train_dir(proj, k), BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for f in sorted(d.glob("[0-9][0-9].png")):
+            z.write(f, f.name)
+    return buf.getvalue()
+
+
 # ── 실행 ─────────────────────────────────────────────────────────
 
 
@@ -891,13 +996,15 @@ def run(proj, until=None):
         working(proj)
 
 
-def start(proj, until=None):
-    """화면을 닫거나 Streamlit이 재시작돼도 끝까지 돌도록 새 세션으로 띄운다. caffeinate로 잠자기 방지."""
-    cmd = ["/usr/bin/caffeinate", "-i", sys.executable, __file__, "run", str(proj)] + (["--until", until] if until else [])
+def start(proj, until=None, train=None):
+    """화면을 닫거나 Streamlit이 재시작돼도 끝까지 돌도록 새 세션으로 띄운다. caffeinate로 잠자기 방지.
+    train: 영상 대신 그 캐릭터 번호의 학습용 그림을 만든다."""
+    opt = ["--until", until] if until else ["--train", str(train)] if train else []
+    cmd = ["/usr/bin/caffeinate", "-i", sys.executable, __file__, "run", str(proj)] + opt
     if running(proj):
         return
     with open(proj / "run.log", "a") as log:  # 서버 로그는 지우지 않는다. 화면은 마지막 시작 줄부터만 보여준다
-        log.write(RUN_START[until == "keyframes"] + "\n")
+        log.write((f"{RUN_START[2]} (캐릭터 {train})" if train else RUN_START[until == "keyframes"]) + "\n")
         log.flush()
         subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, cwd=ROOT)
 
@@ -980,6 +1087,10 @@ if __name__ == "__main__":
         (proj / "run.pid").write_text(str(os.getpgrp()))  # 중지 버튼이 이 프로세스 그룹을 통째로 끈다
         # 중지 버튼(SIGTERM)을 정상 종료로 바꿔 finally가 돌게 한다. 기본 동작은 정리 없이 바로 죽어서 모델이 남는다.
         signal.signal(signal.SIGTERM, lambda *_: sys.exit("중지됨"))
-        run(proj, sys.argv[4] if sys.argv[3:4] == ["--until"] else None)
+        opt, val = (sys.argv[3:5] + [None, None])[:2]
+        if opt == "--train":
+            train_images(proj, int(val))
+        else:
+            run(proj, val if opt == "--until" else None)
     else:
-        {"align": align, "score": score}[cmd](proj)
+        {"align": align, "score": score, "train_score": train_score}[cmd](proj)

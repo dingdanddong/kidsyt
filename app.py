@@ -114,6 +114,9 @@ with st.sidebar:
                     st.markdown(f"**캐릭터 {k}**")
                     st.image(str(img))
                     st.text_input("설명", desc, disabled=True, key=f"v_desc_{project}_{k}_{ev}")
+                    st.button("학습용 그림 만들기", key=f"train_{project}_{k}", width="stretch",
+                              disabled=p.running(proj), on_click=p.start, args=(proj,), kwargs={"train": k},
+                              help="이 캐릭터 원본 한 장으로 각도·표정·동작별 그림을 만듭니다 (LoRA 학습용, 약 15~20분)")
             if st.button("수정", width="stretch", disabled=p.running(proj), help="실행 중에는 수정할 수 없습니다"):
                 # 캐릭터 칸마다 번호와 상관없는 id를 붙여, 중간 칸을 지워도 다른 칸의 입력이 섞이지 않게 한다
                 st.session_state.update(editing=project, edit_v=ev + 1, next_slot=len(chars),
@@ -216,7 +219,7 @@ def status():
     """3초마다 실행 로그를 보여준다. 실행이 끝나면 화면 전체를 다시 그려 결과를 띄운다."""
     now = p.running(proj)
     lines = (proj / "run.log").read_text().splitlines() if (proj / "run.log").exists() else []
-    starts = [i for i, l in enumerate(lines) if l in p.RUN_START]
+    starts = [i for i, l in enumerate(lines) if l.startswith(p.RUN_START)]
     log = "\n".join(lines[starts[-1]:] if starts else lines)  # 이번 실행 로그만 (파일 전체는 서버에 그대로 남는다)
     if now:
         st.info("실행 중입니다. 브라우저를 닫아도 계속됩니다.")
@@ -252,6 +255,38 @@ if final.exists():
     st.download_button("다운로드", final.read_bytes, file_name=f"{project}.mp4", mime="video/mp4", on_click="ignore")
     st.warning("아동 콘텐츠입니다. 업로드 전에 끝까지 직접 확인하세요."
                + (f" 특히 대체 처리된 씬: {', '.join(map(str, fallbacks))}" if fallbacks else ""))
+
+# 학습용 그림 (캐릭터 LoRA 학습용, 선택): 캐릭터마다 번호별 그림을 보고 빼거나 다시 만든 뒤 zip으로 받는다
+spec = p.train_spec()
+for k, _ in enumerate(p.characters(proj), 1):
+    td = p.train_dir(proj, k)
+    if not td.exists():
+        continue
+    picked = p._load(td / "picked.json") or {}
+    with st.expander(f"캐릭터 {k} 학습용 그림 {len(list(td.glob('[0-9][0-9].png')))}장", expanded=True):
+        st.caption("원본(00)과 각도·표정·동작별 그림입니다. 원본과 디자인이 달라진 그림은 **빼기**, 다시 그리려면 **다시** 후 "
+                   "학습용 그림 만들기를 한 번 더 누르세요. zip을 Kaggle 노트북에 그대로 올리면 설명 글은 번호대로 들어갑니다.")
+        cols = st.columns(4)
+        cols[0].image(str(td / "00.png"), caption="00 원본")
+        for i, it in enumerate(spec["items"], 1):
+            no, col = it["no"], cols[i % 4]
+            f = td / f"{no}.png"
+            if f.exists():
+                sim = picked.get(no, {}).get("sim")
+                warn = " ⚠ 확인 필요" if sim is not None and sim < p.TRAIN_SIM_MIN else ""
+                col.image(str(f), caption=f"{no} {it['name']} · 유사도 {sim}{warn}")
+            elif (td / f"{no}.skip").exists():
+                col.caption(f"{no} {it['name']}: 뺌")
+            elif any(td.glob(f"{no}_c*.png")) and not running:
+                col.caption(f"{no} {it['name']}: 후보가 모두 원본과 거의 같아 고르지 못했습니다")
+            else:
+                continue
+            a, b = col.columns(2)
+            a.button("다시", key=f"tredo_{k}_{no}", on_click=p.redo_train_image, args=(proj, k, no), disabled=running)
+            if f.exists():
+                b.button("빼기", key=f"tskip_{k}_{no}", on_click=p.skip_train_image, args=(proj, k, no), disabled=running)
+        st.download_button("zip 받기", p.train_zip(proj, k), file_name=f"{project}_캐릭터{k}_학습용.zip",
+                           mime="application/zip", on_click="ignore", key=f"tzip_{k}")
 
 # 콘티 없이 예전 방식(한 컷으로 끝까지 이어 붙이기)으로 기획된 프로젝트
 if m and "story" not in m and all(s.get("motion_prompt") for s in scenes):

@@ -163,6 +163,27 @@ assert not any((d / f).exists() for f in ("align.json", "lyrics.ass", "manifest.
 p.invalidate(d, {"song"})
 assert not (d / "vocals.wav").exists()
 
+# 학습용 그림: 원본을 거의 그대로 낸 후보는 빼고 가장 비슷한 것. 다시·빼기·zip
+assert p.pick_train({"01_c0.png": 0.8, "01_c1.png": 0.99, "01_c2.png": 0.7}) == "01_c0.png"
+assert p.pick_train({"01_c0.png": 0.98}) is None
+spec = p.train_spec()
+assert len(spec["items"]) == 26 and all(set(it) == {"no", "group", "name", "prompt", "caption"} for it in spec["items"])
+d = Path(tempfile.mkdtemp())
+td = p.train_dir(d, 1)
+td.mkdir(parents=True)
+for f in ("00.png", "01.png", "01_c0.png", "01_c1.png", "02.png", "02_c0.png"):
+    (td / f).write_text("x")
+p._save(td / "scores.json", {"01_c0.png": 0.8, "01_c1.png": 0.7, "02_c0.png": 0.9})
+p._save(td / "picked.json", {"01": {"from": "01_c0.png", "sim": 0.8}, "02": {"from": "02_c0.png", "sim": 0.9}})
+p.redo_train_image(d, 1, "01")
+assert sorted(f.name for f in td.glob("*.png")) == ["00.png", "02.png", "02_c0.png"]
+assert p._load(td / "scores.json") == {"02_c0.png": 0.9} and list(p._load(td / "picked.json")) == ["02"]
+p.skip_train_image(d, 1, "02")
+assert not (td / "02.png").exists() and (td / "02.skip").exists()
+(td / "03.png").write_text("x")
+import zipfile, io
+assert zipfile.ZipFile(io.BytesIO(p.train_zip(d, 1))).namelist() == ["00.png", "03.png"]
+
 # 실행 잠금: 누가 쥐고 있으면 실행 중이고 두 번째 잠금은 실패, 놓으면 실행 중 아님
 d = Path(tempfile.mkdtemp())
 assert not p.running(d)
