@@ -94,8 +94,9 @@ class Status(Enum):
 class FakeApi:
     CONFIG_NAME_USER = "username"
 
-    def __init__(self, statuses, dataset_exists=False, forbidden_after_create=0):
+    def __init__(self, statuses, dataset_exists=False, forbidden_after_create=0, status_errors=0):
         self.statuses, self.exists, self.log = list(statuses), dataset_exists, []
+        self.status_errors = status_errors  # 실제 Kaggle: 학습 상태 조회도 한동안 403으로 실패할 때가 있다
         self.forbidden = forbidden_after_create  # 실제 Kaggle: 만든 직후 잠깐 상태 조회가 403으로 실패한다
 
     def get_config_value(self, k):
@@ -124,6 +125,9 @@ class FakeApi:
         return SimpleNamespace(error=None, url="https://kaggle.com/x")
 
     def kernels_status(self, kernel):
+        if self.status_errors:
+            self.status_errors -= 1
+            raise RuntimeError("403 Client Error: Forbidden")
         return SimpleNamespace(status=self.statuses.pop(0), failure_message="boom")
 
     def kernels_output(self, kernel, path, file_pattern, force):
@@ -161,6 +165,17 @@ api = FakeApi([Status.COMPLETE], forbidden_after_create=2)
 lib.train("뽀삐", api=api, sleep=lambda s: None)
 assert lib.lora("뽀삐")["state"] == "done", lib.lora("뽀삐")
 assert [e[0] for e in api.log][:2] == ["new", "push"], api.log
+
+# 학습 상태 조회가 몇 번 실패해도 학습 실패로 보지 않고 이어서 확인한다. 계속 실패하면 그때 실패로 본다
+api = FakeApi([Status.RUNNING, Status.COMPLETE], status_errors=3)
+lib.train("뽀삐", api=api, sleep=lambda s: None)
+assert lib.lora("뽀삐")["state"] == "done", lib.lora("뽀삐")
+api = FakeApi([Status.RUNNING], status_errors=lib.KAGGLE_STATUS_RETRIES)
+try:
+    lib.train("뽀삐", api=api, sleep=lambda s: None)
+    raise AssertionError("계속 실패하면 학습 실패로 봐야 한다")
+except RuntimeError as e:
+    assert "연속 확인하지 못했습니다" in str(e) and lib.lora("뽀삐")["state"] == "error", e
 
 api = FakeApi([Status.RUNNING, Status.ERROR])
 try:

@@ -37,6 +37,7 @@ SIM_COPY = 0.97  # 이보다 높으면 프롬프트를 무시하고 원본을 �
 
 KAGGLE_GPU = "NvidiaTeslaT4"
 KAGGLE_POLL_SEC = 120  # 학습 상태를 확인하는 간격
+KAGGLE_STATUS_RETRIES = 15  # 상태 조회가 이만큼 연속 실패해야(약 30분) 학습 실패로 본다
 JOB_TITLE = {"images": "== 학습 이미지를 만듭니다", "train": "== 학습을 시작합니다"}
 
 
@@ -300,8 +301,17 @@ def train(name, api=None, sleep=time.sleep):
             kernel, url = _push(api, name, user, ds, work)
             save(state="queued", kernel=kernel, url=url)
             print(f"학습을 맡겼습니다: {url}", flush=True)
+        fails = 0
         while True:
-            st = api.kernels_status(info["kernel"])
+            try:
+                st = api.kernels_status(info["kernel"])
+                fails = 0
+            except Exception as e:  # Kaggle이 가끔 한동안 403을 준다. 학습은 계속 돌고 있으니 바로 실패로 보지 않는다
+                fails += 1
+                if fails >= KAGGLE_STATUS_RETRIES:
+                    raise RuntimeError(f"Kaggle 학습 상태를 {fails}번 연속 확인하지 못했습니다: {e}")
+                sleep(KAGGLE_POLL_SEC)
+                continue
             state = st.status.name.lower()
             if state != info["state"]:
                 print(f"Kaggle 상태: {state}", flush=True)
