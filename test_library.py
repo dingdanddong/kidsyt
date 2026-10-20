@@ -20,6 +20,9 @@ Image.new("RGBA", (64, 48), (255, 0, 0, 0)).save(tmp / "pup.png")
 lib.create("뽀삐", tmp / "pup.png", "주황 강아지")
 assert lib.names() == ["뽀삐"] and lib.meta("뽀삐")["desc"] == "주황 강아지"
 cid = lib.meta("뽀삐")["id"]
+lib.set_desc("뽀삐", "주황 강아지, 파란 목줄")  # 설명만 바뀌고 id(Kaggle·LoRA 이름)는 그대로
+assert lib.meta("뽀삐") == {"id": cid, "desc": "주황 강아지, 파란 목줄"}
+lib.set_desc("뽀삐", "주황 강아지")
 assert lib.trigger("뽀삐") == f"kds{cid}" and lib.lora_file("뽀삐") == f"kidsyt_{cid}.safetensors"
 assert lib.clean_name(' 뽀/삐. ') == "뽀삐"
 proj = tmp / "proj"

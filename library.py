@@ -68,6 +68,14 @@ def create(name, image, desc):
     p._save(d / "meta.json", {"id": uuid.uuid4().hex[:8], "desc": desc})
 
 
+def set_desc(name, desc):
+    """설명만 바꾼다. 학습 이미지·LoRA는 설명을 쓰지 않아 그대로 둔다.
+    이미 만든 프로젝트는 설명을 복사해 가지고 있어 바뀌지 않는다 (프로젝트 화면의 수정에서 바꾼다)."""
+    m = meta(name)
+    m["desc"] = desc
+    p._save(char_dir(name) / "meta.json", m)
+
+
 def copy_to_project(name, proj, k):
     """저장소 캐릭터를 프로젝트의 캐릭터 k로 넣는다 (원본·설명을 복사하고 저장소 이름으로 연결)."""
     d, out = char_dir(name), proj / "characters"

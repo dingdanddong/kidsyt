@@ -63,7 +63,17 @@ def render():
     st.header(name)
     left, right = st.columns([1, 3])
     left.image(str(d / "image.png"))
-    right.write(lib.meta(name)["desc"])
+    desc = lib.meta(name)["desc"]
+    right.write(desc)
+    with right.popover("설명 수정"):
+        dv = st.session_state.setdefault("desc_v", 0)  # 저장하면 올려서 입력칸을 새 설명으로 다시 채운다
+        new = st.text_area("설명", desc, height=180, key=f"desc_{name}_{dv}").strip()
+        st.caption("앞으로 이 캐릭터를 고르는 프로젝트부터 새 설명이 들어갑니다. 이미 만든 프로젝트는 프로젝트 화면의 "
+                   "**수정**에서 바꿉니다. 학습 이미지·LoRA는 설명을 쓰지 않아 다시 만들 필요가 없습니다.")
+        if st.button("저장", type="primary", key=f"desc_save_{name}", disabled=not new or new == desc):
+            lib.set_desc(name, new)
+            st.session_state.desc_v = dv + 1
+            st.rerun()
     state = info.get("state")
     if state:
         text = f"**학습:** {LORA_STATE.get(state, state)}" + (f" · {info['updated']}" if info.get("updated") else "")
