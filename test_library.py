@@ -91,8 +91,9 @@ class Status(Enum):
 class FakeApi:
     CONFIG_NAME_USER = "username"
 
-    def __init__(self, statuses, dataset_exists=False):
+    def __init__(self, statuses, dataset_exists=False, forbidden_after_create=0):
         self.statuses, self.exists, self.log = list(statuses), dataset_exists, []
+        self.forbidden = forbidden_after_create  # 실제 Kaggle: 만든 직후 잠깐 상태 조회가 403으로 실패한다
 
     def get_config_value(self, k):
         return "me"
@@ -101,6 +102,9 @@ class FakeApi:
         if not self.exists:
             self.exists = True
             raise RuntimeError("404")
+        if self.forbidden:
+            self.forbidden -= 1
+            raise RuntimeError("403 Client Error: Forbidden")
         return "ready"
 
     def dataset_create_new(self, folder, public, quiet):
@@ -149,6 +153,12 @@ lib.train("뽀삐", api=api, sleep=lambda s: None)
 assert api.log[0][0] == "output" and lib.lora("뽀삐")["state"] == "done"
 
 # 실패: 상태와 원인을 남기고 Kaggle 실행 기록을 받아 둔다
+# 만든 직후 상태 조회가 403으로 두 번 실패해도 기다렸다가 학습을 이어 간다
+api = FakeApi([Status.COMPLETE], forbidden_after_create=2)
+lib.train("뽀삐", api=api, sleep=lambda s: None)
+assert lib.lora("뽀삐")["state"] == "done", lib.lora("뽀삐")
+assert [e[0] for e in api.log][:2] == ["new", "push"], api.log
+
 api = FakeApi([Status.RUNNING, Status.ERROR])
 try:
     lib.train("뽀삐", api=api, sleep=lambda s: None)

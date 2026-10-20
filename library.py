@@ -222,7 +222,7 @@ def notebook(name):
     return nb
 
 
-def _upload(api, name, user, work):
+def _upload(api, name, user, work, sleep=time.sleep):
     """학습 이미지를 비공개 데이터셋으로 올리고(있으면 새 버전) 준비될 때까지 기다린다."""
     cid = meta(name)["id"]
     ds = f"{user}/kidsyt-{cid}"
@@ -240,11 +240,17 @@ def _upload(api, name, user, work):
         resp = api.dataset_create_new(str(data), public=False, quiet=True)
     if getattr(resp, "error", None):
         raise RuntimeError(f"Kaggle 데이터셋 올리기 실패: {resp.error}")
+    # 만든 직후 잠깐은 상태 조회가 403(없는 것처럼)으로 실패한다. 준비될 때까지 기다리되,
+    # 진짜 권한 문제가 숨지 않게 10분이 지나면 마지막 에러를 함께 보여준다.
+    last = None
     for _ in range(60):
-        if api.dataset_status(ds) == "ready":
-            return ds
-        time.sleep(10)
-    raise RuntimeError("Kaggle 데이터셋이 10분 안에 준비되지 않았습니다.")
+        try:
+            if api.dataset_status(ds) == "ready":
+                return ds
+        except Exception as e:
+            last = e
+        sleep(10)
+    raise RuntimeError("Kaggle 데이터셋이 10분 안에 준비되지 않았습니다." + (f" 마지막 에러: {last}" if last else ""))
 
 
 def _push(api, name, user, ds, work):
@@ -282,7 +288,7 @@ def train(name, api=None, sleep=time.sleep):
             info.clear()
             save(state="uploading", started=time.strftime("%Y-%m-%d %H:%M"))
             print("Kaggle에 학습 이미지를 올립니다", flush=True)
-            ds = _upload(api, name, user, work)
+            ds = _upload(api, name, user, work, sleep)
             kernel, url = _push(api, name, user, ds, work)
             save(state="queued", kernel=kernel, url=url)
             print(f"학습을 맡겼습니다: {url}", flush=True)
