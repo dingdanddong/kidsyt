@@ -1,5 +1,7 @@
 """캐릭터 저장소 확인 (모델·Kaggle 없이). 실행: .venv/bin/python test_library.py"""
 
+import contextlib
+import io
 import json
 import tempfile
 from enum import Enum
@@ -81,6 +83,15 @@ assert {i["no"]: i for i in lib.images("뽀삐")}["02"]["state"] == "uploaded" a
 src = "".join("".join(c["source"]) for c in lib.notebook("뽀삐")["cells"])
 assert f'NAME = "{cid}"' in src and f'TRIGGER = "{lib.trigger("뽀삐")}"' in src
 assert '"14": "greeting' in src and '"15":' not in src
+
+# 학습 설정 파일: id가 '45e86782'처럼 소수로 읽힐 수 있는 글자여도 글자 그대로 들어가야 한다 (학습 도구가 YAML을 그렇게 읽는다)
+code = ["".join(c["source"]) for c in lib.notebook("뽀삐")["cells"] if c["cell_type"] == "code"]
+setup = next(c for c in code if c.startswith("# ── 설정")).replace(f'NAME = "{cid}"', 'NAME = "45e86782"')
+make = next(c for c in code if "CONFIG = " in c).replace('Path("/tmp")', f'Path("{tmp}")')
+ns = {"Path": Path}
+with contextlib.redirect_stdout(io.StringIO()):
+    exec(setup + "\n" + make, ns)
+assert ns["CONFIG"].suffix == ".json" and json.loads(ns["CONFIG"].read_text())["config"]["name"] == "45e86782"
 
 
 # Kaggle 학습: 데이터셋 올리기 → 노트북 올리기 → 상태 확인 → 결과 LoRA를 ComfyUI에 넣기
