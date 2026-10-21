@@ -187,6 +187,28 @@ info = lib.lora("뽀삐")
 assert info["state"] == "error" and "error" in info["message"] and "boom" in info["message"]
 assert lib.log_tail("뽀삐") == "line1\nline2"
 
+# Kaggle 실행 기록: 끝에 붙는 nbconvert(노트북→HTML) 기록은 빼고, 실패한 곳(Traceback부터)을 보여준다
+log = sorted((tmp / "library/뽀삐/kaggle/output").glob("*.log"))[-1]
+entries = [
+    {"stream_name": "stdout", "time": 3.0, "data": "설치 중\n"},
+    {"stream_name": "stderr", "time": 150.1, "data": "Traceback (most recent call last):\n"},
+    {"stream_name": "stderr", "time": 150.1, "data": '  File "<cell>", line 5, in <module>\n'},
+    {"stream_name": "stderr", "time": 150.2, "data": "subprocess.CalledProcessError: Command 'pip' returned non-zero exit status 1.\n"},
+    {"stream_name": "stderr", "time": 155.1, "data": "/usr/local/lib/python3.13/dist-packages/nbconvert/filters/markdown_mistune.py:12: "
+                                                       "SyntaxWarning: invalid escape sequence '\\|'\n"},
+    {"stream_name": "stderr", "time": 155.1, "data": "  cells[i][c] = re.sub('\\\\|', '|', cell)\n"},
+    {"stream_name": "stderr", "time": 155.9, "data": "[NbConvertApp] Converting notebook __notebook__.ipynb to notebook\n"},
+    {"stream_name": "stderr", "time": 159.0, "data": "[NbConvertApp] Writing 344117 bytes to __results__.html\n"},
+]
+want = ("Traceback (most recent call last):\n  File \"<cell>\", line 5, in <module>\n"
+        "subprocess.CalledProcessError: Command 'pip' returned non-zero exit status 1.")
+log.write_text(json.dumps(entries))
+assert lib.log_tail("뽀삐") == want, lib.log_tail("뽀삐")
+log.write_text("[" + "\n,".join(json.dumps(e, ensure_ascii=False, separators=(",", ":")) for e in entries) + "\n]")
+assert lib.log_tail("뽀삐") == want
+log.write_text("\n".join("," + json.dumps(e) for e in entries) + "\n]")  # 앞이 잘린 기록
+assert lib.log_tail("뽀삐") == want
+
 # 작업 기록: 마지막 시작 줄부터
 (tmp / "library/뽀삐/job.log").write_text("== 학습 이미지를 만듭니다\nold\n== 학습을 시작합니다\nnew\n")
 assert lib.job_log("뽀삐") == ["== 학습을 시작합니다", "new"]

@@ -83,7 +83,7 @@ def render():
         elif state == "error":
             right.error(info.get("message", ""))
             if tail := lib.log_tail(name):
-                with right.expander("Kaggle 실행 기록 끝부분"):
+                with right.expander("Kaggle 실행 기록 (실패한 곳)", expanded=True):
                     st.code(tail, language=None)
         elif not running:  # 상태를 확인하던 프로세스가 끝났다 (서버 재시작 등). Kaggle 학습은 계속되고 있을 수 있다
             right.button("상태 다시 확인", on_click=lib.start, args=(name, "train"))

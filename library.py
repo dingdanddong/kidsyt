@@ -345,10 +345,34 @@ def train(name, api=None, sleep=time.sleep):
         raise
 
 
-def log_tail(name, n=8):
-    """마지막 Kaggle 실행 기록의 끝부분 (실패 원인 확인용)."""
+def log_tail(name, n=20):
+    """마지막 Kaggle 실행 기록에서 실패 원인 부분: 마지막 오류(Traceback·Error·SystemExit)부터, 없으면 끝 n줄.
+    기록은 [{"stream_name", "time", "data"}, ...] 형식이고, 끝에는 Kaggle이 노트북을 HTML로 바꾸는 nbconvert 기록이
+    붙어 실패 원인을 가리므로 뺀다."""
     logs = sorted((char_dir(name) / "kaggle" / "output").glob("*.log"))
-    return "\n".join(logs[-1].read_text().splitlines()[-n:]) if logs else ""
+    if not logs:
+        return ""
+    text = logs[-1].read_text()
+    try:
+        text = "".join(e.get("data", "") for e in json.loads(text))
+    except (ValueError, AttributeError):  # 형식이 다르면 data 값만 뽑는다
+        if parts := re.findall(r'"data":\s*"((?:[^"\\]|\\.)*)"', text):
+            text = "".join(json.loads(f'"{x}"') for x in parts)
+    lines, skip = [], False
+    for line in text.splitlines():
+        if skip or not line.strip():  # nbconvert 경고 다음 줄은 그 경고가 가리키는 코드 한 줄
+            skip = False
+            continue
+        if "nbconvert" in line or "NbConvertApp" in line:
+            skip = "Warning" in line
+            continue
+        lines.append(line)
+    errs = [i for i, line in enumerate(lines) if re.match(r"[\w.]*(Error|Exception|SystemExit)\b", line.strip())]
+    if not errs:
+        return "\n".join(lines[-n:])
+    tbs = [i for i, line in enumerate(lines[:errs[-1]]) if line.startswith("Traceback")]
+    start = tbs[-1] if tbs and errs[-1] - tbs[-1] < 2 * n else max(errs[-1] - 3, 0)  # 오류의 Traceback부터
+    return "\n".join(lines[start:][:2 * n])
 
 
 # ── 작업 실행 ────────────────────────────────────────────────────
