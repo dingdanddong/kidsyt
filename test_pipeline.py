@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 import pipeline as p
 
@@ -162,6 +163,64 @@ p.invalidate(d, {"lyrics"})
 assert not any((d / f).exists() for f in ("align.json", "lyrics.ass", "manifest.json")) and (d / "vocals.wav").exists()
 p.invalidate(d, {"song"})
 assert not (d / "vocals.wav").exists()
+
+# 키프레임 후보: 학습한 캐릭터가 있으면 LoRA 세기·참조 조합을 달리해 3장, 유사도 순으로 VLM 검수해 처음 통과한 것을 고른다.
+# 모두 미달이면 한 번 더 만들고, 그래도 미달이면 가장 비슷한 것을 쓰고 기록한다
+d = Path(tempfile.mkdtemp())
+(d / "characters").mkdir()
+for k in (1, 2):
+    Image.new("RGB", (8, 8), "white").save(d / f"characters/{k}.png")
+    (d / f"characters/{k}.txt").write_text(f"캐릭터 {k}")
+p._save(d / "manifest.json", {"story": {"characters": ["the pup", "the chick"]}, "scenes": [
+    {"id": 0, "shot": True, "cast": [1, 2], "keyframe_prompt": "They play.", "background": "a farm", "layout": ""},
+    {"id": 1, "shot": True, "cast": [2], "keyframe_prompt": "It naps.", "background": "a farm", "layout": ""}]})
+made, sims, vlm = [], {}, {}
+real = (p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload)
+
+
+def fake_comfy(workflow, images, out, loras=(), **values):
+    made.append((out.parent.name, out.name, len(images), list(loras), values["prompt"]))
+    Image.new("RGB", (8, 8)).save(out)
+
+
+def fake_sub(stage, proj):
+    assert stage == "kfscore"
+    for c in sorted(proj.glob("scenes/*/kf*_*.png")):
+        f = c.parent / "kf_scores.json"
+        sc = p._load(f) or {}
+        sc.setdefault(c.name, sims[(c.parent.name, c.name)])
+        p._save(f, sc)
+
+
+p.comfy, p.comfy_free, p._sub, p.unload = fake_comfy, lambda: None, fake_sub, lambda m: None
+p.char_lora = lambda proj, k: ("pup.safetensors", "kdspup") if k == 1 else None
+p.vlm_keyframe = lambda proj, s, c: {"ok": vlm.get((c.parent.name, c.name), False), "reason": "-"}
+sims.update({("000", "kf0_0.png"): 0.7, ("000", "kf0_1.png"): 0.8, ("000", "kf0_2.png"): 0.5})
+vlm.update({("000", "kf0_0.png"): True})  # 0.8짜리는 VLM 미달, 그다음 0.7짜리가 통과
+sims.update({("001", f"kf{r}_{i}.png"): v for r in (0, 1) for i, v in enumerate([0.3, 0.6, 0.4] if r == 0 else [0.2, 0.5, 0.1])})
+p.keyframes(d)
+s0 = [m for m in made if m[0] == "000"]
+assert [(n, imgs, loras) for _, n, imgs, loras, _ in s0] == [
+    ("kf0_0.png", 2, [("pup.safetensors", 0.6)]),  # LoRA 0.6 + 참조 2장
+    ("kf0_1.png", 1, [("pup.safetensors", 0.8)]),  # LoRA 0.8, LoRA 캐릭터 참조 뺌
+    ("kf0_2.png", 2, [])], s0                      # 참조만
+assert "the pup is kdspup." in s0[0][4] and "kdspup" not in s0[2][4]
+qa = p._load(d / "scenes/000/kf_qa.json")
+assert qa["selected"] == "kf0_0.png" and qa["variants"]["kf0_0.png"] == "LoRA 0.6 + 참조" and "fallback" not in qa
+assert list(qa["vlm"]) == ["kf0_1.png", "kf0_0.png"] and (d / "scenes/000/keyframe.png").exists()
+# 학습한 캐릭터가 없는 컷: LoRA 없이 3장, 두 번 모두 미달이면 가장 비슷한 것(0.6)을 쓰고 기록
+s1 = [m for m in made if m[0] == "001"]
+assert [n for _, n, *_ in s1] == [f"kf{r}_{i}.png" for r in (0, 1) for i in range(3)] and all(not m[3] for m in s1)
+qa = p._load(d / "scenes/001/kf_qa.json")
+assert qa["selected"] == "kf0_1.png" and "모두 검수 미달" in qa["fallback"] and qa["round"] == 1
+# 영상만 다시: 키프레임과 후보·기록은 남긴다. 키프레임부터 다시: 모두 지운다
+(d / "scenes/000/clip.mp4").write_text("x")
+p.reset_scene(d, 0)
+assert sorted(f.name for f in (d / "scenes/000").iterdir()) == \
+    ["keyframe.png", "kf0_0.png", "kf0_1.png", "kf0_2.png", "kf_qa.json", "kf_scores.json"]
+p.reset_scene(d, 0, keyframe=True)
+assert not any((d / "scenes/000").iterdir())
+p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
 
 # 실행 잠금: 누가 쥐고 있으면 실행 중이고 두 번째 잠금은 실패, 놓으면 실행 중 아님
 d = Path(tempfile.mkdtemp())

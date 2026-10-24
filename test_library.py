@@ -225,12 +225,12 @@ assert lib.log_tail("뽀삐") == want
 assert lib.job_log("뽀삐") == ["== 학습을 시작합니다", "new"]
 
 # 키프레임 LoRA: 모델을 불러오는 노드 뒤에 LoRA를 차례로 붙이고, 모델을 쓰던 노드는 마지막 LoRA를 쓴다
-wf = p._add_loras(json.loads((p.WORKFLOWS / "keyframe.json").read_text()), ["a.safetensors", "b.safetensors"])
+wf = p._add_loras(json.loads((p.WORKFLOWS / "keyframe.json").read_text()), [("a.safetensors", 0.6), ("b.safetensors", 0.8)])
 guider = next(v for v in wf.values() if v["class_type"] == "CFGGuider")["inputs"]
 chain, k = [], guider["model"][0]
 while wf[k]["class_type"] == "LoraLoaderModelOnly":
-    chain.append(wf[k]["inputs"]["lora_name"])
+    chain.append((wf[k]["inputs"]["lora_name"], wf[k]["inputs"]["strength_model"]))
     k = wf[k]["inputs"]["model"][0]
-assert chain == ["b.safetensors", "a.safetensors"] and wf[k]["class_type"] == "UNETLoader"
+assert chain == [("b.safetensors", 0.8), ("a.safetensors", 0.6)] and wf[k]["class_type"] == "UNETLoader"
 
 print("ok")

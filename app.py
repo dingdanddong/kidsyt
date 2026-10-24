@@ -340,6 +340,8 @@ for s in scenes:
     shot = p.is_shot(s)
     qa = p._load(d / "qa.json") or {}
     scores = p._load(d / "scores.json") or {}
+    kfqa = p._load(d / "kf_qa.json") or {}  # 키프레임 후보 검수 기록
+    kf_scores = p._load(d / "kf_scores.json") or {}
     with st.container(border=True):
         if current.get("scene") == s["id"]:
             st.markdown(f'<div class="scene-busy"><i></i>{s["id"] + 1}번 씬 {current["stage"]}</div>', unsafe_allow_html=True)
@@ -354,6 +356,15 @@ for s in scenes:
                 kf_line = f"키프레임: {p.keyframe_text(s)}\n" if shot and "keyframe_prompt" in s else ""
                 st.text(f"장소: {s.get('location', '-')} · 등장: {who}\n배경: {s.get('background', '-')}\n"
                         f"{kf_line}움직임: {s.get('motion_prompt', '-')}")
+        if kfqa.get("fallback"):
+            info.warning(kfqa["fallback"])
+        if kf_scores:
+            sel = kfqa.get("selected", "-")
+            with info.expander(f"키프레임 후보 (선택: {kfqa.get('variants', {}).get(sel, sel)})"):
+                for c, sc in kf_scores.items():
+                    v = kfqa.get("vlm", {}).get(c)
+                    vlm = f" · VLM {'통과' if v['ok'] else '미달'}: {v['reason']}" if v else ""
+                    st.text(f"{'▶ ' if c == sel else ''}{c} ({kfqa.get('variants', {}).get(c, '-')}): 유사도 {sc}{vlm}")
         if qa.get("fallback"):
             info.warning(qa["fallback"])
         if scores:
@@ -366,7 +377,7 @@ for s in scenes:
             kf.image(str(start), caption="컷 첫 장면 키프레임" if shot else "시작 프레임 (앞 씬의 마지막)")
         if (d / "clip.mp4").exists():
             clip.video(str(d / "clip.mp4"), muted=True)  # 클립에는 소리가 없다. 소리는 완성 영상의 원곡만
-        if any(f.name not in ("keyframe.png", "start.png") for f in d.glob("*")):
+        if any(f.name not in ("keyframe.png", "start.png") and not f.name.startswith("kf") for f in d.glob("*")):
             info.button("영상 다시 (이 씬부터 컷 끝까지)", key=f"redo_{s['id']}", on_click=p.reset_scene,
                         args=(proj, s["id"]), disabled=running or editing,
                         help="같은 컷의 뒤 씬은 이 씬의 마지막 프레임에서 이어지므로 함께 다시 만듭니다")

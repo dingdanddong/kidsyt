@@ -36,7 +36,14 @@ FONTS = ROOT / "assets/fonts"  # Pretendard (OFL)
 WORKFLOWS = ROOT / "workflows"  # ComfyUI에서 API 형식으로 내보낸 keyframe.json, i2v.json
 LIBRARY = ROOT / "library"  # 캐릭터 저장소: 여러 프로젝트가 같이 쓰는 캐릭터·학습 이미지·LoRA (library.py)
 COMFY_LORAS = ROOT.parent / "ComfyUI/models/loras"  # setup.sh가 ComfyUI를 이 폴더 옆에 설치한다
-LORA_STRENGTH = 1.0  # 학습된 캐릭터 LoRA를 키프레임에 거는 세기
+# 키프레임 후보: 컷마다 KF_VARIANTS대로 1장씩 만들어 검수하고, 모두 미달이면 KF_ROUNDS번까지 다시 만든다.
+# 학습을 마친 캐릭터가 있으면 후보마다 LoRA 세기·참조 사진 조합을 달리한다 (어느 조합이 잘 되는지 화면에 남는다).
+# (LoRA 세기 또는 None=LoRA 안 씀, LoRA 캐릭터의 원본 사진도 참조로 넣을지). LoRA는 한 컷에 한 캐릭터만 건다
+# (여러 개를 겹치면 캐릭터끼리 섞인다). LoRA는 Base 모델로 학습해 4스텝 모델에 거는 것이라 1.0은 너무 세다.
+KF_VARIANTS_LORA = [(0.6, True), (0.8, False), (None, True)]
+KF_VARIANTS = [(None, True)] * 3  # 학습한 캐릭터가 없는 컷: 시드만 다르게
+KF_ROUNDS = 2
+KF_SIM_MIN = 0.45  # 키프레임과 등장 캐릭터 원본의 DINOv2 유사도 기준 (클립 검수 DINO_MIN과 같은 값)
 COMFY = "http://127.0.0.1:8188"
 COMFY_TIMEOUT_SEC = 3600  # 작업 하나가 이보다 오래 걸리면 멈춘 것으로 본다
 PLAN_MODEL = "qwen3:14b"
@@ -574,14 +581,14 @@ def _add_refs(wf, n):
 
 
 def _add_loras(wf, loras):
-    """모델을 불러오는 노드 바로 뒤에 LoRA를 이어 붙인다. loras: [LoRA 파일 이름, ...] (ComfyUI models/loras 안)."""
+    """모델을 불러오는 노드 바로 뒤에 LoRA를 이어 붙인다. loras: [(LoRA 파일 이름, 세기), ...] (ComfyUI models/loras 안)."""
     loader = next(k for k, v in wf.items() if v["class_type"] in ("UNETLoader", "UnetLoaderGGUF", "CheckpointLoaderSimple"))
     users = _users(wf, loader)
     nid, tail = max((int(k) for k in wf if k.isdigit()), default=0), loader
-    for lora in loras:
+    for lora, strength in loras:
         nid += 1
         wf[str(nid)] = {"class_type": "LoraLoaderModelOnly",
-                        "inputs": {"model": [tail, 0], "lora_name": lora, "strength_model": LORA_STRENGTH}}
+                        "inputs": {"model": [tail, 0], "lora_name": lora, "strength_model": strength}}
         tail = str(nid)
     for j in users:  # 모델(출력 0)을 쓰던 노드가 마지막 LoRA를 쓰게 한다
         wf[j]["inputs"] = {a: [tail, 0] if x == [loader, 0] else x for a, x in wf[j]["inputs"].items()}
@@ -590,7 +597,7 @@ def _add_loras(wf, loras):
 
 def comfy(workflow, images, out, loras=(), **values):
     """images(PIL 한 장 또는 목록)를 올리고 워크플로를 실행해 첫 번째 out 확장자 출력 파일을 out에 저장한다.
-    여러 장이면 모두 참조 이미지로 넣는다 (_add_refs). loras: 모델에 걸 LoRA 파일 이름들 (_add_loras)."""
+    여러 장이면 모두 참조 이미지로 넣는다 (_add_refs). loras: 모델에 걸 [(LoRA 파일 이름, 세기), ...] (_add_loras)."""
     images = images if isinstance(images, list) else [images]
     names = []
     for image in images:
@@ -676,9 +683,14 @@ def start_image(proj, s):
     return scene_dir(proj, s["id"]) / ("keyframe.png" if is_shot(s) else "start.png")
 
 
+def kf_variant_label(strength, lora_ref):
+    return "참조만" if strength is None else f"LoRA {strength}" + (" + 참조" if lora_ref else ", 참조 없음")
+
+
 def keyframes(proj):
     """새 컷마다 첫 장면을 만든다. 그 컷에 나오는 캐릭터 원본을 한 장씩 따로 참조로 넣는다 (한 장에 붙이면 서로 섞이기 쉽다).
     같은 장소가 앞 컷에 나왔으면 그 키프레임도 배경 참조로 넣어 장소 모습을 맞춘다 (LOCATION_REF).
+    한 장만 만들면 깨진 장면이 그대로 쓰이므로 후보를 만들어 검수한다 (_keyframe).
     학습을 마친 저장소 캐릭터는 LoRA를 걸고 프롬프트에 트리거 단어를 넣는다."""
     m = _load(proj / "manifest.json")
     scenes, names = m["scenes"], m.get("story", {}).get("characters")
@@ -689,23 +701,84 @@ def keyframes(proj):
             out = start_image(proj, s)
             if not out.exists():
                 out.parent.mkdir(parents=True, exist_ok=True)
-                working(proj, s["id"], "키프레임 만드는 중")
-                who = cast(s, len(chars))
-                refs = [_on_white(chars[k - 1][0]) for k in who]
-                prompt = keyframe_text(s)
-                loras = {k: lora for k in who if (lora := char_lora(proj, k))}
-                for k, (_, trigger) in loras.items():
-                    prompt += f" {names[k - 1] if names else 'The character'} is {trigger}."
-                if LOCATION_REF and (bg := place.get(s.get("location"))):
-                    refs.append(Image.open(bg).convert("RGB"))
-                    prompt += (" Use the last reference image only for the place, background and art style."
-                               " Draw the characters only from the other reference images.")
-                comfy("keyframe.json", refs, out, loras=[f for f, _ in loras.values()], prompt=prompt,
-                      seed=random.randrange(2**31), width=W, height=H)
-                print(f"키프레임 씬 {s['id'] + 1}", flush=True)
+                _keyframe(proj, s, chars, names, place.get(s.get("location")) if LOCATION_REF else None)
             place.setdefault(s.get("location"), out)
     finally:
         comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
+
+
+def _keyframe(proj, s, chars, names, bg):
+    """한 컷의 키프레임: 후보를 만들어 등장 캐릭터 원본과의 유사도로 줄 세우고, 기준을 넘은 상위 VLM_TOP개를 VLM이
+    깨짐 판정해 처음 통과한 것을 고른다. 모두 미달이면 KF_ROUNDS번까지 다시 만들고, 그래도 미달이면 가장 비슷한 것을 쓰고 기록한다.
+    기록(kf_qa.json): 후보별 조합·VLM 판정, 고른 후보, 대체 여부."""
+    d = scene_dir(proj, s["id"])
+    qa = _load(d / "kf_qa.json") or {"round": 0, "variants": {}, "vlm": {}}
+    who = cast(s, len(chars))
+    lk = next((k for k in who if char_lora(proj, k)), None)  # LoRA는 한 캐릭터만
+    lora = char_lora(proj, lk) if lk else None
+    picked = None
+    while True:
+        r = qa["round"]
+        working(proj, s["id"], f"키프레임 후보 만드는 중 ({r + 1}차)")
+        for i, (strength, lora_ref) in enumerate(KF_VARIANTS_LORA if lora else KF_VARIANTS):
+            c = d / f"kf{r}_{i}.png"
+            qa["variants"][c.name] = kf_variant_label(strength, lora_ref)
+            if c.exists():
+                continue
+            refs = [_on_white(chars[k - 1][0]) for k in who if lora_ref or k != lk or strength is None]
+            prompt = keyframe_text(s)
+            if strength is not None:
+                prompt += f" {names[lk - 1] if names else 'The character'} is {lora[1]}."
+            if bg:
+                refs.append(Image.open(bg).convert("RGB"))
+                prompt += (" Use the last reference image only for the place, background and art style."
+                           " Draw the characters only from the other reference images.")
+            comfy("keyframe.json", refs, c, loras=[(lora[0], strength)] if strength is not None else [], prompt=prompt,
+                  seed=random.randrange(2**31), width=W, height=H)
+        _save(d / "kf_qa.json", qa)
+        working(proj, s["id"], f"키프레임 검수 중 ({r + 1}차)")
+        _sub("kfscore", proj)
+        scores = _load(d / "kf_scores.json")
+        cands = sorted((c for c in d.glob(f"kf{r}_*.png")), key=lambda c: -scores[c.name])
+        with llm(VLM_MODEL):
+            for c in [c for c in cands if scores[c.name] >= KF_SIM_MIN][:VLM_TOP]:
+                qa["vlm"][c.name] = vlm_keyframe(proj, s, c)
+                if qa["vlm"][c.name]["ok"]:
+                    picked = c
+                    break
+        if picked or r + 1 >= KF_ROUNDS:
+            break
+        qa["round"] = r + 1
+        _save(d / "kf_qa.json", qa)
+        print(f"키프레임 씬 {s['id'] + 1}: 후보 모두 미달, 다시 만듭니다", flush=True)
+    if not picked:
+        picked = max(d.glob("kf*_*.png"), key=lambda c: scores[c.name])
+        qa["fallback"] = f"키프레임 후보 {len(scores)}개 모두 검수 미달 → 원본과 가장 비슷한 것을 썼습니다. 확인하세요."
+    shutil.copy(picked, d / "keyframe.part.png")
+    (d / "keyframe.part.png").rename(d / "keyframe.png")
+    qa["selected"] = picked.name
+    _save(d / "kf_qa.json", qa)
+    print(f"키프레임 씬 {s['id'] + 1}: {picked.name} ({qa['variants'][picked.name]}, 유사도 {scores[picked.name]})"
+          + (" ⚠ 검수 미달" if qa.get("fallback") else ""), flush=True)
+
+
+def keyframe_score(proj):
+    """키프레임 후보마다 등장 캐릭터 원본(나란히 붙인 한 장)과의 DINOv2 유사도를 매긴다 (별도 프로세스에서 실행)."""
+    embed = _dino()
+    n_chars, refs = len(characters(proj)), {}
+    for s in _load(proj / "manifest.json")["scenes"]:
+        d = scene_dir(proj, s["id"])
+        new = sorted(d.glob("kf*_*.png"))
+        scores = _load(d / "kf_scores.json") or {}
+        new = [c for c in new if c.name not in scores]
+        if not new:
+            continue
+        who = tuple(cast(s, n_chars))
+        if who not in refs:
+            refs[who] = embed([ref_image(proj, who)])
+        for c in new:
+            scores[c.name] = round((embed([Image.open(c).convert("RGB")]) @ refs[who].T).item(), 3)
+        _save(d / "kf_scores.json", scores)
 
 
 # ── 6~7. 영상 생성 + 검수 ────────────────────────────────────────
@@ -794,13 +867,30 @@ def _jpeg(img):
     return buf.getvalue()
 
 
+KF_VLM_PROMPT = """첫 번째 이미지는 캐릭터 원본이고(여러 명이면 왼쪽부터 나란히), 두 번째 이미지는 그 캐릭터들이 나오는 어린이 애니메이션 장면이다.
+장면 속 캐릭터가 깨졌는지 판정하라.
+깨짐: 얼굴이나 몸이 녹거나 뭉개짐, 눈·팔다리 개수 이상, 원본과 다른 캐릭터로 바뀜, 원본에 있는 부위나 옷·소품이 사라짐,
+두 캐릭터가 섞이거나 합쳐짐, 같은 캐릭터가 두 번 나옴, 원본에 없는 캐릭터가 더 있음.
+- ok: 깨지지 않았으면 true
+- reason: 판정 이유 한국어 한 줄"""
+
+
+def vlm_keyframe(proj, s, img):
+    ref = ref_image(proj, cast(s, len(characters(proj))))
+    return _vlm(KF_VLM_PROMPT, [_jpeg(ref), _jpeg(Image.open(img).convert("RGB"))])
+
+
 def vlm_check(proj, s, clip):
     frames = _frames(clip, 512, 288)
     idx = np.linspace(0, len(frames) - 1, 4).astype(int)
     images = [_jpeg(ref_image(proj, cast(s, len(characters(proj)))))] + [_jpeg(Image.fromarray(frames[i])) for i in idx]
+    return _vlm(VLM_PROMPT, images)
+
+
+def _vlm(prompt, images):
     resp = ollama.chat(
         model=VLM_MODEL,
-        messages=[{"role": "user", "content": VLM_PROMPT, "images": images}],
+        messages=[{"role": "user", "content": prompt, "images": images}],
         format=VLM_SCHEMA,
         options={"temperature": 0},
         keep_alive=LLM_KEEP_ALIVE,
@@ -1003,10 +1093,9 @@ def reset_scene(proj, i, keyframe=False):
     같은 컷의 뒤 씬은 앞 씬의 마지막 프레임에서 이어지므로 시작 이미지가 바뀐다. 함께 지운다.
     다음 컷부터는 자기 키프레임에서 시작하므로 그대로 둔다."""
     scenes = _load(proj / "manifest.json")["scenes"]
-    keep = {"start.png"} | (set() if keyframe else {"keyframe.png"})
     for f in scene_dir(proj, i).glob("*"):
-        if f.name not in keep:
-            f.unlink()
+        if f.name != "start.png" and (keyframe or not (f.name == "keyframe.png" or f.name.startswith("kf"))):
+            f.unlink()  # 키프레임을 남길 때는 그 후보·검수 기록(kf*)도 남긴다
     for s in scenes[i + 1:]:
         if is_shot(s):
             break
@@ -1029,4 +1118,4 @@ if __name__ == "__main__":
         signal.signal(signal.SIGTERM, lambda *_: sys.exit("중지됨"))
         run(proj, sys.argv[4] if sys.argv[3:4] == ["--until"] else None)
     else:
-        {"align": align, "score": score}[cmd](proj)
+        {"align": align, "score": score, "kfscore": keyframe_score}[cmd](proj)
