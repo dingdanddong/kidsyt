@@ -124,6 +124,12 @@ def chain(k):
 guider = next(v for v in wf.values() if v["class_type"] == "CFGGuider")["inputs"]
 assert chain(guider["positive"][0]) == (["{{IMAGE3}}", "{{IMAGE2}}", "{{IMAGE}}"], "CLIPTextEncode")
 assert chain(guider["negative"][0]) == (["{{IMAGE3}}", "{{IMAGE2}}", "{{IMAGE}}"], "ConditioningZeroOut")
+# 참조 0장(LoRA 캐릭터 혼자, 참조 없는 키프레임 후보): 불러오기~ReferenceLatent를 빼고 프롬프트 조건을 바로 쓴다
+wf = p._add_refs(__import__("json").loads((p.WORKFLOWS / "keyframe.json").read_text()), 0)
+assert not any(v["class_type"] in ("LoadImage", "VAEEncode", "ReferenceLatent") for v in wf.values())
+assert all(x[0] in wf for v in wf.values() for x in v["inputs"].values() if isinstance(x, list))  # 끊긴 연결 없음
+guider = next(v for v in wf.values() if v["class_type"] == "CFGGuider")["inputs"]
+assert chain(guider["positive"][0]) == ([], "CLIPTextEncode") and chain(guider["negative"][0]) == ([], "ConditioningZeroOut")
 
 # 다시 만들기: 그 씬은 시작 이미지만 남기고, 뒤 씬은 모두 앞 씬 마지막 프레임에서 이어지므로 통째로 지운다
 d = Path(tempfile.mkdtemp())
@@ -173,7 +179,9 @@ for k in (1, 2):
     (d / f"characters/{k}.txt").write_text(f"캐릭터 {k}")
 p._save(d / "manifest.json", {"story": {"characters": ["the pup", "the chick"]}, "scenes": [
     {"id": 0, "shot": True, "cast": [1, 2], "keyframe_prompt": "They play.", "background": "a farm", "layout": ""},
-    {"id": 1, "shot": True, "cast": [2], "keyframe_prompt": "It naps.", "background": "a farm", "layout": ""}]})
+    {"id": 1, "shot": True, "cast": [2], "keyframe_prompt": "It naps.", "background": "a farm", "layout": ""},
+    {"id": 2, "shot": True, "cast": [1], "location": "park", "keyframe_prompt": "It runs.", "background": "a park", "layout": ""},
+    {"id": 3, "shot": True, "cast": [1], "location": "park", "keyframe_prompt": "It sits.", "background": "a park", "layout": ""}]})
 made, sims, vlm = [], {}, {}
 real = (p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload)
 
@@ -198,6 +206,8 @@ p.vlm_keyframe = lambda proj, s, c: {"ok": vlm.get((c.parent.name, c.name), Fals
 sims.update({("000", "kf0_0.png"): 0.7, ("000", "kf0_1.png"): 0.8, ("000", "kf0_2.png"): 0.5})
 vlm.update({("000", "kf0_0.png"): True})  # 0.8짜리는 VLM 미달, 그다음 0.7짜리가 통과
 sims.update({("001", f"kf{r}_{i}.png"): v for r in (0, 1) for i, v in enumerate([0.3, 0.6, 0.4] if r == 0 else [0.2, 0.5, 0.1])})
+sims.update({(sc, f"kf0_{i}.png"): 0.7 for sc in ("002", "003") for i in range(3)})
+vlm.update({("002", "kf0_0.png"): True, ("003", "kf0_0.png"): True})
 p.keyframes(d)
 s0 = [m for m in made if m[0] == "000"]
 assert [(n, imgs, loras) for _, n, imgs, loras, _ in s0] == [
@@ -213,6 +223,12 @@ s1 = [m for m in made if m[0] == "001"]
 assert [n for _, n, *_ in s1] == [f"kf{r}_{i}.png" for r in (0, 1) for i in range(3)] and all(not m[3] for m in s1)
 qa = p._load(d / "scenes/001/kf_qa.json")
 assert qa["selected"] == "kf0_1.png" and "모두 검수 미달" in qa["fallback"] and qa["round"] == 1
+# 학습한 캐릭터 혼자 나오는 컷: 참조 없는 후보는 참조 0장(처음 나온 장소) 또는 배경 한 장(앞 컷과 같은 장소)
+s2 = [m for m in made if m[0] == "002"]
+assert [(n, imgs, loras) for _, n, imgs, loras, _ in s2] == [
+    ("kf0_0.png", 1, [("pup.safetensors", 0.6)]), ("kf0_1.png", 0, [("pup.safetensors", 0.8)]), ("kf0_2.png", 1, [])], s2
+s3 = [m for m in made if m[0] == "003"]
+assert [imgs for _, _, imgs, _, _ in s3] == [2, 1, 2] and "only for the place" in s3[1][4] and "other reference" not in s3[1][4]
 # 영상만 다시: 키프레임과 후보·기록은 남긴다. 키프레임부터 다시: 모두 지운다
 (d / "scenes/000/clip.mp4").write_text("x")
 p.reset_scene(d, 0)

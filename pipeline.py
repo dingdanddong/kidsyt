@@ -554,6 +554,14 @@ def _add_refs(wf, n):
                 refs.append(j)
             elif j not in branch and j not in todo:
                 todo.append(j)
+    if n == 0:  # 참조 없이: ReferenceLatent를 쓰던 노드가 그 앞 conditioning을 쓰게 하고, 불러오기~인코딩·ReferenceLatent를 뺀다
+        for r in refs:
+            for j in _users(wf, r):
+                wf[j]["inputs"] = {a: wf[r]["inputs"]["conditioning"] if isinstance(x, list) and x[0] == r else x
+                                   for a, x in wf[j]["inputs"].items()}
+        for k in branch + refs:
+            del wf[k]
+        return wf
     tail = {r: r for r in refs}
     nid = max((int(k) for k in wf if k.isdigit()), default=0)
     for i in range(2, n + 1):
@@ -597,7 +605,8 @@ def _add_loras(wf, loras):
 
 def comfy(workflow, images, out, loras=(), **values):
     """images(PIL 한 장 또는 목록)를 올리고 워크플로를 실행해 첫 번째 out 확장자 출력 파일을 out에 저장한다.
-    여러 장이면 모두 참조 이미지로 넣는다 (_add_refs). loras: 모델에 걸 [(LoRA 파일 이름, 세기), ...] (_add_loras)."""
+    여러 장이면 모두 참조 이미지로 넣고, 빈 목록이면 참조 없이 만든다 (_add_refs).
+    loras: 모델에 걸 [(LoRA 파일 이름, 세기), ...] (_add_loras)."""
     images = images if isinstance(images, list) else [images]
     names = []
     for image in images:
@@ -611,7 +620,7 @@ def comfy(workflow, images, out, loras=(), **values):
     values = {f"{{{{{k.upper()}}}}}": v for k, v in values.items()}
     values.update({"{{IMAGE}}" if i == 1 else f"{{{{IMAGE{i}}}}}": name for i, name in enumerate(names, 1)})
     wf = json.loads((WORKFLOWS / workflow).read_text())
-    if len(names) > 1:
+    if len(names) != 1:
         wf = _add_refs(wf, len(names))
     if loras:
         wf = _add_loras(wf, loras)
@@ -729,14 +738,18 @@ def _keyframe(proj, s, chars, names, bg):
             prompt = keyframe_text(s)
             if strength is not None:
                 prompt += f" {names[lk - 1] if names else 'The character'} is {lora[1]}."
-            if bg:
+            if bg and refs:
                 refs.append(Image.open(bg).convert("RGB"))
                 prompt += (" Use the last reference image only for the place, background and art style."
                            " Draw the characters only from the other reference images.")
+            elif bg:  # LoRA 캐릭터 혼자, 참조 없는 후보: 참조는 배경 한 장뿐
+                refs.append(Image.open(bg).convert("RGB"))
+                prompt += " Use the reference image only for the place, background and art style."
             comfy("keyframe.json", refs, c, loras=[(lora[0], strength)] if strength is not None else [], prompt=prompt,
                   seed=random.randrange(2**31), width=W, height=H)
         _save(d / "kf_qa.json", qa)
         working(proj, s["id"], f"키프레임 검수 중 ({r + 1}차)")
+        comfy_free()  # 검수(DINOv2·VLM) 전에 이미지 모델을 내린다 (영상 검수와 같이). 다음 차례에 다시 올린다
         _sub("kfscore", proj)
         scores = _load(d / "kf_scores.json")
         cands = sorted((c for c in d.glob(f"kf{r}_*.png")), key=lambda c: -scores[c.name])
