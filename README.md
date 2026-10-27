@@ -4,7 +4,7 @@
 모든 처리는 Mac Studio에서 로컬 모델로만 돈다.
 
 보컬 분리(Demucs) → 가사 강제 정렬(WhisperX) → 씬 분할(Python) → 기획(Ollama qwen3:14b, 곡 전체 콘티 → 씬별 프롬프트)
-→ 키프레임(ComfyUI, 새 컷마다) → 영상 생성(ComfyUI I2V, 씬당 3개) → 검수(DINOv2·깜빡임 + qwen3-vl:8b) → 합성(FFmpeg)
+→ 키프레임(ComfyUI, 새 컷마다) → 영상 생성(ComfyUI I2V, 씬당 3개) → 검수(DINOv2·깜빡임 + qwen3-vl:8b-instruct) → 합성(FFmpeg)
 
 ## 준비 (처음 한 번)
 
@@ -16,7 +16,7 @@
 
 - uv로 Python 3.12 환경(`.venv`)을 만들고 패키지를 설치한다.
 - ffmpeg: `imageio-ffmpeg` 안의 ffmpeg(자막 libass, Mac 하드웨어 인코더 포함)를 `.venv/bin/ffmpeg`로 연결한다.
-- Ollama에 `qwen3:14b`(기획), `qwen3-vl:8b`(검수)가 없으면 받는다.
+- Ollama에 `qwen3:14b`(기획), `qwen3-vl:8b-instruct`(검수)가 없으면 받는다.
 
 정렬 모델(wav2vec2 한국어 약 1.2GB)과 DINOv2(약 350MB)는 처음 쓸 때 자동으로 받는다.
 

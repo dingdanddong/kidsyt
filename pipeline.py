@@ -47,7 +47,8 @@ KF_SIM_MIN = 0.45  # 키프레임과 등장 캐릭터 원본의 DINOv2 유사도
 COMFY = "http://127.0.0.1:8188"
 COMFY_TIMEOUT_SEC = 3600  # 작업 하나가 이보다 오래 걸리면 멈춘 것으로 본다
 PLAN_MODEL = "qwen3:14b"
-VLM_MODEL = "qwen3-vl:8b"
+# 생각 모드가 없는 판. 기본 qwen3-vl:8b는 think=False를 줘도 생각을 수천 자 써서, 답이 비어 실행이 멈추거나 한 번에 20분 넘게 걸렸다
+VLM_MODEL = "qwen3-vl:8b-instruct"
 LLM_KEEP_ALIVE = "30s"  # 실행이 강제로 끊겨 unload를 못 해도 Ollama가 이 시간 뒤에 모델을 내린다
 DINO_MODEL = "facebook/dinov2-base"
 
@@ -65,6 +66,8 @@ CLIP_SEC = 85  # 클립 하나 생성 시간 실측 (M5 Max, FastWan 4스텝, 10
 DINO_MIN = 0.45  # 캐릭터 원본과 프레임 유사도(가장 낮은 프레임 기준) 이상
 FLICKER_MAX = 4.0  # 프레임 간 변화량 최대치 / 중앙값 이하 (깜빡임·급변)
 VLM_TOP = 2  # 수치 통과 후보 중 VLM에 보낼 개수
+VLM_FRAMES = 6  # 클립에서 VLM에 보여 줄 프레임 수 (같은 간격, 첫·마지막 포함)
+VLM_TRIES = 3  # VLM 답이 비거나 형식이 틀리면 다시 묻는 횟수. 끝내 못 읽으면 미달로 본다
 
 
 def _save(path, data):
@@ -338,6 +341,7 @@ SCENE_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 곡 �
 조건
 - 캐릭터는 위 영어 이름으로만 부르고 색·옷 같은 생김새는 쓰지 않는다. 생김새는 참조 이미지가 정한다.
 - 등장 캐릭터 말고 다른 인물·동물은 넣지 않는다.
+- 대사·가사·글자를 따옴표로 넣지 않는다 (이미지·영상 모델이 그 글자를 화면에 그린다). 노래하는 모습은 singing happily처럼 쓴다.
 - 아이에게 무섭거나 위험한 장면은 넣지 않는다.
 - 동작은 캐릭터 몸에 있는 부위로만 한다. 병아리처럼 팔·손이 없는 캐릭터에게 "arms", "hands"를 쓰면
   영상 모델이 사람 팔을 새로 그려 캐릭터가 바뀐다. 날개를 파닥이기, 깡충 뛰기, 고개 끄덕이기처럼 쓴다."""
@@ -675,16 +679,21 @@ def ref_image(proj, who=None):
 # 캐릭터 설명(사진 설명문)의 "plain white background" 같은 표현을 기획 LLM이 그대로 옮겨 적어 배경이 비는 일이 있다
 NO_BG = re.compile(r"\b(?:an?\s+)?(?:(?:plain|pure|solid|simple|blank|clean|empty|white)\s+)+background\b", re.I)
 NONE_BG = re.compile(r",?\s*\b(?:with\s+no|without(?:\s+any)?)\s+(?:background|environment)(?:\s+elements)?\b", re.I)
+# 기획 LLM이 대사·가사를 따옴표로 넣으면(saying 'To see the skies.') 키프레임 모델이 그 글자를 그림에 그린다
+SPEECH = re.compile(r",?\s*\b(?:say|says|saying|shout|shouts|shouting|sing|sings|singing|ask|asks|asking|call|calls|calling)"
+                    r"\s+['\"“‘][^'\"”’]*['\"”’]", re.I)
+NO_TEXT = "No text, letters or speech bubbles anywhere in the image."
 
 
 def keyframe_text(s):
     """컷 첫 장면 프롬프트에 배경과 캐릭터 배치를 확실히 넣는다.
-    흰·단색 배경 표현은 씬 배경으로 바꾸고, 배치(왼쪽부터 누구)와 배경 문장을 끝에 붙인다."""
+    흰·단색 배경 표현은 씬 배경으로 바꾸고, 따옴표 대사는 지우고, 배치(왼쪽부터 누구)·배경·글자 없음 문장을 끝에 붙인다."""
     bg = s.get("background", "").strip().rstrip(".")
     if not bg:
         return s["keyframe_prompt"]
-    text = NONE_BG.sub("", NO_BG.sub(f"{bg} background", s["keyframe_prompt"]))
-    return " ".join(x for x in (text.rstrip(), s.get("layout"), f"The background is {bg}, filling the whole frame.") if x)
+    text = NONE_BG.sub("", NO_BG.sub(f"{bg} background", SPEECH.sub("", s["keyframe_prompt"])))
+    return " ".join(x for x in (text.rstrip(), s.get("layout"), f"The background is {bg}, filling the whole frame.", NO_TEXT)
+                    if x)
 
 
 def start_image(proj, s):
@@ -864,14 +873,24 @@ def score(proj):
 
 VLM_SCHEMA = {
     "type": "object",
-    "properties": {"ok": {"type": "boolean"}, "reason": {"type": "string"}},
-    "required": ["ok", "reason"],
+    # 원본의 옷·소품 → 이유 → 판정 순서로 쓰게 한다 (JSON은 이 순서대로 만들어진다).
+    # 원본을 먼저 적게 하지 않으면 영상이 바꿔 그린 조끼를 원본에도 있다고 보고 통과시켰다
+    "properties": {"original": {"type": "string"}, "reason": {"type": "string"}, "ok": {"type": "boolean"}},
+    "required": ["original", "reason", "ok"],
 }
-VLM_PROMPT = """첫 번째 이미지는 캐릭터 원본이고(여러 명이면 왼쪽부터 나란히), 나머지 4장은 어린이 애니메이션 클립에서 시간 순서대로 뽑은 프레임이다.
-클립 속 캐릭터의 형태가 무너졌는지 판정하라.
-무너짐: 얼굴이나 몸이 녹거나 뭉개짐, 팔다리·눈·손가락 개수 이상, 원본과 다른 캐릭터로 바뀜, 몸 일부가 갑자기 사라지거나 생김.
-- ok: 무너지지 않았으면 true
-- reason: 판정 이유 한국어 한 줄"""
+# 영상 모델은 형태를 뭉개기보다 옷·소품을 다른 것으로 바꿔 그리는 일이 많다 (목도리 → 주머니 조끼, 들고 있던 별 → 넥타이).
+# 유사도(DINOv2)로는 이걸 못 가려서 VLM이 원본과 하나하나 비교하게 한다
+VLM_PROMPT = f"""첫 번째 이미지는 캐릭터 원본이고(여러 명이면 왼쪽부터 나란히), 나머지 {VLM_FRAMES}장은 어린이 애니메이션 클립에서 시간 순서대로 뽑은 프레임이다.
+클립 속 캐릭터가 원본과 달라졌거나 형태가 무너졌는지 판정하라.
+먼저 원본 이미지만 보고 캐릭터의 옷·소품·특징을 색까지 빠짐없이 적은 뒤, 프레임마다 그것이 그대로인지 확인한다.
+미달:
+- 얼굴이나 몸이 녹거나 뭉개짐, 팔다리·눈·손가락 개수 이상, 몸 일부가 갑자기 사라지거나 생김
+- 원본에 있는 옷·소품이 사라지거나 다른 것으로 바뀜 (예: 목도리가 조끼로, 들고 있던 물건이 다른 모양으로), 원본에 없는 옷·소품이 생김
+- 몸 비율·색·무늬가 원본과 달라짐, 원본과 다른 캐릭터로 바뀜
+- 원본에 없는 인물·동물이 나옴, 화면에 글자·말풍선이 있음
+- original: 원본 캐릭터의 옷·소품·특징 목록 (원본 이미지만 보고)
+- reason: 판정 이유 한국어 한 줄 (달라진 것이 있으면 무엇이 어떻게 바뀌었는지)
+- ok: 미달 항목이 하나도 없으면 true"""
 
 
 def _jpeg(img):
@@ -882,10 +901,12 @@ def _jpeg(img):
 
 KF_VLM_PROMPT = """첫 번째 이미지는 캐릭터 원본이고(여러 명이면 왼쪽부터 나란히), 두 번째 이미지는 그 캐릭터들이 나오는 어린이 애니메이션 장면이다.
 장면 속 캐릭터가 깨졌는지 판정하라.
+먼저 원본 이미지만 보고 캐릭터의 옷·소품·특징을 색까지 빠짐없이 적은 뒤, 장면 속 캐릭터와 하나하나 비교한다.
 깨짐: 얼굴이나 몸이 녹거나 뭉개짐, 눈·팔다리 개수 이상, 원본과 다른 캐릭터로 바뀜, 원본에 있는 부위나 옷·소품이 사라짐,
-두 캐릭터가 섞이거나 합쳐짐, 같은 캐릭터가 두 번 나옴, 원본에 없는 캐릭터가 더 있음.
-- ok: 깨지지 않았으면 true
-- reason: 판정 이유 한국어 한 줄"""
+두 캐릭터가 섞이거나 합쳐짐, 같은 캐릭터가 두 번 나옴, 원본에 없는 캐릭터가 더 있음, 화면에 글자·말풍선이 있음.
+- original: 원본 캐릭터의 옷·소품·특징 목록 (원본 이미지만 보고)
+- reason: 판정 이유 한국어 한 줄
+- ok: 깨지지 않았으면 true"""
 
 
 def vlm_keyframe(proj, s, img):
@@ -894,21 +915,31 @@ def vlm_keyframe(proj, s, img):
 
 
 def vlm_check(proj, s, clip):
-    frames = _frames(clip, 512, 288)
-    idx = np.linspace(0, len(frames) - 1, 4).astype(int)
+    frames = _frames(clip, 640, 360)  # 작은 소품이 바뀐 것도 보이게
+    idx = np.linspace(0, len(frames) - 1, VLM_FRAMES).astype(int)
     images = [_jpeg(ref_image(proj, cast(s, len(characters(proj)))))] + [_jpeg(Image.fromarray(frames[i])) for i in idx]
     return _vlm(VLM_PROMPT, images)
 
 
 def _vlm(prompt, images):
-    resp = ollama.chat(
-        model=VLM_MODEL,
-        messages=[{"role": "user", "content": prompt, "images": images}],
-        format=VLM_SCHEMA,
-        options={"temperature": 0},
-        keep_alive=LLM_KEEP_ALIVE,
-    )
-    return json.loads(resp.message.content)
+    """VLM 판정 {"ok", "reason"}. 답이 비거나 형식이 틀리면 VLM_TRIES번까지 다시 묻고(다시 물을 때는 온도를 조금 올린다),
+    끝내 못 읽으면 미달로 본다. 판정 하나 때문에 밤새 돌던 실행이 멈추지 않게 한다."""
+    for t in range(VLM_TRIES):
+        resp = ollama.chat(
+            model=VLM_MODEL,
+            messages=[{"role": "user", "content": prompt, "images": images}],
+            format=VLM_SCHEMA,
+            options={"temperature": 0 if t == 0 else 0.5, "num_predict": 512},  # 길게 늘어지는 답을 끊는다
+            keep_alive=LLM_KEEP_ALIVE,
+        )
+        try:
+            out = json.loads(resp.message.content)
+            if isinstance(out.get("ok"), bool):
+                return {"ok": out["ok"], "reason": str(out.get("reason", ""))}
+        except (ValueError, AttributeError):
+            pass
+        print(f"VLM 답을 읽지 못해 다시 묻습니다 ({t + 1}/{VLM_TRIES}): {resp.message.content[:80]!r}", flush=True)
+    return {"ok": False, "reason": "VLM 답을 읽지 못했습니다 (미달로 처리)"}
 
 
 def still_clip(keyframe, out, frames):

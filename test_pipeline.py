@@ -3,6 +3,7 @@
 import os
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 from PIL import Image
@@ -41,14 +42,18 @@ assert p._fill(wf, {"{{SEED}}": 7, "{{PROMPT}}": "a chick"}) == {
 kf = p.keyframe_text({"background": "a sunny prehistoric valley.",
                       "keyframe_prompt": "The puff sits against a plain white background, smiling, with no environment."})
 assert kf == ("The puff sits against a sunny prehistoric valley background, smiling. "
-              "The background is a sunny prehistoric valley, filling the whole frame."), kf
+              "The background is a sunny prehistoric valley, filling the whole frame. " + p.NO_TEXT), kf
+# 따옴표 대사는 지운다 (키프레임 모델이 그 글자를 그림에 그린다). children's 같은 '는 그대로
+kf = p.keyframe_text({"background": "a meadow", "keyframe_prompt":
+                      "The pup stands, shouting 'Eyes nose mouth' with excitement, smiling and saying \"Hi!\". children's style."})
+assert kf.startswith("The pup stands with excitement, smiling and. children's style. The background"), kf
 assert p.keyframe_text({"keyframe_prompt": "x"}) == "x"  # 예전 기획(배경 없음)은 그대로
 
 # 배치: 캐릭터는 번호순으로 왼쪽부터. 키프레임 프롬프트에 배치 문장이 배경 문장 앞에 들어간다
 assert p.layout(["the chick", "the rabbit", "the bear"], [1, 3]) == "From left to right: the chick, the bear."
 assert p.layout(["the chick"], [1]) == ""
 kf = p.keyframe_text({"background": "a farm", "keyframe_prompt": "They wave.", "layout": "From left to right: a, b."})
-assert kf == "They wave. From left to right: a, b. The background is a farm, filling the whole frame.", kf
+assert kf == "They wave. From left to right: a, b. The background is a farm, filling the whole frame. " + p.NO_TEXT, kf
 
 # 콘티 고치기: 첫 씬·장소 변경·등장 캐릭터 변경·SHOT_MAX 초과는 새 컷, 이상한 번호는 앞 씬 값, 빠진 씬이 있으면 None
 raw = {"characters": ["the chick"], "locations": ["a farm", "a pond"], "scenes": [
@@ -237,6 +242,15 @@ assert sorted(f.name for f in (d / "scenes/000").iterdir()) == \
 p.reset_scene(d, 0, keyframe=True)
 assert not any((d / "scenes/000").iterdir())
 p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
+
+# VLM 판정: 답이 비거나 형식이 틀리면 다시 묻고, 끝내 못 읽으면 미달로 본다 (밤새 돌던 실행이 멈추지 않게)
+real_chat = p.ollama.chat
+replies = iter(["", '{"original": "줄무늬 목도리", "reason": "목도리가 조끼로 바뀜", "ok": false}'])
+p.ollama.chat = lambda **kw: SimpleNamespace(message=SimpleNamespace(content=next(replies)))
+assert p._vlm("q", []) == {"ok": False, "reason": "목도리가 조끼로 바뀜"}
+p.ollama.chat = lambda **kw: SimpleNamespace(message=SimpleNamespace(content='{"ok": "yes"'))
+assert p._vlm("q", []) == {"ok": False, "reason": "VLM 답을 읽지 못했습니다 (미달로 처리)"}
+p.ollama.chat = real_chat
 
 # 실행 잠금: 누가 쥐고 있으면 실행 중이고 두 번째 잠금은 실패, 놓으면 실행 중 아님
 d = Path(tempfile.mkdtemp())
