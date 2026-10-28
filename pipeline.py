@@ -58,7 +58,9 @@ FPS = 24
 FRAME_STEP = 4  # 영상 모델의 프레임 수 규칙: Wan 4n+1 (LTX로 바꾸면 8n+1)
 SCENE_MIN, SCENE_MAX = 3.0, 5.0
 SEEDS = 3  # 씬당 후보 수
-SHOT_MAX = 3  # 한 컷에서 앞 씬의 마지막 프레임으로 이어 붙이는 최대 씬 수. 넘으면 새 키프레임으로 다시 시작해 변형이 쌓이지 않게 한다
+# 한 컷에서 앞 씬의 마지막 프레임으로 이어 붙이는 최대 씬 수. 넘으면 새 키프레임으로 다시 시작해 변형이 쌓이지 않게 한다.
+# 3이었을 때 입·눈이 뭉개진 마지막 프레임을 다음 씬이 물려받아 얼굴이 점점 무섭게 바뀌어서 2로 줄였다. 그래도 쌓이면 1(씬마다 새 키프레임)
+SHOT_MAX = 2
 LOCATION_REF = True  # 같은 장소가 앞 컷에 나왔으면 그 키프레임을 배경 참조로 함께 넣는다. 캐릭터가 겹쳐 그려지면 False로
 CLIP_SEC = 85  # 클립 하나 생성 시간 실측 (M5 Max, FastWan 4스텝, 1024×576). 화면의 예상 시간 안내용
 
@@ -341,7 +343,9 @@ SCENE_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 곡 �
 조건
 - 캐릭터는 위 영어 이름으로만 부르고 색·옷 같은 생김새는 쓰지 않는다. 생김새는 참조 이미지가 정한다.
 - 등장 캐릭터 말고 다른 인물·동물은 넣지 않는다.
-- 대사·가사·글자를 따옴표로 넣지 않는다 (이미지·영상 모델이 그 글자를 화면에 그린다). 노래하는 모습은 singing happily처럼 쓴다.
+- 대사·가사·글자를 따옴표로 넣지 않는다 (이미지·영상 모델이 그 글자를 화면에 그린다).
+- 노래하기·말하기·소리 내어 웃기처럼 입을 움직이는 동작과 입·입술은 쓰지 않는다 (영상 모델이 입을 움직이면 이빨·혀를 지어 그려
+  얼굴이 무섭게 바뀐다). 즐거운 모습은 몸을 흔들거나 깡충 뛰는 몸 동작으로 쓴다.
 - 아이에게 무섭거나 위험한 장면은 넣지 않는다.
 - 동작은 캐릭터 몸에 있는 부위로만 한다. 병아리처럼 팔·손이 없는 캐릭터에게 "arms", "hands"를 쓰면
   영상 모델이 사람 팔을 새로 그려 캐릭터가 바뀐다. 날개를 파닥이기, 깡충 뛰기, 고개 끄덕이기처럼 쓴다."""
@@ -350,6 +354,12 @@ KEYFRAME_FIELD = """- keyframe_prompt: 이 컷 첫 장면 이미지 프롬프트
   캐릭터의 동작·표정, 구도. 2D cartoon, flat colors, children's animation style."""
 MOTION_FIELD = """- motion_prompt: 이 씬 {dur:.0f}초 동안의 움직임 프롬프트, 영어. {start}
   캐릭터의 단순한 동작과 카메라 움직임. 컷·장면 전환·새 인물 등장은 넣지 않는다."""
+# 입을 움직이는 동작. 영상 모델이 납작한 만화 입을 움직이면 이빨·혀를 지어 그려 얼굴이 무섭게 바뀐다.
+# 기획 LLM이 조건을 어기고 쓰는 일이 있어(arms 금지를 어긴 것처럼) 코드에서 확인하고 다시 요청한다 (_plan_scene)
+MOUTH = re.compile(r"\b(?:sing|sings|singing|sang|hum|hums|humming|talk|talks|talking|speak|speaks|speaking|chant|chants|"
+                   r"chanting|shout|shouts|shouting|yell|yells|yelling|laugh|laughs|laughing|giggle|giggles|giggling|"
+                   r"mouths?|lips?)\b", re.I)
+PLAN_TRIES = 3  # 입 동작이 든 씬 프롬프트를 다시 요청하는 횟수. 끝내 들어 있으면 그대로 쓰고 로그에 남긴다
 
 
 def characters(proj):
@@ -498,7 +508,15 @@ def _plan_scene(s, m, scenario):
         fields="\n".join(fields),
     )
     keys = (["keyframe_prompt"] if shot else []) + ["motion_prompt"]
-    s.update(_ask(prompt, {"type": "object", "properties": {k: {"type": "string"} for k in keys}, "required": keys}, 8192))
+    schema = {"type": "object", "properties": {k: {"type": "string"} for k in keys}, "required": keys}
+    for t in range(PLAN_TRIES):
+        out = _ask(prompt, schema, 8192)
+        found = sorted({w.lower() for k in keys for w in MOUTH.findall(out.get(k, ""))})
+        if not found:
+            break
+        print(f"씬 {s['id'] + 1} 프롬프트에 입 동작({', '.join(found)})이 있어 "
+              + ("다시 요청합니다" if t + 1 < PLAN_TRIES else f"{PLAN_TRIES}번 모두 같아 그대로 씁니다. 확인하세요"), flush=True)
+    s.update(out)
 
 
 @contextmanager

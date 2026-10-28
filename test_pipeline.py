@@ -67,7 +67,8 @@ raw = {"characters": ["the chick"], "locations": ["a farm", "a pond"], "scenes":
 ]}
 story, per = p.fix_story(raw, 7, 2)
 assert story == {"characters": ["the chick", "character 2"], "locations": ["a farm", "a pond"]}
-assert [x["shot"] for x in per] == [True, False, False, True, True, True, True], per  # 4번: 3씬 이어져서
+assert p.SHOT_MAX == 2
+assert [x["shot"] for x in per] == [True, False, True, False, True, True, True], per  # 3번: 2씬 이어져서
 assert per[2]["location"] == 1 and per[2]["cast"] == [1, 2] and per[1]["cast"] == [1, 2]
 assert p.fix_story({"scenes": raw["scenes"][:6]}, 7, 2) is None
 
@@ -107,6 +108,20 @@ p._save(d / "manifest.json", {"scenes": [{"id": 0, "start": 0, "end": 4, "lyrics
 p.plan(d)  # 예전 방식으로 기획이 끝난 프로젝트는 그대로 둔다
 assert len(asked) == 8 and "story" not in p._load(d / "manifest.json")
 assert p.is_shot({"id": 0}) and not p.is_shot({"id": 3}) and p.cast({"id": 3}, 2) == [1, 2]
+
+# 입 동작(노래·말·웃음)이 든 씬 프롬프트는 다시 요청한다. 웃는 표정·노래에 맞춰 춤추기는 괜찮다
+assert not p.MOUTH.search("The chick smiles, dancing to the song and nodding.")
+assert [p.MOUTH.search(x) is not None for x in ("singing happily", "opens its mouth", "Laughing", "lip sync")] == [True] * 4
+sm = {"story": {"characters": ["the chick"]}, "scenes": [
+    {"id": i, "start": 0, "end": 4, "lyrics": "", "shot": i == 0, "location": 1, "cast": [1], "description": "x",
+     "background": "a farm"} for i in range(2)]}
+replies = iter(["The chick is singing happily.", "The chick sways side to side."])
+p.ollama.chat = lambda model, messages, format, **kw: Resp({"motion_prompt": next(replies)})
+p._plan_scene(sm["scenes"][1], sm, "농장")
+assert sm["scenes"][1]["motion_prompt"] == "The chick sways side to side."
+replies = iter(["The chick sings."] * p.PLAN_TRIES)
+p._plan_scene(sm["scenes"][1], sm, "농장")  # 끝내 들어 있으면 그대로 쓴다 (실행은 멈추지 않는다)
+assert sm["scenes"][1]["motion_prompt"] == "The chick sings."
 
 # 다중 참조: {{IMAGE}} 쪽 노드(불러오기·크기 조정·인코딩)를 이미지마다 복제하고 ReferenceLatent를 이어 붙인다
 wf = p._add_refs(__import__("json").loads((p.WORKFLOWS / "keyframe.json").read_text()), 3)
