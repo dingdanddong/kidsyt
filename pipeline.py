@@ -1145,6 +1145,12 @@ def invalidate(proj, changed):
             for k in PLAN_FIELDS:
                 s.pop(k, None)
         _save(proj / "manifest.json", m)
+    reset_keyframes(proj)
+
+
+def reset_keyframes(proj):
+    """모든 컷의 키프레임과 그 뒤 결과(영상)를 지운다. 기획(프롬프트)은 그대로 둔다.
+    영상은 키프레임에서 시작하므로 키프레임이 바뀌면 함께 다시 만들어야 한다. 이전 완성 영상은 final_이전_<시각>.mp4로 남긴다."""
     shutil.rmtree(proj / "scenes", ignore_errors=True)
     if (proj / "final.mp4").exists():
         (proj / "final.mp4").rename(proj / f"final_이전_{time.strftime('%Y%m%d_%H%M%S')}.mp4")

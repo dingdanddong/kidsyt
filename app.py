@@ -289,10 +289,17 @@ def status():
         st.rerun()  # 실행이 시작·종료됐거나 만드는 씬이 바뀌면 화면 전체(버튼·씬 카드)를 다시 그린다
 
 
-left, mid, right, _ = st.columns([1, 1, 1, 3])
+left, regen, mid, right, _ = st.columns([1, 1, 1, 1, 2])
 if left.button("키프레임까지 실행", disabled=running or editing, width="stretch"):
     p.start(proj, "keyframes")
     st.rerun()
+with regen.popover("키프레임 재생성", disabled=running or editing or not (proj / "scenes").exists(), width="stretch"):
+    st.write("모든 컷의 키프레임을 지우고 새로 만듭니다. 키프레임에서 시작하는 영상도 함께 지워지고, "
+             "완성 영상은 `final_이전_날짜.mp4`로 남습니다. 기획(프롬프트)은 그대로 씁니다.")
+    if st.button("지우고 다시 만들기", type="primary"):
+        p.reset_keyframes(proj)
+        p.start(proj, "keyframes")
+        st.rerun()
 if mid.button("전체 실행", type="primary", disabled=running or editing, width="stretch"):
     p.start(proj)
     st.rerun()

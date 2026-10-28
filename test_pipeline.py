@@ -181,6 +181,11 @@ p._save(d / "manifest.json", {"story": {}, "scenes": [{"id": 0, "start": 0, "end
                                                       "cast": [1], "keyframe_prompt": "b"}]})
 p.invalidate(d, set())
 assert (d / "final.mp4").exists() and (d / "scenes").exists()  # 바뀐 게 없으면 그대로
+p.reset_keyframes(d)  # 키프레임 재생성: 씬 결과만 지우고 기획은 둔다
+old, = d.glob("final_이전_*.mp4")
+assert not (d / "scenes").exists() and p._load(d / "manifest.json")["scenes"][0]["keyframe_prompt"] == "b"
+old.rename(d / "final.mp4")  # 아래 시험을 위해 되돌린다
+(d / "scenes/000").mkdir(parents=True)
 p.invalidate(d, {"plan"})
 assert p._load(d / "manifest.json") == {"scenes": [{"id": 0, "start": 0, "end": 4}]}  # 씬 시간만 남음
 assert not (d / "scenes").exists() and not (d / "final.mp4").exists() and len(list(d.glob("final_이전_*.mp4"))) == 1
