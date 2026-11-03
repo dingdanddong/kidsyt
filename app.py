@@ -191,6 +191,16 @@ with st.sidebar:
                                         slots=[{"id": i, "old": str(img), "lib": p.char_name(proj, i + 1)}
                                                for i, (img, _) in enumerate(chars)])
                 st.rerun()
+            # 프로젝트 폴더만 지운다. 캐릭터는 저장소(library/)에 따로 있어서 그대로 남는다 (폴더에는 사진 복사본과 이름만 있다)
+            with st.popover("삭제", width="stretch", disabled=p.running(proj), help="실행 중에는 삭제할 수 없습니다"):
+                st.write(f"**{project}** 프로젝트의 음원·가사·기획·키프레임·영상·완성 영상을 모두 지웁니다. 되돌릴 수 없습니다. "
+                         "캐릭터 화면의 캐릭터와 학습 결과는 그대로 남습니다.")
+                if st.button("프로젝트 삭제", type="primary", width="stretch"):
+                    if p.running(proj):
+                        st.error("실행 중에는 삭제할 수 없습니다.")
+                    else:
+                        shutil.rmtree(proj)
+                        st.rerun()
         else:
             old_desc = {str(img): desc for img, desc in chars}
             st.text_input("이름", project, disabled=True, key=f"e_name_{project}_{ev}", help="이름은 바꿀 수 없습니다")
