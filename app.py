@@ -299,6 +299,16 @@ def status():
         st.rerun()  # 실행이 시작·종료됐거나 만드는 씬이 바뀌면 화면 전체(버튼·씬 카드)를 다시 그린다
 
 
+KF_CHOICES = {"klein": ["klein"], "Qwen": ["qwen"], "둘 다 (비교)": ["klein", "qwen"]}
+cur_models = p.kf_models(proj)
+kf_choice = st.radio(
+    "키프레임 모델", list(KF_CHOICES), horizontal=True, disabled=running or editing, key=f"kf_model_{project}",
+    index=next((i for i, v in enumerate(KF_CHOICES.values()) if v == cur_models), 0),
+    help="klein: 빠름(장당 약 12초), 학습한 캐릭터 LoRA를 씀. Qwen(Qwen-Image-Edit-2511): 참조 사진으로 캐릭터를 더 잘 지키지만 "
+         "LoRA를 못 쓰고 느림. 둘 다: 같은 컷에 두 모델 후보를 함께 만들어 검수가 고르고, 키프레임 후보에서 어느 모델이 뽑혔는지 "
+         "보고 직접 바꿀 수도 있다. 바꾸면 키프레임이 없는 컷부터 적용된다 (모두 새로 하려면 키프레임 재생성).")
+if KF_CHOICES[kf_choice] != cur_models:
+    p.set_kf_models(proj, KF_CHOICES[kf_choice])
 left, regen, mid, right, _ = st.columns([1, 1, 1, 1, 2])
 if left.button("키프레임까지 실행", disabled=running or editing, width="stretch"):
     p.start(proj, "keyframes")
@@ -381,7 +391,8 @@ for s in scenes:
             info.warning(kfqa["fallback"])
         if kf_scores:
             sel = kfqa.get("selected", "-")
-            with info.expander(f"키프레임 후보 (선택: {kfqa.get('variants', {}).get(sel, sel)})"):
+            with info.expander(f"키프레임 후보 (선택: {kfqa.get('variants', {}).get(sel, sel)}"
+                               + (", 직접 고름" if kfqa.get("manual") else "") + ")"):
                 for c, sc in kf_scores.items():
                     v = kfqa.get("vlm", {}).get(c)
                     vlm = f" · VLM {'통과' if v['ok'] else '미달'}: {v['reason']}" if v else ""
@@ -390,6 +401,13 @@ for s in scenes:
                     st.text(f"{'▶ ' if c == sel else ''}{c} ({kfqa.get('variants', {}).get(c, '-')}): 유사도 {sc}"
                             + (f" · 캐릭터별 {sims}" if sims else "") + vlm
                             + "".join(f"\n   ✗ {x}" for x in ch.get("problems", [])))
+                # 후보 그림을 나란히 보고 직접 고른다 (모델 비교용). 고르면 이 컷 영상은 새 키프레임에서 다시 만든다
+                cands = [c for c in kf_scores if (d / c).exists()]
+                for row in range(0, len(cands), 3):
+                    for col, c in zip(st.columns(3), cands[row:row + 3]):
+                        col.image(str(d / c), caption=f"{'▶ ' if c == sel else ''}{kfqa.get('variants', {}).get(c, c)}")
+                        col.button("이 후보로", key=f"pick_{project}_{s['id']}_{c}", on_click=p.pick_keyframe,
+                                   args=(proj, s["id"], c), disabled=running or editing or c == sel, width="stretch")
         if qa.get("fallback"):
             info.warning(qa["fallback"])
         if scores:

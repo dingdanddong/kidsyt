@@ -42,6 +42,7 @@ http://127.0.0.1:8188 에 항상 떠 있다. 모델은 작업할 때만 올라�
 | 워크플로 | 모델 (`~/kidsyt/ComfyUI/models/`) | 바탕 |
 | --- | --- | --- |
 | `workflows/keyframe.json` | FLUX.2 klein 4B bf16 `diffusion_models/flux-2-klein-4b.safetensors`, `text_encoders/qwen_3_4b.safetensors`, `vae/flux2-vae.safetensors` | ComfyUI 템플릿 "FLUX.2 Klein 4B Distilled 이미지 편집" (4스텝) |
+| `workflows/keyframe_qwen.json` | Qwen-Image-Edit-2511 Q5_K_M GGUF `unet/qwen-image-edit-2511-Q5_K_M.gguf`, 글 인코더 `text_encoders/Qwen2.5-VL-7B-Instruct-Q8_0.gguf` + 그림을 보는 부분 `text_encoders/Qwen2.5-VL-7B-Instruct-mmproj-BF16.gguf`, `vae/qwen_image_vae.safetensors` | ComfyUI 템플릿 "Qwen Image Edit 2511" (40스텝·cfg 4, 참조 방식 `index_timestep_zero`). 화면에서 키프레임 모델로 고를 때만 |
 | `workflows/i2v.json` | Wan 2.2 TI2V 5B Q8_0 GGUF `unet/Wan2.2-TI2V-5B-Q8_0.gguf` + FastWan LoRA `loras/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors`, `text_encoders/umt5-xxl-encoder-Q8_0.gguf`, `vae/wan2.2_vae.safetensors` | ComfyUI 템플릿 "Wan 2.2 5B TI2V"에 FastWan(Apache 2.0, 증류) LoRA를 얹고, 샘플러를 FastWan 학습 방식(lcm, 시그마 1.0·0.9397·0.8452, 3스텝)으로 |
 | `workflows/i2v_ref.json` | 위와 같음 | `i2v.json` + 참조 패널 (`REF_PANEL`, 기본) |
 | `workflows/animate.json` | Wan Animate 2 14B TURBO(증류) Q6_K GGUF `unet/Wan-Animate-2-14B-TURBO-Q6_K.gguf`, `clip_vision/clip_vision_h.safetensors`, `vae/Wan2_1_VAE_bf16.safetensors`, 텍스트 인코더는 위 umt5 | ComfyUI 템플릿 "Wan Animate 2 Distilled" (lcm 10스텝·cfg 1). 뼈대 영상을 올린 씬만 |
@@ -116,6 +117,10 @@ Mac에선 FP8/INT8을 못 쓰니 bf16·GGUF·MLX 버전을 쓴다.
    캐릭터가 여럿이면 **＋ 캐릭터 추가**로 칸을 늘린다 (고르지 않은 칸은 무시, 같은 캐릭터를 두 칸에 고를 수 없다).
    시나리오와 캐릭터 설명은 기획 LLM이 읽는다.
 2. **키프레임까지 실행**: 분리 → 정렬 → 씬 분할 → 기획 → 컷마다 첫 장면 키프레임. 캐릭터가 원본대로, 배경 속에 나오는지 본다.
+   실행 버튼 위 **키프레임 모델**: klein(빠름, 학습한 LoRA 씀) / Qwen(Qwen-Image-Edit-2511: 참조 사진으로 캐릭터를 더 잘 지키지만
+   LoRA를 못 쓰고 느림) / 둘 다(비교: 같은 컷에 두 모델 후보 3장씩, VLM은 모델마다 상위 2장을 본다). 씬 카드의 **키프레임 후보**에서
+   후보 그림을 나란히 보고 **이 후보로**를 눌러 직접 바꿀 수 있다 (그 컷 영상은 새 키프레임에서 다시 만든다).
+   모델을 바꾸면 키프레임이 없는 컷부터 쓴다. 모두 바꾸려면 **키프레임 재생성**.
    마음에 안 드는 컷은 그 씬의 **키프레임부터 다시**를 누르고 다시 실행한다.
    이미 있는 키프레임은 건너뛰므로, 모든 컷을 새로 만들려면 **키프레임 재생성**을 누른다 (영상도 함께 지워지고, 기획은 그대로 쓴다).
 3. **전체 실행** (밤새): 씬당 후보 3개 생성 → 검수 → 합성. 작업은 별도 프로세스라 브라우저를 닫아도 계속되고,
@@ -226,6 +231,8 @@ LLM(기획·검수)은 호출 구간이 어떻게 끝나든(정상·에러·**�
 - `SHOT_MAX`: 한 컷에서 이어 붙이는 최대 씬 수. 줄이면 변형은 덜 쌓이지만 컷이 잦아진다.
 - `LOCATION_REF`: 같은 장소의 앞 컷 키프레임을 배경 참조로 넣을지.
 - `REGIONS`, `KF_GLOBAL_W`, `KF_REGION_FEATHER`: 키프레임 영역 분할을 쓸지, 배경 조건 세기, 띠 경계 섞는 폭.
+- `KF_WORKFLOWS`, `KF_VARIANTS_QWEN`, `QWEN_REFS`: 키프레임 모델별 워크플로, Qwen 후보 조합, Qwen 참조 최대 장수(3).
+  Qwen은 참조를 3장까지 받아서, 영역 분할이 아닌 컷에서 캐릭터+배경 참조가 넘치면 캐릭터를 한 장에 나란히 붙인다.
 - `REF_PANEL`, `PANEL_W`: 영상 참조 패널을 쓸지, 패널 폭(32의 배수).
 - `CHAR_CHECK`, `SAM_MODEL`, `SAM_FRAMES`, `CUT_CHAR_SIM_MIN`, `CHAR_SIM_MIN`, `CHAR_LIMITS`: 캐릭터별 검수. 기준값은 임시.
 
@@ -242,7 +249,7 @@ LLM(기획·검수)은 호출 구간이 어떻게 끝나든(정상·에러·**�
 - `scenes/<번호>/`: 시작 이미지(새 컷 `keyframe.png`, 나머지 `start.png`), 후보 `c<시도>_<n>.mp4`와 그 마지막 프레임 `c<시도>_<n>_last.png`,
   `scores.json`(수치, 캐릭터별 검수 `chars`·`problems`), `chars.json`(시작 이미지에서 찾은 캐릭터 자리), `qa.json`(VLM 판정·선정·대체 기록),
   `clip.mp4`(확정), `last.png`(확정 클립의 마지막 프레임, 다음 씬 시작), `drive.mp4`(규격을 맞춘 뼈대 영상)
-- `final.mp4`, 수정 전 완성 영상 `final_이전_<날짜>.mp4`, `run.log`
+- `final.mp4`, 수정 전 완성 영상 `final_이전_<날짜>.mp4`, `run.log`, `settings.json`(키프레임 모델)
 
 ## 캐릭터 저장소와 LoRA 학습 (선택)
 
