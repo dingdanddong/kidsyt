@@ -14,12 +14,15 @@ UV=$(command -v uv || echo ~/.local/bin/uv)
 # ffmpeg: Homebrew 없이 imageio-ffmpeg 안의 바이너리(libass, videotoolbox 포함)를 .venv/bin/ffmpeg로 연결한다.
 ln -sf "$(.venv/bin/python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" .venv/bin/ffmpeg
 
-# ComfyUI (키프레임·영상): 이 폴더 옆 ../ComfyUI 에 설치하고, workflows/*.json이 쓰는 모델 파일을 받는다 (약 29GB).
+# ComfyUI (키프레임·영상): 이 폴더 옆 ../ComfyUI 에 설치하고, workflows/*.json이 쓰는 모델 파일을 받는다 (약 44GB).
+# 영역 분할(Hook LoRA)·ManualSigmas·Wan Animate 2 노드는 최신 ComfyUI에만 있다. 오래된 설치는 README의 '업데이트'대로 올린다.
 COMFY=../ComfyUI
 if [ ! -d "$COMFY" ]; then
   git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git "$COMFY"
   git clone --depth 1 https://github.com/city96/ComfyUI-GGUF "$COMFY/custom_nodes/ComfyUI-GGUF"
 fi
+# 이 저장소의 ComfyUI 노드 (참조 패널, 토큰별 시간값, Animate 2 GGUF 로더). 연결을 바꾸면 ComfyUI를 다시 시작한다
+ln -sfn "$PWD/comfy_nodes" "$COMFY/custom_nodes/kidsyt"
 [ -d "$COMFY/.venv" ] || "$UV" venv --python 3.12 "$COMFY/.venv"
 "$UV" pip install --python "$COMFY/.venv/bin/python" torch torchvision torchaudio \
   -r "$COMFY/requirements.txt" -r "$COMFY/custom_nodes/ComfyUI-GGUF/requirements.txt"
@@ -35,6 +38,9 @@ unet/Wan2.2-TI2V-5B-Q8_0.gguf $HF/QuantStack/Wan2.2-TI2V-5B-GGUF/resolve/main/Wa
 loras/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors $HF/Kijai/WanVideo_comfy/resolve/main/FastWan/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors
 text_encoders/umt5-xxl-encoder-Q8_0.gguf $HF/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q8_0.gguf
 vae/wan2.2_vae.safetensors $HF/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors
+unet/Wan-Animate-2-14B-TURBO-Q6_K.gguf $HF/realrebelai/Wan-Animate-2_GGUFs/resolve/main/Distilled/Wan-Animate-2-14B-TURBO-Q6_K.gguf
+clip_vision/clip_vision_h.safetensors $HF/Comfy-Org/Wan-Animate-2/resolve/main/clip_vision/clip_vision_h.safetensors
+vae/Wan2_1_VAE_bf16.safetensors $HF/Comfy-Org/Wan-Animate-2/resolve/main/vae/Wan2_1_VAE_bf16.safetensors
 EOF
 
 if ! ollama list >/dev/null 2>&1; then

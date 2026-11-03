@@ -92,21 +92,39 @@ def fake_chat(model, messages, format, **kw):
     asked.append(sorted(format["properties"]))
     if "scenes" in format["properties"]:
         return Resp(raw)
+    if "cast" in format["properties"]:  # 영역 분할용 캐릭터별 장면 설명 (등장 캐릭터 둘인 컷)
+        return Resp({"cast": [f"pose {i}" for i in range(2)]})
     return Resp({k: f"{k} {len(asked)}" for k in format["required"]})
 
 
 p.ollama.chat, p.unload = fake_chat, lambda model: None
 p.plan(d)
 m = p._load(d / "manifest.json")
-assert asked[0] == ["characters", "locations", "scenes"] and len(asked) == 8
+# 콘티 1 + 씬 7 + 둘이 나오는 컷(1·3·5번 씬)의 캐릭터별 설명 3
+assert asked[0] == ["characters", "locations", "scenes"] and len(asked) == 11 and asked.count(["cast"]) == 3
 assert [("keyframe_prompt" in s) for s in m["scenes"]] == [x["shot"] for x in per]
+assert [s.get("keyframe_cast") for s in m["scenes"]][:3] == [["pose 0", "pose 1"], None, ["pose 0", "pose 1"]]
+assert p.regional(m["scenes"][0]) and not p.regional(m["scenes"][5])  # 5번 컷은 한 명
 assert all(s["motion_prompt"] for s in m["scenes"]) and m["scenes"][4]["background"] == "a pond"
 assert m["scenes"][0]["layout"] == "From left to right: the chick, character 2."
 p.plan(d)  # 다 끝난 기획은 다시 부르지 않는다
-assert len(asked) == 8
+assert len(asked) == 11
 p._save(d / "manifest.json", {"scenes": [{"id": 0, "start": 0, "end": 4, "lyrics": "x", "motion_prompt": "old"}]})
 p.plan(d)  # 예전 방식으로 기획이 끝난 프로젝트는 그대로 둔다
-assert len(asked) == 8 and "story" not in p._load(d / "manifest.json")
+assert len(asked) == 11 and "story" not in p._load(d / "manifest.json")
+# 캐릭터별 설명: 다른 캐릭터 이름이 섞이거나 수가 틀리면 다시 묻고, 끝내 못 받으면 영역 분할 없이 그린다
+cs = {"id": 0, "shot": True, "cast": [1, 2], "keyframe_prompt": "They hug."}
+cm = {"story": {"characters": ["the chick", "the rabbit"]}, "scenes": [cs]}
+replies = iter([["The chick hugs the rabbit.", "The rabbit smiles."], ["The chick waves."],
+                ["The chick opens its wings.", "The rabbit leans in."]])
+p.ollama.chat = lambda model, messages, format, **kw: Resp({"cast": next(replies)})
+assert p.needs_cast(cs)
+p._plan_cast(cs, cm)
+assert cs["keyframe_cast"] == ["The chick opens its wings.", "The rabbit leans in."] and not p.needs_cast(cs)
+cs.pop("keyframe_cast")
+p.ollama.chat = lambda model, messages, format, **kw: Resp({"cast": ["The chick sings.", "The rabbit sits."]})
+p._plan_cast(cs, cm)
+assert "keyframe_cast" not in cs and not p.regional(cs)
 assert p.is_shot({"id": 0}) and not p.is_shot({"id": 3}) and p.cast({"id": 3}, 2) == [1, 2]
 
 # 입 동작(노래·말·웃음)이 든 씬 프롬프트는 다시 요청한다. 웃는 표정·노래에 맞춰 춤추기는 괜찮다
@@ -271,6 +289,245 @@ assert p._vlm("q", []) == {"ok": False, "reason": "목도리가 조끼로 바뀜
 p.ollama.chat = lambda **kw: SimpleNamespace(message=SimpleNamespace(content='{"ok": "yes"'))
 assert p._vlm("q", []) == {"ok": False, "reason": "VLM 답을 읽지 못했습니다 (미달로 처리)"}
 p.ollama.chat = real_chat
+
+# ── 화질 개선: 샘플러·무손실 마지막 프레임·참조 패널·영역 분할·뼈대 영상·캐릭터별 검수 ─────────────────
+import json  # noqa: E402
+
+
+def links_ok(wf):
+    """모든 연결이 있는 노드를 가리키는지."""
+    return all(x[0] in wf for v in wf.values() for x in v["inputs"].values() if isinstance(x, list) and len(x) == 2
+               and isinstance(x[0], str))
+
+
+def wf_of(name):
+    return json.loads((p.WORKFLOWS / name).read_text())
+
+
+# 영상 샘플러: FastWan 학습 궤적(lcm, 시그마 1.0→0.94→0.85, 3스텝). 기본 KSampler는 쓰지 않는다. 마지막 프레임은 PNG로도 저장
+for name in ("i2v.json", "i2v_ref.json"):
+    wf = wf_of(name)
+    kinds = {v["class_type"]: v["inputs"] for v in wf.values()}
+    assert "KSampler" not in kinds and kinds["KSamplerSelect"]["sampler_name"] == "lcm", name
+    assert [float(x) for x in kinds["ManualSigmas"]["sigmas"].split(",")] == [1.0, 0.9397, 0.8452, 0.0]
+    assert kinds["ImageFromBatch"]["batch_index"] == "{{LAST}}" and "SaveImage" in kinds and links_ok(wf), name
+# 참조 패널: 패널 latent → 디코드 → 잘라낸 화면이 영상·마지막 프레임으로. 토큰별 시간값 노드가 LoRA와 샘플링 사이에
+wf = wf_of("i2v_ref.json")
+crop = next(k for k, v in wf.items() if v["class_type"] == "ImageCrop")
+assert [v["inputs"]["images" if v["class_type"] == "CreateVideo" else "image"][0] for v in wf.values()
+        if v["class_type"] in ("CreateVideo", "ImageFromBatch")] == [crop, crop]
+tt = next(k for k, v in wf.items() if v["class_type"] == "KidsytWanTokenTimesteps")
+assert wf[next(k for k, v in wf.items() if v["class_type"] == "ModelSamplingSD3")]["inputs"]["model"] == [tt, 0]
+assert any(v["inputs"].get("image") == "{{REF}}" for v in wf.values())
+# Animate 2: GGUF를 animate2 종류로 불러오는 노드, 참조 이미지·뼈대 영상 자리표시자
+wf = wf_of("animate.json")
+assert links_ok(wf) and wf["1"]["class_type"] == "KidsytUnetLoaderGGUFType" and wf["1"]["inputs"]["model_type"] == "animate2"
+assert {"{{IMAGE}}", "{{VIDEO}}", "{{POSE}}", "{{PROMPT}}", "{{LAST}}"} <= set(
+    x for v in wf.values() for x in v["inputs"].values() if isinstance(x, str) and x.startswith("{{"))
+
+# 영역 분할 마스크: 왼쪽부터 띠, 경계에서 서서히 넘어가고 어느 칸이든 합이 1
+ms = [np.asarray(x, float) / 255 for x in p.region_masks(3, 300, 10, 20)]
+assert np.allclose(sum(ms), 1, atol=2 / 255) and ms[0][0, 0] == 1 and ms[2][0, -1] == 1 and ms[1][0, 150] == 1
+assert ms[0][0, 120] == 0 and 0 < ms[0][0, 100] < 1  # 경계(100)에서 반씩
+# 영역 분할 워크플로: 배경(전체·약하게) + 띠마다 프롬프트·참조·마스크·Hook LoRA. 불러오기~인코딩은 참조마다 복제
+wf = p._regional(wf_of("keyframe.json"), [
+    {"text": "bg", "images": ["bg.png"], "mask": None, "strength": 0.3, "lora": None},
+    {"text": "the pup", "images": ["pup.png"], "mask": "m1.png", "strength": 1.0, "lora": ("pup.safetensors", 0.6)},
+    {"text": "the chick", "images": ["chick.png"], "mask": "m2.png", "strength": 1.0, "lora": None}])
+assert links_ok(wf) and "{{IMAGE}}" not in json.dumps(wf)
+kinds = [v["class_type"] for v in wf.values()]
+assert kinds.count("LoadImage") == 3 and kinds.count("VAEEncode") == 3 and kinds.count("LoadImageMask") == 2
+assert kinds.count("CreateHookLoraModelOnly") == 1 and kinds.count("ConditioningCombine") == 2
+props = [v["inputs"] for v in wf.values() if v["class_type"] == "ConditioningSetProperties"]
+assert [(x["strength"], x["set_cond_area"], "mask" in x, "hooks" in x) for x in props] == [
+    (0.3, "default", False, False), (1.0, "mask bounds", True, True), (1.0, "mask bounds", True, False)]
+assert sorted(v["inputs"]["text"] for v in wf.values() if v["class_type"] == "CLIPTextEncode") == ["bg", "the chick", "the pup"]
+guider = next(v for v in wf.values() if v["class_type"] == "CFGGuider")["inputs"]
+assert wf[guider["positive"][0]]["class_type"] == "ConditioningCombine"
+assert wf[guider["negative"][0]]["class_type"] == "ConditioningZeroOut"
+
+
+def cond_of(k):
+    """ConditioningSetProperties에서 거꾸로: (프롬프트, 참조 이미지 이름들)."""
+    k, names = wf[k]["inputs"]["cond_NEW"][0], []
+    while wf[k]["class_type"] == "ReferenceLatent":
+        x = wf[k]["inputs"]["latent"][0]
+        while wf[x]["class_type"] != "LoadImage":
+            x = next(v[0] for v in wf[x]["inputs"].values() if isinstance(v, list))
+        names.append(wf[x]["inputs"]["image"])
+        k = wf[k]["inputs"]["conditioning"][0]
+    return wf[k]["inputs"]["text"], names
+
+
+assert sorted(cond_of(k) for k, v in wf.items() if v["class_type"] == "ConditioningSetProperties") == [
+    ("bg", ["bg.png"]), ("the chick", ["chick.png"]), ("the pup", ["pup.png"])]
+
+# 영역 분할 키프레임: 둘이 나오는 컷은 띠마다 자기 캐릭터 문장·참조·LoRA (LoRA 캐릭터도 같이 쓸 수 있다)
+s = {"id": 0, "shot": True, "cast": [1, 2], "keyframe_prompt": "They play.", "background": "a farm",
+     "keyframe_cast": ["The pup jumps, saying 'hi'.", "The chick flaps its wings."]}
+assert p.region_text(s, ["the pup", "the chick"], 0, "kdspup") == (
+    "The pup jumps. Only the pup is in this picture. The background is a farm, filling the whole frame. "
+    f"{p.STYLE} {p.NO_TEXT} the pup is kdspup.")
+assert "pup" not in p.region_bg_text(s) and "chick" not in p.region_bg_text(s)
+d = Path(tempfile.mkdtemp())
+(d / "characters").mkdir()
+for k in (1, 2):
+    Image.new("RGB", (8, 8), "white").save(d / f"characters/{k}.png")
+    (d / f"characters/{k}.txt").write_text(f"캐릭터 {k}")
+p._save(d / "manifest.json", {"story": {"characters": ["the pup", "the chick"]}, "scenes": [s]})
+made, real = [], (p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload)
+p.comfy = lambda workflow, images, out, loras=(), **kw: (made.append((images, loras, kw)), Image.new("RGB", (8, 8)).save(out))
+p.comfy_free, p.unload = lambda: None, lambda m: None
+p._sub = lambda stage, proj: p._save(proj / "scenes/000/kf_scores.json", {c.name: 0.7 for c in proj.glob("scenes/000/kf*_*.png")})
+p.char_lora = lambda proj, k: ("pup.safetensors", "kdspup") if k == 1 else None
+p.vlm_keyframe = lambda proj, s, c: {"ok": True, "reason": "-"}
+p.keyframes(d)
+assert [(len(i), loras, [(len(r["images"]), r["lora"]) for r in kw["regions"]]) for i, loras, kw in made] == [
+    (2, (), [(0, None), (1, ("pup.safetensors", 0.6)), (1, None)]),  # LoRA 0.6 + 참조
+    (1, (), [(0, None), (0, ("pup.safetensors", 0.8)), (1, None)]),  # LoRA 0.8, LoRA 캐릭터 참조 뺌
+    (2, (), [(0, None), (1, None), (1, None)])]  # 참조만
+assert "kdspup" in made[0][2]["regions"][1]["text"] and "chick" not in made[0][2]["regions"][1]["text"]
+assert p._load(d / "scenes/000/kf_qa.json")["variants"]["kf0_0.png"] == "LoRA 0.6 + 참조 · 영역 분할"
+# 캐릭터별 검수(SAM2)에 걸린 후보는 VLM에 보내지 않는다
+p.reset_scene(d, 0, keyframe=True)
+p._sub = lambda stage, proj: (p._save(proj / "scenes/000/kf_scores.json", {c.name: 0.7 for c in proj.glob("scenes/000/kf*_*.png")}),
+                              p._save(proj / "scenes/000/kf_chars.json", {"kf0_0.png": {"problems": ["the pup·the chick: 합쳐짐"]}}))
+p.keyframes(d)
+qa = p._load(d / "scenes/000/kf_qa.json")
+assert qa["selected"] == "kf0_1.png" and list(qa["vlm"]) == ["kf0_1.png"]
+p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
+
+# 클립: 뼈대 영상이 있으면 Animate 2, 없으면 참조 패널(노드가 있을 때), 아니면 기본. 모두 마지막 프레임 PNG를 함께 받는다
+d = Path(tempfile.mkdtemp())
+(d / "characters").mkdir()
+Image.new("RGB", (8, 8), "white").save(d / "characters/1.png")
+(d / "characters/1.txt").write_text("캐릭터")
+s = {"id": 0, "start": 0, "end": 4, "shot": True, "cast": [1], "motion_prompt": "The pup hops.", "background": "a farm"}
+p._save(d / "manifest.json", {"story": {"characters": ["the pup"]}, "scenes": [s]})
+(d / "scenes/000").mkdir(parents=True)
+Image.new("RGB", (p.W, p.H), "white").save(d / "scenes/000/keyframe.png")
+calls, real = [], (p.comfy, p.comfy_has, p._drive_clip)
+p.comfy = lambda workflow, images, out, files=None, also=(), **kw: calls.append((workflow, sorted(files or {}), also, kw))
+p._drive_clip = lambda src, out, frames: out.write_text("x")
+p.comfy_has = lambda node: True
+out = d / "scenes/000/c0_0.mp4"
+p._clip(d, s, out, None, ["the pup"], 1, 96)
+p._clip(d, s, out, d / "drive.mp4", ["the pup"], 1, 96)
+p.comfy_has = lambda node: False
+p._clip(d, s, out, None, ["the pup"], 1, 96)
+assert [(w, f) for w, f, *_ in calls] == [("i2v_ref.json", ["REF"]), ("animate.json", ["VIDEO"]), ("i2v.json", [])]
+assert all(a == [d / "scenes/000/c0_0_last.png"] and kw["last"] == 95 and kw["frames"] == 97 for _, _, a, kw in calls)
+assert calls[0][3]["panel"] == p.PANEL_W and "the pup" in calls[1][3]["prompt"] and calls[1][3]["pose"] == "The pup hops."
+assert p.panel_image(d, [1, 1]).size == (p.PANEL_W, p.H)
+p.comfy, p.comfy_has, p._drive_clip = real
+# 뼈대 영상: 넣으면 그 씬부터 컷 끝까지 다시, 가사가 바뀌면(씬 경계가 바뀌면) 지운다
+(d / "scenes/000/clip.mp4").write_text("x")
+p.set_drive_video(d, 0, b"video", ".MOV")
+assert p.drive_video(d, 0) == d / "drive/000.mov" and not (d / "scenes/000/clip.mp4").exists()
+p.set_drive_video(d, 0)
+assert p.drive_video(d, 0) is None
+p.set_drive_video(d, 0, b"video")
+p.invalidate(d, {"plan"})
+assert p.drive_video(d, 0)  # 기획만 다시면 씬 경계가 그대로라 남긴다
+p.invalidate(d, {"lyrics"})
+assert p.drive_video(d, 0) is None
+
+# 검수: 캐릭터별 검수에 걸린 후보는 버린다. 고른 후보의 무손실 마지막 프레임을 last.png로, 대체 클립이면 시작 이미지를
+d = Path(tempfile.mkdtemp())
+s = {"id": 0, "start": 0, "end": 4, "shot": True}
+p._save(d / "manifest.json", {"scenes": [s]})
+sd = d / "scenes/000"
+sd.mkdir(parents=True)
+Image.new("RGB", (8, 8), "red").save(sd / "keyframe.png")
+for k in range(3):
+    (sd / f"c0_{k}.mp4").write_text(f"clip {k}")
+    Image.new("RGB", (8, 8), (k, 0, 0)).save(sd / f"c0_{k}_last.png")
+p._save(sd / "scores.json", {"c0_0.mp4": {"dino": 0.9, "flicker": 1, "problems": ["the pup: 몸이 여러 조각으로 나뉨"]},
+                             "c0_1.mp4": {"dino": 0.8, "flicker": 1, "problems": []}, "c0_2.mp4": {"dino": 0.7, "flicker": 1}})
+real = p.vlm_check
+p.vlm_check = lambda proj, s, c: {"ok": True, "reason": "-"}
+p.judge(d, s)
+assert p._load(sd / "qa.json")["selected"] == "c0_1.mp4" and (sd / "clip.mp4").read_text() == "clip 1"
+assert Image.open(sd / "last.png").getpixel((0, 0)) == (1, 0, 0)
+p.vlm_check = real
+
+# comfy(): 이름 붙인 파일({{REF}}), 영역 분할, 함께 받을 출력(also)
+sent, uploads = {}, []
+
+
+class FakeHttp:
+    @staticmethod
+    def post(url, files=None, json=None, **kw):
+        if url.endswith("/upload/image"):
+            uploads.append(files["image"][0])
+            return SimpleNamespace(raise_for_status=lambda: SimpleNamespace(json=lambda: {"name": f"up{len(uploads)}"}))
+        sent.update(json["prompt"])
+        return SimpleNamespace(status_code=200, json=lambda: {"prompt_id": "x"})
+
+    @staticmethod
+    def get(url, params=None, **kw):
+        if "/history/" in url:
+            outs = {"o": {"images": [{"filename": "a_last.png"}, {"filename": "a.mp4"}]}}
+            return SimpleNamespace(json=lambda: {"x": {"status": {"status_str": "success"}, "outputs": outs}})
+        return SimpleNamespace(raise_for_status=lambda: SimpleNamespace(content=params["filename"].encode()))
+
+
+real = (p.httpx, p._ffmpeg)
+p.httpx = FakeHttp
+p._ffmpeg = lambda *a, **kw: Path(a[-1]).write_bytes(Path(a[1]).read_bytes())  # 소리 빼기 대신 그대로 복사
+d = Path(tempfile.mkdtemp())
+p.comfy("i2v_ref.json", Image.new("RGB", (8, 8)), d / "c.mp4", files={"REF": Image.new("RGB", (8, 8))},
+        also=[d / "c_last.png"], prompt="hop", seed=1, width=64, height=32, frames=9, fps=24, last=7, panel=32)
+assert (d / "c.mp4").read_bytes() == b"a.mp4" and (d / "c_last.png").read_bytes() == b"a_last.png"
+assert not list(d.glob("*.part")) and len(uploads) == 2
+kinds = {v["class_type"]: v["inputs"] for v in sent.values()}
+assert kinds["LoadImage"]["image"] in ("up1", "up2") and kinds["ImageFromBatch"]["batch_index"] == 7
+assert kinds["KidsytWanRefPanelLatent"]["panel_width"] == 32 and "{{" not in json.dumps(sent)
+sent.clear()
+p.comfy("keyframe.json", [Image.new("RGB", (8, 8))] * 2, d / "k.png", seed=1, width=64, height=32, regions=[
+    {"text": "bg", "images": [], "mask": None, "strength": 0.3, "lora": None},
+    {"text": "a", "images": [0], "mask": Image.new("L", (64, 32)), "strength": 1.0, "lora": None},
+    {"text": "b", "images": [1], "mask": Image.new("L", (64, 32)), "strength": 1.0, "lora": None}])
+assert sum(v["class_type"] == "LoadImageMask" for v in sent.values()) == 2 and "{{" not in json.dumps(sent)
+p.httpx, p._ffmpeg = real
+
+# 캐릭터별 검수 계산 (checks.py, 모델 없이): 원에 팔이 뻗으면 꽉 찬 정도가 떨어지고, 둘로 나뉘면 조각 2
+import checks  # noqa: E402
+
+
+def disc(cx=150, cy=100, r=40, h=200, w=300):
+    y, x = np.mgrid[:h, :w]
+    return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
+
+
+body = disc()
+arm = body.copy()
+arm[95:105, 190:280] = True
+two = disc(cx=80) | disc(cx=220)
+st_body, st_arm, st_two = checks.mask_stats(body), checks.mask_stats(arm), checks.mask_stats(two)
+assert st_body["solidity"] > 0.95 and st_body["solidity"] - st_arm["solidity"] > p.CHAR_LIMITS["solidity_drop"]
+assert (st_body["parts"], st_two["parts"]) == (1, 2)
+speck = body.copy()
+speck[5, 5] = True  # 멀리 떨어진 부스러기는 껍질에 넣지 않는다
+assert abs(checks.mask_stats(speck)["solidity"] - st_body["solidity"]) < 0.01
+assert checks.shape_problems("a", [st_body] * 3, p.CHAR_LIMITS) == []
+probs = checks.shape_problems("a", [st_body, st_body, st_arm], p.CHAR_LIMITS)
+assert len(probs) == 1 and "팔다리" in probs[0]
+probs = checks.shape_problems("a", [st_body, st_two, checks.mask_stats(disc(r=5))], p.CHAR_LIMITS)
+assert any("사라지" in x for x in probs) and any("갑자기" in x for x in probs) and any("조각" in x for x in probs)
+# 덩어리 고르기: 캐릭터마다 겹치지 않는 가장 닮은 덩어리. 다른 캐릭터 자리와 같은 덩어리만 닮았으면 합쳐짐, 다른 자리에 또 있으면 두 번
+blobs = [disc(cx=80), disc(cx=220), disc(cx=80, r=20)]
+assert checks.assign(np.array([[0.8, 0.3, 0.6], [0.3, 0.7, 0.2]]), blobs, ["a", "b"], 0.5, 0.05) == ([0, 1], [0.8, 0.7], [])
+_, _, probs = checks.assign(np.array([[0.8, 0.3, 0.6], [0.75, 0.3, 0.2]]), blobs, ["a", "b"], 0.5, 0.05)
+assert probs == ["b·a: 섞이거나 합쳐짐 (따로 찾은 유사도 0.30)"]
+_, _, probs = checks.assign(np.array([[0.8, 0.78]]), blobs[:2], ["a"], 0.5, 0.05)
+assert probs == ["a: 두 번 나옴 (다른 자리 유사도 0.78)"]
+assert checks.assign(np.zeros((1, 0)), [], ["a"], 0.5, 0.05)[2] == ["a: 화면에서 찾지 못함"]
+assert checks.attached(two, disc(cx=80)).sum() == disc(cx=80).sum()  # 닿아 있는 조각만
+assert len(checks.interior_points(body)) == 3 and checks.interior_points(np.zeros((4, 4), bool)) == []
+im = Image.new("RGB", (100, 80), "white")
+im.paste((250, 220, 40), (20, 10, 51, 71))
+assert checks.content_box(im) == (20, 10, 51, 71) and checks.ref_crop(im).size == (61, 61)
 
 # 실행 잠금: 누가 쥐고 있으면 실행 중이고 두 번째 잠금은 실패, 놓으면 실행 중 아님
 d = Path(tempfile.mkdtemp())

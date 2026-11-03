@@ -25,7 +25,7 @@
     "13",
     0
    ],
-   "shift": 8
+   "shift": 5
   }
  },
  "5": {
@@ -72,30 +72,28 @@
   }
  },
  "9": {
-  "class_type": "KSampler",
+  "class_type": "SamplerCustomAdvanced",
   "inputs": {
-   "model": [
-    "4",
+   "noise": [
+    "14",
     0
    ],
-   "seed": "{{SEED}}",
-   "steps": 4,
-   "cfg": 1,
-   "sampler_name": "euler",
-   "scheduler": "simple",
-   "positive": [
-    "5",
+   "guider": [
+    "15",
     0
    ],
-   "negative": [
-    "6",
+   "sampler": [
+    "16",
+    0
+   ],
+   "sigmas": [
+    "17",
     0
    ],
    "latent_image": [
     "8",
     0
-   ],
-   "denoise": 1
+   ]
   }
  },
  "10": {
@@ -142,6 +140,63 @@
    ],
    "lora_name": "Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors",
    "strength_model": 1.0
+  }
+ },
+ "14": {
+  "class_type": "RandomNoise",
+  "inputs": {
+   "noise_seed": "{{SEED}}"
+  }
+ },
+ "15": {
+  "class_type": "CFGGuider",
+  "inputs": {
+   "model": [
+    "4",
+    0
+   ],
+   "positive": [
+    "5",
+    0
+   ],
+   "negative": [
+    "6",
+    0
+   ],
+   "cfg": 1
+  }
+ },
+ "16": {
+  "class_type": "KSamplerSelect",
+  "inputs": {
+   "sampler_name": "lcm"
+  }
+ },
+ "17": {
+  "class_type": "ManualSigmas",
+  "inputs": {
+   "sigmas": "1.0, 0.9397, 0.8452, 0.0"
+  }
+ },
+ "18": {
+  "class_type": "ImageFromBatch",
+  "inputs": {
+   "image": [
+    "10",
+    0
+   ],
+   "batch_index": "{{LAST}}",
+   "length": 1
+  }
+ },
+ "19": {
+  "class_type": "SaveImage",
+  "inputs": {
+   "images": [
+    "18",
+    0
+   ],
+   "filename_prefix": "kidsyt/last"
   }
  }
 }

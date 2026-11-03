@@ -349,18 +349,22 @@ for s in scenes:
     scores = p._load(d / "scores.json") or {}
     kfqa = p._load(d / "kf_qa.json") or {}  # 키프레임 후보 검수 기록
     kf_scores = p._load(d / "kf_scores.json") or {}
+    kf_chars = p._load(d / "kf_chars.json") or {}  # 키프레임 후보 캐릭터별 검수 (SAM2)
+    drive = p.drive_video(proj, s["id"])  # 특수 동작 뼈대 영상
     with st.container(border=True):
         if current.get("scene") == s["id"]:
             st.markdown(f'<div class="scene-busy"><i></i>{s["id"] + 1}번 씬 {current["stage"]}</div>', unsafe_allow_html=True)
         info, kf, clip = st.columns([2, 1, 1])
         info.markdown(f"**{s['id'] + 1}. {mmss(s['start'])}–{mmss(s['end'])}** · {s['end'] - s['start']:.1f}초"
-                      + (" · **새 컷**" if shot and "story" in m else ""))
+                      + (" · **새 컷**" if shot and "story" in m else "") + (" · **뼈대 영상**" if drive else ""))
         info.caption(s["lyrics"] or "(간주)")
         if s.get("description"):
             info.write(s["description"])
             with info.expander("프롬프트"):
                 who = ", ".join(m["story"]["characters"][k - 1] for k in s["cast"]) if "cast" in s else "전원"
                 kf_line = f"키프레임: {p.keyframe_text(s)}\n" if shot and "keyframe_prompt" in s else ""
+                if shot and p.regional(s):  # 영역 분할: 띠마다 들어가는 캐릭터별 문장 (왼쪽부터)
+                    kf_line += "".join(f"  영역 {i + 1}: {x}\n" for i, x in enumerate(s["keyframe_cast"]))
                 st.text(f"장소: {s.get('location', '-')} · 등장: {who}\n배경: {s.get('background', '-')}\n"
                         f"{kf_line}움직임: {s.get('motion_prompt', '-')}")
         if kfqa.get("fallback"):
@@ -371,7 +375,11 @@ for s in scenes:
                 for c, sc in kf_scores.items():
                     v = kfqa.get("vlm", {}).get(c)
                     vlm = f" · VLM {'통과' if v['ok'] else '미달'}: {v['reason']}" if v else ""
-                    st.text(f"{'▶ ' if c == sel else ''}{c} ({kfqa.get('variants', {}).get(c, '-')}): 유사도 {sc}{vlm}")
+                    ch = kf_chars.get(c, {})
+                    sims = ", ".join(f"{n} {x}" for n, x in ch.get("sims", {}).items())
+                    st.text(f"{'▶ ' if c == sel else ''}{c} ({kfqa.get('variants', {}).get(c, '-')}): 유사도 {sc}"
+                            + (f" · 캐릭터별 {sims}" if sims else "") + vlm
+                            + "".join(f"\n   ✗ {x}" for x in ch.get("problems", [])))
         if qa.get("fallback"):
             info.warning(qa["fallback"])
         if scores:
@@ -379,7 +387,26 @@ for s in scenes:
                 for c, sc in scores.items():
                     v = qa.get("vlm", {}).get(c)
                     vlm = f" · VLM {'통과' if v['ok'] else '미달'}: {v['reason']}" if v else ""
-                    st.text(f"{c}: 유사도 {sc['dino']} · 깜빡임 {sc['flicker']}{vlm}")
+                    sims = ", ".join(f"{n} {x}" for n, x in sc.get("chars", {}).items())
+                    st.text(f"{c}: 유사도 {sc['dino']} · 깜빡임 {sc['flicker']}" + (f" · 캐릭터별 {sims}" if sims else "")
+                            + vlm + "".join(f"\n   ✗ {x}" for x in sc.get("problems", [])))
+        with info.expander("특수 동작: 뼈대 영상" + (" (있음)" if drive else "")):
+            st.caption("캐릭터가 해 본 적 없는 복잡한 동작이 필요하면 막대기 인간·3D 더미가 그 동작을 하는 영상을 올린다. "
+                       "이 씬만 Wan Animate 2가 시작 이미지의 캐릭터에 뼈대의 움직임을 입힌다. 올리거나 지우면 이 씬부터 컷 끝까지 "
+                       "영상을 다시 만든다. 팔 없는 캐릭터에 팔 있는 뼈대를 쓰면 팔이 생길 수 있다 (검수가 거른다).")
+            if drive:
+                st.video(str(drive), muted=True)
+                st.button("뼈대 영상 지우기", key=f"drive_del_{s['id']}", on_click=p.set_drive_video, args=(proj, s["id"]),
+                          disabled=running or editing)
+            dkey = f"{project}_{s['id']}"  # 다른 프로젝트로 옮겨도 올려 둔 파일이 따라가지 않게 프로젝트 이름을 넣는다
+            dv = st.session_state.setdefault(f"drive_v_{dkey}", 0)  # 올린 뒤 칸을 비우려고 키를 바꾼다
+            up = st.file_uploader("뼈대 영상", type=["mp4", "mov", "webm", "m4v"], key=f"drive_{dkey}_{dv}",
+                                  disabled=running or editing, label_visibility="collapsed")
+            if up and st.button("이 영상으로 " + ("바꾸기" if drive else "넣기"), key=f"drive_set_{dkey}",
+                                disabled=running or editing):
+                p.set_drive_video(proj, s["id"], up.getvalue(), Path(up.name).suffix)
+                st.session_state[f"drive_v_{dkey}"] = dv + 1
+                st.rerun()
         if start.exists():
             kf.image(str(start), caption="컷 첫 장면 키프레임" if shot else "시작 프레임 (앞 씬의 마지막)")
         if (d / "clip.mp4").exists():

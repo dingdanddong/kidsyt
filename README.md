@@ -4,7 +4,8 @@
 모든 처리는 Mac Studio에서 로컬 모델로만 돈다.
 
 보컬 분리(Demucs) → 가사 강제 정렬(WhisperX) → 씬 분할(Python) → 기획(Ollama qwen3:14b, 곡 전체 콘티 → 씬별 프롬프트)
-→ 키프레임(ComfyUI, 새 컷마다) → 영상 생성(ComfyUI I2V, 씬당 3개) → 검수(DINOv2·깜빡임 + qwen3-vl:8b-instruct) → 합성(FFmpeg)
+→ 키프레임(ComfyUI, 새 컷마다, 둘 이상이면 캐릭터별 영역 분할) → 영상 생성(ComfyUI I2V + 참조 패널, 뼈대 영상을 올린 씬은 Wan Animate 2, 씬당 3개)
+→ 검수(DINOv2·깜빡임 + SAM2 캐릭터별 검수 + qwen3-vl:8b-instruct) → 합성(FFmpeg)
 
 ## 준비 (처음 한 번)
 
@@ -18,7 +19,7 @@
 - ffmpeg: `imageio-ffmpeg` 안의 ffmpeg(자막 libass, Mac 하드웨어 인코더 포함)를 `.venv/bin/ffmpeg`로 연결한다.
 - Ollama에 `qwen3:14b`(기획), `qwen3-vl:8b-instruct`(검수)가 없으면 받는다.
 
-정렬 모델(wav2vec2 한국어 약 1.2GB)과 DINOv2(약 350MB)는 처음 쓸 때 자동으로 받는다.
+정렬 모델(wav2vec2 한국어 약 1.2GB), DINOv2(약 350MB), SAM2(`facebook/sam2.1-hiera-base-plus`, 약 320MB)는 처음 쓸 때 자동으로 받는다.
 
 ### ComfyUI (키프레임·영상 생성)
 
@@ -28,7 +29,11 @@ http://127.0.0.1:8188 에 항상 떠 있다. 모델은 작업할 때만 올라�
 
 - 로그: `~/Library/Logs/comfyui.log`
 - 다시 시작: `launchctl kickstart -k gui/$(id -u)/local.comfyui`
-- 업데이트: `cd ~/kidsyt/ComfyUI && git pull && ~/.local/bin/uv pip install --python .venv/bin/python -r requirements.txt` 후 다시 시작
+- 업데이트: `cd ~/kidsyt/ComfyUI && git pull && ~/.local/bin/uv pip install --python .venv/bin/python -r requirements.txt` 후 다시 시작.
+  영역 분할(Hook LoRA, `ConditioningSetProperties`), `ManualSigmas`, Wan Animate 2(`WanAnimate2ToVideo`)는 최신 ComfyUI에만 있다
+- 이 저장소의 노드: `comfy_nodes/`를 `custom_nodes/kidsyt`로 연결한다 (`./setup.sh`가 한다. 바꾸면 ComfyUI 다시 시작).
+  참조 패널(`KidsytWanRefPanelLatent`), 토큰별 시간값(`KidsytWanTokenTimesteps`), Animate 2 GGUF 로더(`KidsytUnetLoaderGGUFType`).
+  없으면 파이프라인이 알아채고 참조 패널 없이·뼈대 영상 없이 만든다 (로그에 남는다)
 - MPS 연산 오류가 나면 torch nightly로 바꾼다 (ComfyUI README의 Apple silicon 항목)
 - 모델 파일 위치: `models/diffusion_models`(GGUF는 `models/unet`), `models/text_encoders`, `models/vae`
 
@@ -37,7 +42,9 @@ http://127.0.0.1:8188 에 항상 떠 있다. 모델은 작업할 때만 올라�
 | 워크플로 | 모델 (`~/kidsyt/ComfyUI/models/`) | 바탕 |
 | --- | --- | --- |
 | `workflows/keyframe.json` | FLUX.2 klein 4B bf16 `diffusion_models/flux-2-klein-4b.safetensors`, `text_encoders/qwen_3_4b.safetensors`, `vae/flux2-vae.safetensors` | ComfyUI 템플릿 "FLUX.2 Klein 4B Distilled 이미지 편집" (4스텝) |
-| `workflows/i2v.json` | Wan 2.2 TI2V 5B Q8_0 GGUF `unet/Wan2.2-TI2V-5B-Q8_0.gguf` + FastWan LoRA `loras/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors`, `text_encoders/umt5-xxl-encoder-Q8_0.gguf`, `vae/wan2.2_vae.safetensors` | ComfyUI 템플릿 "Wan 2.2 5B TI2V"에 FastWan(Apache 2.0, 증류) LoRA를 얹어 4스텝·cfg 1 |
+| `workflows/i2v.json` | Wan 2.2 TI2V 5B Q8_0 GGUF `unet/Wan2.2-TI2V-5B-Q8_0.gguf` + FastWan LoRA `loras/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors`, `text_encoders/umt5-xxl-encoder-Q8_0.gguf`, `vae/wan2.2_vae.safetensors` | ComfyUI 템플릿 "Wan 2.2 5B TI2V"에 FastWan(Apache 2.0, 증류) LoRA를 얹고, 샘플러를 FastWan 학습 방식(lcm, 시그마 1.0·0.9397·0.8452, 3스텝)으로 |
+| `workflows/i2v_ref.json` | 위와 같음 | `i2v.json` + 참조 패널 (`REF_PANEL`, 기본) |
+| `workflows/animate.json` | Wan Animate 2 14B TURBO(증류) Q6_K GGUF `unet/Wan-Animate-2-14B-TURBO-Q6_K.gguf`, `clip_vision/clip_vision_h.safetensors`, `vae/Wan2_1_VAE_bf16.safetensors`, 텍스트 인코더는 위 umt5 | ComfyUI 템플릿 "Wan Animate 2 Distilled" (lcm 10스텝·cfg 1). 뼈대 영상을 올린 씬만 |
 
 템플릿 원본은 fp8 파일을 쓰는데, Mac(MPS)은 fp8 텐서를 아예 못 올려서 bf16·GGUF 파일로 바꿨다.
 ComfyUI는 `--bf16-unet`으로 띄운다. Mac 기본값(fp16)으로 Wan을 돌리면 값이 넘쳐 첫 프레임 뒤로 노이즈만 나온다.
@@ -51,6 +58,19 @@ ComfyUI는 `--bf16-unet`으로 띄운다. Mac 기본값(fp16)으로 Wan을 돌�
 | 영상, FastWan LoRA (4스텝·cfg 1) | 클립당 약 85초 (첫 클립 109초) → 3분 곡 약 3.2시간 |
 
 FastWan도 시드에 따라 잔상(겹쳐 보임)이 생기는 클립이 있다. 검수 단계가 거르는 대상이다.
+
+**샘플러**: FastWan 5B는 DMD로 3스텝 증류됐다 (시간 1000·757·522를 shift 5 스케줄로 바꾼 시그마, 스텝마다 깨끗한 그림을 예측하고
+다음 시그마의 새 노이즈를 섞는 방식 = ComfyUI `lcm`). 예전 설정(KSampler euler·simple·4스텝·shift 8)은 이 궤적과 달라
+렌더링 후반에 색이 타는 원인이 됐다. `SamplerCustomAdvanced` + `ManualSigmas`로 학습 궤적 그대로 돈다
+(값은 FastVideo의 `FastWan2_2_TI2V_5B_Config`·`build_wan22_dmd_schedule`과 같다). 스텝이 4→3이라 클립당 시간은 조금 준다.
+`WAN MoE KSampler`는 전문가 모델 둘을 바꿔 쓰는 14B(MoE) 전용이라 5B에는 맞지 않는다.
+
+**참조 패널** (학습 없는 in-context 방식, `REF_PANEL`): Wan용 IC-LoRA는 없어서(LTX-2 전용) 같은 원리를 학습 없이 쓴다.
+화면 오른쪽에 `PANEL_W`(320) px를 덧대 등장 캐릭터 원본을 놓고, 모든 프레임에서 그 자리의 noise_mask를 0으로 두어 영상이 끝날 때까지
+원본 그대로 남긴다. 모델은 생성하는 내내 같은 화면 안의 원본을 보고 그린다. 끝나면 잘라낸다.
+ComfyUI의 Wan 2.2는 시간값을 프레임 단위로만 줘서(mask를 화면 평균) 그대로면 패널이 든 프레임 전체의 시간값이 낮아져 장면이 깨진다.
+그래서 `KidsytWanTokenTimesteps`가 토큰마다 시간값을 넘긴다 (모델 본체는 토큰별 시간값을 받는다).
+효과는 아직 실측하지 않았다. 캔버스가 1024→1344로 넓어져 클립당 시간이 늘어난다 (대략 1.3~1.7배 예상). 샘플 곡으로 켠 것과 끈 것을 비교한다.
 
 다른 모델로 바꾸려면:
 
@@ -104,6 +124,12 @@ Mac에선 FP8/INT8을 못 쓰니 bf16·GGUF·MLX 버전을 쓴다.
    씬마다 **영상 다시 (이 씬부터 컷 끝까지)**로 다시 만들 수 있다. 같은 컷의 뒤 씬은 그 씬의 마지막 프레임에서 이어지므로 함께 다시 만든다.
    다음 컷부터는 자기 키프레임에서 시작하므로 그대로 남는다.
 
+5. 캐릭터가 해 본 적 없는 복잡한 동작이 필요한 씬은 씬 카드의 **특수 동작: 뼈대 영상**에 막대기 인간·3D 더미가 그 동작을 하는 영상을 올린다.
+   그 씬만 Wan Animate 2가 시작 이미지(키프레임이나 앞 씬 마지막 프레임)의 캐릭터·배경에 뼈대의 움직임을 입힌다 (LoRA 학습 없이).
+   올리거나 지우면 그 씬부터 컷 끝까지 영상을 다시 만든다. 뼈대 영상은 씬 길이에 맞춰 24fps로 바꾸고, 짧으면 마지막 프레임을 늘리고,
+   비율이 다르면 흰 여백을 붙인다. 팔 없는 캐릭터(병아리 등)에 팔 있는 뼈대를 쓰면 팔이 생길 수 있다 (검수가 거른다).
+   14B 모델이라 그 씬은 클립당 몇 분 이상 걸린다 (실측 전).
+
 예전 방식(컷 없이 끝까지 이어 붙임)으로 기획된 프로젝트는 그대로 돈다. 새 방식으로 바꾸려면 화면의 **기획부터 다시**를 누른다.
 
 ### 이전 프로젝트 보기·수정
@@ -154,15 +180,37 @@ Mac에선 FP8/INT8을 못 쓰니 bf16·GGUF·MLX 버전을 쓴다.
   만들고(`KF_ROUNDS`), 그래도 미달이면 가장 비슷한 것을 쓰고 씬 카드에 경고를 띄운다.
   학습한 캐릭터가 나오는 컷은 후보마다 조합을 달리한다 (`KF_VARIANTS_LORA`): LoRA 0.6 + 참조 사진 / LoRA 0.8, 그 캐릭터 참조 없음 /
   참조만. 씬 카드의 **키프레임 후보**에 어느 조합이 뽑혔는지 남아서, 잘 되는 조합을 알 수 있다.
-  LoRA는 한 컷에 한 캐릭터만 건다 (여러 개를 겹치면 캐릭터끼리 섞인다). 기록: `scenes/<번호>/kf*_*.png`, `kf_scores.json`, `kf_qa.json`.
+  영역 분할이 아니면 LoRA는 한 컷에 한 캐릭터만 건다 (여러 개를 겹치면 캐릭터끼리 섞인다).
+  기록: `scenes/<번호>/kf*_*.png`, `kf_scores.json`, `kf_chars.json`(캐릭터별 검수), `kf_qa.json`.
+- **키프레임 영역 분할** (`REGIONS`): 캐릭터가 둘 이상인 컷은 화면을 캐릭터마다 세로 띠로 나눈다 (왼쪽부터 번호순, 경계는
+  `KF_REGION_FEATHER` px씩 섞음). 띠마다 그 캐릭터 혼자의 장면 문장·참조 사진·LoRA만 넣고, ComfyUI 영역 조건(`mask bounds`)으로
+  그 띠만 잘라 따로 계산한다. 띠를 계산할 때는 다른 캐릭터의 글·참조가 아예 안 보이므로 두 캐릭터가 한 몸으로 섞일 수 없다.
+  LoRA는 Hook으로 그 띠에만 걸어서 캐릭터마다 자기 LoRA를 같이 쓸 수 있다. 배경은 캐릭터 이름 없는 배경 조건을 화면 전체에 약하게
+  (`KF_GLOBAL_W`) 깔고, 같은 장소의 앞 컷 키프레임은 이 배경 조건에만 넣는다 (그 키프레임의 캐릭터가 띠에 끼어들지 않게).
+  캐릭터별 장면 문장(`keyframe_cast`)은 기획 LLM이 키프레임 프롬프트를 나눠 쓴다 (다른 캐릭터 이름이 섞이면 다시 요청, 끝내 안 되면 예전 방식).
+  이 기능 전에 기획한 프로젝트는 다음 실행의 기획 단계에서 채운다. 두 캐릭터가 맞닿는 장면(손잡기 등)은 띠 경계 때문에 약해진다.
 - **영상 생성**: 씬마다 시작 이미지에서 후보 3개 생성 → ComfyUI `/free` → 검수 → 확정되면 그 마지막 프레임으로 같은 컷의 다음 씬.
   영상 모델이 만든 소리는 받자마자 지운다 (최종 영상의 소리는 원곡뿐).
+  다음 씬의 시작 이미지(완성 영상에 나오는 마지막 프레임)는 ComfyUI가 디코드한 프레임을 그대로 PNG로 같이 저장해 쓴다
+  (`c*_last.png` → 확정되면 `last.png`). mp4를 다시 풀면 압축·YUV 색 변환을 거쳐 씬을 이을 때마다 색이 조금씩 틀어진다.
+  VHS Load Video(FFmpeg) 노드도 같은 mp4를 읽는 것이라 이렇게 아예 거치지 않게 했다. 예전 클립(`last.png` 없음)만 mp4에서 뽑는다.
 - **검수**: 수치 지표(그 씬 캐릭터 원본과의 DINOv2 유사도, 프레임 간 급변)를 통과한 후보 중 상위 2개를 VLM이 형태 붕괴 판정.
   3개 모두 미달이면 시드를 바꿔 한 번 더, 그래도 미달이면 시작 프레임에 줌인했다가 원래 크기로 돌아오는 클립으로 대체하고 기록한다
   (끝을 원래 크기로 돌려야 다음 씬이 확대된 화면에서 시작하지 않는다).
   유사도는 시작 프레임이 아니라 그 씬에 나오는 캐릭터 원본과 비교한다. 이어 붙이며 캐릭터가 조금씩 변해 가는 것도 잡기 위해서다.
+- **캐릭터별 검수** (`CHAR_CHECK`, `checks.py`): VLM 전에 코드가 불량 후보를 버린다. 사람 얼굴·골격 모델(RetinaFace·ArcFace·포즈 추정)은
+  사람 사진으로 학습돼 병아리·강아지·공룡 같은 동물 캐릭터를 거의 못 잡고, ArcFace 모델은 비상업 라이선스라 쓰지 않는다.
+  대신 SAM2로 캐릭터를 하나씩 잘라 DINOv2로 원본과 비교한다.
+  - 키프레임(컷 전환): 캐릭터마다 가장 닮은 덩어리를 찾아 `CUT_CHAR_SIM_MIN`(클립보다 엄격) 미만이면 미달. 두 캐릭터가 한 덩어리로
+    합쳐짐, 같은 캐릭터가 다른 자리에 또 나옴도 미달.
+  - 클립: 시작 이미지에서 찾은 캐릭터 자리로 SAM2 영상 추적을 시작해 `SAM_FRAMES`(12) 프레임 동안 따라간다. 추적은 처음 모양을 기억해서
+    새로 뻗은 팔다리를 영역에 넣지 않으므로, 프레임마다 그 영역 안의 점으로 SAM2에 다시 물어 붙어 있는 부위까지 포함한 몸 전체 윤곽을 얻는다.
+    캐릭터별 원본 유사도(`CHAR_SIM_MIN`), 윤곽의 꽉 찬 정도(면적/볼록 껍질: 팔다리가 생기거나 늘어나면 떨어진다), 면적 급변, 사라짐,
+    몸이 여러 조각으로 나뉨, 두 캐릭터가 겹침을 본다 (`CHAR_LIMITS`). 합성 그림 시험: 몸에 이음새 없이 붙은 팔이 생기면 꽉 찬 정도가
+    0.97→0.75로 떨어져 잡혔다. 기준값은 임시라, 씬 카드의 **후보 점수**(캐릭터별 유사도, ✗ 이유)를 보고 정한다.
 - **합성**: 씬 경계를 타임라인 프레임 번호로 잘라 이어서 오디오와 어긋나지 않는다. 소리는 원곡만 넣고(클립 소리는 쓰지 않음)
-  노래방 자막(음절 단위로 노랗게 채워짐)을 입혀 1920×1080.
+  노래방 자막(음절 단위로 노랗게 채워짐)을 입혀 1920×1080. 클립마다 붙은 색 공간 표시(없으면 BT.601)대로 읽어 HD 표준 BT.709로 바꾸고
+  결과에도 BT.709라고 적는다 (표시 없는 BT.601 값을 HD로 내보내면 플레이어가 BT.709로 읽어 빨강·초록이 틀어진다).
 
 메모리: torch를 쓰는 단계(분리, 정렬, 수치 검수)는 별도 프로세스라 끝나면 반환된다.
 LLM(기획·검수)은 호출 구간이 어떻게 끝나든(정상·에러·**중지** 버튼) 모델을 내리고, `ollama ps`에서 사라질 때까지 확인한 뒤
@@ -176,17 +224,23 @@ LLM(기획·검수)은 호출 구간이 어떻게 끝나든(정상·에러·**�
 - `SCENE_MIN`, `SCENE_MAX`, `SEEDS`, `PLAN_MODEL`, `VLM_MODEL`.
 - `SHOT_MAX`: 한 컷에서 이어 붙이는 최대 씬 수. 줄이면 변형은 덜 쌓이지만 컷이 잦아진다.
 - `LOCATION_REF`: 같은 장소의 앞 컷 키프레임을 배경 참조로 넣을지.
+- `REGIONS`, `KF_GLOBAL_W`, `KF_REGION_FEATHER`: 키프레임 영역 분할을 쓸지, 배경 조건 세기, 띠 경계 섞는 폭.
+- `REF_PANEL`, `PANEL_W`: 영상 참조 패널을 쓸지, 패널 폭(32의 배수).
+- `CHAR_CHECK`, `SAM_MODEL`, `SAM_FRAMES`, `CUT_CHAR_SIM_MIN`, `CHAR_SIM_MIN`, `CHAR_LIMITS`: 캐릭터별 검수. 기준값은 임시.
 
 렌더링 시간 = 씬 수 × 3 × 클립당 생성 시간 (+ 재생성분). 3분 곡 ≈ 45씬 = 135회 생성 × 약 85초 ≈ 3.2시간.
+화질 개선(참조 패널, 캐릭터별 검수, 뼈대 영상 씬) 뒤로는 더 걸린다. 실측 전이라 화면의 예상 시간(`CLIP_SEC`)은 아직 예전 값이다.
 
 ## 파일
 
 `projects/<이름>/`
 
 - 입력: `scenario.txt`, `song.*`, `lyrics.txt`, `characters/1.png`·`1.txt`, `2.png`·`2.txt` … (캐릭터 번호 = 파일 이름),
-  저장소 캐릭터면 `1.name`(저장소 이름)
+  저장소 캐릭터면 `1.name`(저장소 이름), 뼈대 영상 `drive/<씬 번호 3자리>.mp4` (가사·음원을 바꾸면 지운다)
 - `vocals.wav`, `align.json`(글자별 시간), `lyrics.ass`, `manifest.json`(씬 시간, 콘티: 컷·장소·등장 캐릭터, 프롬프트)
-- `scenes/<번호>/`: 시작 이미지(새 컷 `keyframe.png`, 나머지 `start.png`), 후보 `c<시도>_<n>.mp4`, `scores.json`(수치), `qa.json`(VLM 판정·선정·대체 기록), `clip.mp4`(확정)
+- `scenes/<번호>/`: 시작 이미지(새 컷 `keyframe.png`, 나머지 `start.png`), 후보 `c<시도>_<n>.mp4`와 그 마지막 프레임 `c<시도>_<n>_last.png`,
+  `scores.json`(수치, 캐릭터별 검수 `chars`·`problems`), `chars.json`(시작 이미지에서 찾은 캐릭터 자리), `qa.json`(VLM 판정·선정·대체 기록),
+  `clip.mp4`(확정), `last.png`(확정 클립의 마지막 프레임, 다음 씬 시작), `drive.mp4`(규격을 맞춘 뼈대 영상)
 - `final.mp4`, 수정 전 완성 영상 `final_이전_<날짜>.mp4`, `run.log`
 
 ## 캐릭터 저장소와 LoRA 학습 (선택)
@@ -219,6 +273,8 @@ LLM(기획·검수)은 호출 구간이 어떻게 끝나든(정상·에러·**�
 ```sh
 .venv/bin/python test_pipeline.py
 .venv/bin/python test_library.py
+.venv/bin/python test_comfy_nodes.py
 ```
 
-씬 분할, 프레임 계산, 노래방 자막, 깜빡임 지표, 워크플로 자리표시자를 모델 없이 확인한다.
+씬 분할, 프레임 계산, 노래방 자막, 깜빡임 지표, 워크플로 자리표시자·연결, 영역 분할 워크플로, 클립 워크플로 고르기,
+캐릭터별 검수 계산(조각·꽉 찬 정도·합쳐짐·중복), ComfyUI 노드(가짜 comfy 모듈로)를 모델 없이 확인한다.
