@@ -305,7 +305,7 @@ kf_choice = st.radio(
     "키프레임 모델", list(KF_CHOICES), horizontal=True, disabled=running or editing, key=f"kf_model_{project}",
     index=next((i for i, v in enumerate(KF_CHOICES.values()) if v == cur_models), 0),
     help="klein: 빠름(장당 약 12초), 학습한 캐릭터 LoRA를 씀. Qwen(Qwen-Image-Edit-2511): 참조 사진으로 캐릭터를 더 잘 지키지만 "
-         "LoRA를 못 쓰고 느림. 둘 다: 같은 컷에 두 모델 후보를 함께 만들어 검수가 고르고, 키프레임 후보에서 어느 모델이 뽑혔는지 "
+         "LoRA를 못 쓰고 느림. 둘 다: 첫 컷에 두 모델 후보를 함께 만들어 검수가 고르고, 나머지 컷은 뽑힌 모델로 만든다. 키프레임 후보에서 어느 모델이 뽑혔는지 "
          "보고 직접 바꿀 수도 있다. 바꾸면 키프레임이 없는 컷부터 적용된다 (모두 새로 하려면 키프레임 재생성).")
 if KF_CHOICES[kf_choice] != cur_models:
     p.set_kf_models(proj, KF_CHOICES[kf_choice])

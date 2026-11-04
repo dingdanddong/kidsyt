@@ -45,9 +45,11 @@ COMFY_LORAS = ROOT.parent / "ComfyUI/models/loras"  # setup.sh가 ComfyUI를 이
 KF_VARIANTS_LORA = [(0.6, True), (0.8, False), (None, True)]
 KF_VARIANTS = [(None, True)] * 3  # 학습한 캐릭터가 없는 컷: 시드만 다르게
 KF_ROUNDS = 2
+# 위 조합은 첫 컷에서만 비교한다. 컷마다 다른 모델·조합이 뽑히면 같은 장소인데 색감·선이 달라지고 소품(들고 있는 별)이 생겼다 사라졌다
+# 했다. 그래서 나머지 컷은 첫 컷에서 고른 조합과 시드에서 이어 간다 (kf_lock). 후보끼리는 시드를 1씩 달리한다 (모두 같으면 똑같은 그림이 된다)
 KF_SIM_MIN = 0.45  # 키프레임과 등장 캐릭터 원본의 DINOv2 유사도 기준 (클립 검수 DINO_MIN과 같은 값)
 # 키프레임 모델: klein(FLUX.2 klein 4B: 빠름, 캐릭터 LoRA 가능) / qwen(Qwen-Image-Edit-2511 20B: 참조 사진 유지가 강함, LoRA 없음,
-# 느림). 프로젝트마다 화면에서 고른다(settings.json). 둘 다 고르면 같은 컷에 두 모델 후보를 함께 만들어 검수가 고른다 (비교용)
+# 느림). 프로젝트마다 화면에서 고른다(settings.json). 둘 다 고르면 첫 컷에 두 모델 후보를 함께 만들어 검수가 고른다 (비교용)
 KF_WORKFLOWS = {"klein": "keyframe.json", "qwen": "keyframe_qwen.json"}
 KF_MODEL_NAMES = {"klein": "klein", "qwen": "Qwen"}
 KF_VARIANTS_QWEN = [(None, True)] * 3  # Qwen은 klein으로 학습한 LoRA를 못 쓴다: 참조 사진만, 시드만 다르게
@@ -299,7 +301,7 @@ def split_scenes(proj):
 
 # ── 4. 기획 (LLM) ────────────────────────────────────────────────
 # 두 번에 나눠 쓴다.
-# ① 콘티 (곡 전체를 한 번에): 캐릭터 영어 이름, 장소 목록, 씬마다 새 컷 여부·장소·등장 캐릭터·장면 설명.
+# ① 콘티 (곡 전체를 한 번에): 캐릭터 영어 이름, 장소 목록, 씬마다 장소·등장 캐릭터·장면 설명. 컷은 코드가 나눈다 (fix_story).
 # ② 씬마다 영상 프롬프트: 콘티 전체를 보고 이번 씬의 키프레임(새 컷만)·움직임 프롬프트를 쓴다.
 # 같은 장소는 콘티의 배경 문장을 글자 그대로 같이 쓰고, 캐릭터는 늘 번호순으로 화면 왼쪽부터 서서 컷이 바뀌어도 자리가 같다.
 
@@ -314,12 +316,11 @@ STORY_SCHEMA = {
                 "type": "object",
                 "properties": {
                     "scene": {"type": "integer"},
-                    "cut": {"type": "boolean"},
                     "location": {"type": "integer"},
                     "characters": {"type": "array", "items": {"type": "integer"}},
                     "description": {"type": "string"},
                 },
-                "required": ["scene", "cut", "location", "characters", "description"],
+                "required": ["scene", "location", "characters", "description"],
             },
         },
     },
@@ -344,10 +345,8 @@ STORY_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 노�
   장소는 줄거리에 꼭 필요한 만큼만 (보통 1~4개).
 - scenes: 씬마다 하나씩, 1번부터 {total}번까지 빠짐없이.
   - scene: 씬 번호
-  - cut: 새 컷으로 시작하면 true, 앞 씬 화면에서 끊김 없이 이어지면 false. 1번 씬은 true.
-    가사 구절이 바뀌거나 장소·등장 캐릭터가 바뀔 때 컷을 나눈다. 한 컷은 {shot_max}씬을 넘지 않는다.
   - location: 장소 번호 (locations의 몇 번째인지, 1부터)
-  - characters: 이 씬에 나오는 캐릭터 번호 목록 (1명 이상). 한 컷 안에서는 바꾸지 않는다.
+  - characters: 이 씬에 나오는 캐릭터 번호 목록 (1명 이상). 이야기가 이어지는 동안에는 바꾸지 않는다.
   - description: 장면 설명 한국어 한 줄 (사람이 검수할 때 읽는다)
 
 조건
@@ -433,7 +432,8 @@ def layout(names, who):
 
 def fix_story(raw, n_scenes, n_chars):
     """LLM 콘티를 규칙에 맞게 고쳐 (story, 씬별 값 목록)을 돌려준다. 빠진 씬이 있으면 None (다시 요청한다).
-    새 컷: 첫 씬, 장소나 등장 캐릭터가 바뀌는 씬, 이어진 씬이 SHOT_MAX개가 된 다음 씬.
+    새 컷: 첫 씬, 장소나 등장 캐릭터가 바뀌는 씬, 이어진 씬이 SHOT_MAX개가 된 다음 씬. 키프레임이 많을수록 컷마다 그림이 튀므로
+    LLM에 컷을 맡기지 않는다 (씬이 가사 줄마다 나뉘어 거의 모든 씬을 새 컷으로 불렀다: 응가송 11씬 10컷 → 6컷).
     컷 중간에 캐릭터가 새로 들어오면 영상 모델이 참조 없이 지어내 그리므로 등장 캐릭터가 바뀌면 컷을 나눈다."""
     by_id = {s.get("scene"): s for s in raw.get("scenes", [])}
     if any(i not in by_id for i in range(1, n_scenes + 1)):
@@ -447,7 +447,7 @@ def fix_story(raw, n_scenes, n_chars):
         loc = s.get("location") if 1 <= s.get("location", 0) <= len(locs) else prev["location"] if prev else 1
         who = (sorted({k for k in s.get("characters", []) if 1 <= k <= n_chars})
                or (prev["cast"] if prev else list(range(1, n_chars + 1))))
-        shot = not prev or s.get("cut", False) or loc != prev["location"] or who != prev["cast"] or run >= SHOT_MAX
+        shot = not prev or loc != prev["location"] or who != prev["cast"] or run >= SHOT_MAX
         run = 1 if shot else run + 1
         out.append({"shot": bool(shot), "location": loc, "cast": who, "description": s.get("description", "").strip()})
     return {"characters": names, "locations": locs}, out
@@ -496,7 +496,6 @@ def _plan_story(m, chars, scenario):
         scenario=scenario,
         total=len(scenes),
         n_chars=len(chars),
-        shot_max=SHOT_MAX,
         characters="\n".join(f"{k}. {desc}" for k, (_, desc) in enumerate(chars, 1)),
         scene_list="\n".join(f"{s['id'] + 1}. {s['end'] - s['start']:.1f}초: {s['lyrics'] or '(간주)'}" for s in scenes),
     )
@@ -975,6 +974,12 @@ def kf_variant_label(strength, lora_ref):
     return "참조만" if strength is None else f"LoRA {strength}" + (" + 참조" if lora_ref else ", 참조 없음")
 
 
+def kf_lock(proj, scenes):
+    """첫 컷에서 고른 후보의 [모델, LoRA 세기, LoRA 캐릭터 참조 여부, 시드]. 첫 컷이 아직 없거나 이 기록 전에 만들었으면 None."""
+    qa = _load(scene_dir(proj, next(filter(is_shot, scenes))["id"]) / "kf_qa.json") or {}
+    return qa.get("recipes", {}).get(qa.get("selected"))
+
+
 def keyframes(proj):
     """새 컷마다 첫 장면을 만든다. 그 컷에 나오는 캐릭터 원본을 한 장씩 따로 참조로 넣는다 (한 장에 붙이면 서로 섞이기 쉽다).
     같은 장소가 앞 컷에 나왔으면 그 키프레임도 배경 참조로 넣어 장소 모습을 맞춘다 (LOCATION_REF).
@@ -989,16 +994,17 @@ def keyframes(proj):
             out = start_image(proj, s)
             if not out.exists():
                 out.parent.mkdir(parents=True, exist_ok=True)
-                _keyframe(proj, s, chars, names, place.get(s.get("location")) if LOCATION_REF else None)
+                _keyframe(proj, s, chars, names, place.get(s.get("location")) if LOCATION_REF else None, kf_lock(proj, scenes))
             place.setdefault(s.get("location"), out)
     finally:
         comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
 
 
-def _keyframe(proj, s, chars, names, bg):
+def _keyframe(proj, s, chars, names, bg, lock=None):
     """한 컷의 키프레임: 후보를 만들어 등장 캐릭터 원본과의 유사도로 줄 세우고, 기준을 넘은 상위 VLM_TOP개를 VLM이
     깨짐 판정해 처음 통과한 것을 고른다. 모두 미달이면 KF_ROUNDS번까지 다시 만들고, 그래도 미달이면 가장 비슷한 것을 쓰고 기록한다.
-    기록(kf_qa.json): 후보별 조합·VLM 판정, 고른 후보, 대체 여부."""
+    lock: 첫 컷에서 고른 조합과 시드 (kf_lock). 있으면 그 조합 하나로만 후보를 만든다.
+    기록(kf_qa.json): 후보별 조합·시드(recipes)·VLM 판정, 고른 후보, 대체 여부."""
     d = scene_dir(proj, s["id"])
     qa = _load(d / "kf_qa.json") or {"round": 0, "variants": {}, "vlm": {}}
     who = cast(s, len(chars))
@@ -1008,27 +1014,33 @@ def _keyframe(proj, s, chars, names, bg):
     lk = None if split else next((k for k in who if loras[k]), None)
     lora = loras[lk] if lk else None
     models = kf_models(proj)
-    # 후보 목록: 모델마다 그 모델의 조합 (Qwen은 klein LoRA를 못 써서 참조만). 두 모델이면 같은 컷에 두 모델 후보가 함께 나온다
-    plan = [(model, strength, lora_ref) for model in models for strength, lora_ref in
-            (KF_VARIANTS_QWEN if model == "qwen" else
-             KF_VARIANTS_LORA if lora or (split and any(loras.values())) else KF_VARIANTS)]
+    has_lora = lora or (split and any(loras.values()))
+    if lock and lock[0] in models:  # 이 컷에 학습한 캐릭터가 없으면 같은 모델의 참조만
+        plan, base = [(lock[0], lock[1] if has_lora else None, lock[2])] * len(KF_VARIANTS), lock[3]
+    else:
+        # 후보 목록: 모델마다 그 모델의 조합 (Qwen은 klein LoRA를 못 써서 참조만). 두 모델이면 같은 컷에 두 모델 후보가 함께 나온다
+        plan = [(model, strength, lora_ref) for model in models for strength, lora_ref in
+                (KF_VARIANTS_QWEN if model == "qwen" else KF_VARIANTS_LORA if has_lora else KF_VARIANTS)]
+        base = qa.setdefault("seed", random.randrange(2**31))
     picked = None
     while True:
         r = qa["round"]
         working(proj, s["id"], f"키프레임 후보 만드는 중 ({r + 1}차)")
         loaded = None
         for i, (model, strength, lora_ref) in enumerate(plan):
-            c = d / f"kf{r}_{i}.png"
+            c, seed = d / f"kf{r}_{i}.png", base + r * len(plan) + i
             qa["variants"][c.name] = ((f"{KF_MODEL_NAMES[model]} · " if models != ["klein"] else "")
                                       + kf_variant_label(strength, lora_ref) + (" · 영역 분할" if split else ""))
             qa.setdefault("models", {})[c.name] = model
+            qa.setdefault("recipes", {})[c.name] = [model, strength, lora_ref, seed]
             if c.exists():
                 continue
             if loaded and loaded != model:
                 comfy_free()  # 두 이미지 모델을 한꺼번에 올리지 않는다 (36GB)
             loaded = model
             if split:
-                _keyframe_regions(proj, s, chars, names, bg, loras if model == "klein" else {}, strength, lora_ref, c, model)
+                _keyframe_regions(proj, s, chars, names, bg, loras if model == "klein" else {}, strength, lora_ref, c, model,
+                                  seed)
                 continue
             refs = [_on_white(chars[k - 1][0]) for k in who if lora_ref or k != lk or strength is None]
             if model == "qwen" and len(refs) + bool(bg) > QWEN_REFS:  # Qwen은 참조를 3장까지: 넘치면 캐릭터를 한 장에 나란히
@@ -1044,7 +1056,7 @@ def _keyframe(proj, s, chars, names, bg):
                 refs.append(Image.open(bg).convert("RGB"))
                 prompt += " Use the reference image only for the place, background and art style."
             comfy(KF_WORKFLOWS[model], refs, c, loras=[(lora[0], strength)] if strength is not None else [], prompt=prompt,
-                  seed=random.randrange(2**31), width=W, height=H)
+                  seed=seed, width=W, height=H)
         _save(d / "kf_qa.json", qa)
         working(proj, s["id"], f"키프레임 검수 중 ({r + 1}차)")
         comfy_free()  # 검수(DINOv2·VLM) 전에 이미지 모델을 내린다 (영상 검수와 같이). 다음 차례에 다시 올린다
@@ -1080,7 +1092,7 @@ def _keyframe(proj, s, chars, names, bg):
           + (" ⚠ 검수 미달" if qa.get("fallback") else ""), flush=True)
 
 
-def _keyframe_regions(proj, s, chars, names, bg, loras, strength, lora_ref, out, model="klein"):
+def _keyframe_regions(proj, s, chars, names, bg, loras, strength, lora_ref, out, model, seed):
     """영역 분할 키프레임 후보 하나 (_regional). 띠마다 그 캐릭터의 프롬프트, 참조 사진(LoRA 후보에서 lora_ref가 False면 뺌),
     LoRA(strength가 None이면 안 씀)만 넣는다. 배경 조건은 화면 전체에 약하게 깔고, 같은 장소의 앞 컷 키프레임은 배경 조건에만
     넣는다 (그 키프레임에 나온 캐릭터가 띠에 끼어들지 않게)."""
@@ -1097,8 +1109,7 @@ def _keyframe_regions(proj, s, chars, names, bg, loras, strength, lora_ref, out,
             images.append(_on_white(chars[k - 1][0]))
             region["images"] = [len(images) - 1]
         regions.append(region)
-    comfy(KF_WORKFLOWS[model], images, out, regions=regions, prompt=regions[0]["text"], seed=random.randrange(2**31),
-          width=W, height=H)
+    comfy(KF_WORKFLOWS[model], images, out, regions=regions, prompt=regions[0]["text"], seed=seed, width=W, height=H)
 
 
 def char_refs(proj, who):
@@ -1116,8 +1127,8 @@ def _checker(embed):
 
 
 def keyframe_score(proj):
-    """키프레임 후보마다 등장 캐릭터 원본(나란히 붙인 한 장)과의 DINOv2 유사도를 매긴다 (별도 프로세스에서 실행).
-    CHAR_CHECK면 SAM2로 캐릭터를 하나씩 찾아 원본과 비교하고(컷 전환이라 CUT_CHAR_SIM_MIN으로 엄격하게),
+    """키프레임 후보마다 등장 캐릭터 원본과의 DINOv2 유사도를 매긴다 (별도 프로세스에서 실행).
+    CHAR_CHECK면 SAM2로 캐릭터를 하나씩 찾아 원본과 비교해 가장 낮은 값을 점수로 쓰고(컷 전환이라 CUT_CHAR_SIM_MIN으로 엄격하게),
     두 캐릭터가 합쳐졌는지·같은 캐릭터가 두 번 나왔는지 본다 (kf_chars.json)."""
     embed, checker = _dino(), None
     n_chars, refs = len(characters(proj)), {}
@@ -1139,7 +1150,9 @@ def keyframe_score(proj):
                 found[c.name] = {"sims": r["sims"], "problems": r["problems"]}
             _save(d / "kf_chars.json", found)
         for c in new:
-            scores[c.name] = round((embed([Image.open(c).convert("RGB")]) @ refs[who].T).item(), 3)
+            # 화면 전체 유사도는 배경이 좌우한다 (욕실 0.2, 풀밭 0.8). 캐릭터별 검수가 있으면 잘라 본 캐릭터 유사도로 줄 세운다
+            scores[c.name] = (min(found[c.name]["sims"].values()) if CHAR_CHECK else
+                              round((embed([Image.open(c).convert("RGB")]) @ refs[who].T).item(), 3))
         _save(d / "kf_scores.json", scores)
 
 
@@ -1318,7 +1331,8 @@ def judge(proj, s):
     qa = _load(d / "qa.json") or {"attempt": 0, "vlm": {}}
     scores = _load(d / "scores.json")
     cands = [c for c in sorted(d.glob(f"c{qa['attempt']}_*.mp4"))
-             if scores[c.name]["dino"] >= DINO_MIN and scores[c.name]["flicker"] <= FLICKER_MAX
+             # dino는 화면 전체 유사도라 배경이 좌우한다 (욕실 0.2). 캐릭터를 따라가 잰 점수(chars)가 있으면 그것으로 본다 (미달은 problems에)
+             if (scores[c.name].get("chars") or scores[c.name]["dino"] >= DINO_MIN) and scores[c.name]["flicker"] <= FLICKER_MAX
              and not scores[c.name].get("problems")]  # 캐릭터별 검수(SAM2)에 걸린 후보는 VLM에 보내지 않고 버린다
     cands.sort(key=lambda c: (-scores[c.name]["dino"], c.name))
     for c in cands[:VLM_TOP]:

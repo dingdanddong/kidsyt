@@ -22,8 +22,8 @@ GROW_MAX = 2.5  # 몸 전체 윤곽(Checker.wholes)이 추적 영역의 이 배�
 # ── 모델 없이 도는 계산 ─────────────────────────────────────────
 
 
-def content_box(img, thresh=245):
-    """흰 배경 원본에서 캐릭터가 있는 상자 (x0, y0, x1, y1). 모두 흰색이면 그림 전체."""
+def content_box(img, thresh=235):
+    """흰 배경 원본에서 캐릭터가 있는 상자 (x0, y0, x1, y1). 모두 흰색이면 그림 전체. 생성한 원본은 배경이 미색(243~248)이라 여유를 둔다."""
     ys, xs = np.nonzero((np.asarray(img.convert("RGB")) < thresh).any(-1))
     if not len(xs):
         return 0, 0, img.width, img.height
@@ -228,7 +228,9 @@ class Checker:
         frame = np.asarray(image)
         h, w = frame.shape[:2]
         with self.torch.no_grad():
-            out = self.amg(image, points_per_batch=64)
+            # 기본 기준(0.88/0.95)은 여러 색이 섞인 만화 캐릭터의 몸 전체 덩어리를 버리고 눈·코 조각만 남긴다.
+            # 그러면 멀쩡한 그림도 '원본과 다름'이 된다 (응가송 후보 30장 중 26장 → 낮춘 뒤 0장)
+            out = self.amg(image, points_per_batch=64, pred_iou_thresh=0.5, stability_score_thresh=0.7)
         masks = []
         for mk in out["masks"]:
             mk = np.asarray(mk, bool)

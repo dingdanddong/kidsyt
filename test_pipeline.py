@@ -68,7 +68,8 @@ raw = {"characters": ["the chick"], "locations": ["a farm", "a pond"], "scenes":
 story, per = p.fix_story(raw, 7, 2)
 assert story == {"characters": ["the chick", "character 2"], "locations": ["a farm", "a pond"]}
 assert p.SHOT_MAX == 2
-assert [x["shot"] for x in per] == [True, False, True, False, True, True, True], per  # 3번: 2씬 이어져서
+# 3번: 2씬 이어져서. 7번: 같은 장소·캐릭터로 이어지면 LLM이 cut이라고 해도 새 컷이 아니다
+assert [x["shot"] for x in per] == [True, False, True, False, True, True, False], per
 assert per[2]["location"] == 1 and per[2]["cast"] == [1, 2] and per[1]["cast"] == [1, 2]
 assert p.fix_story({"scenes": raw["scenes"][:6]}, 7, 2) is None
 
@@ -225,12 +226,13 @@ p._save(d / "manifest.json", {"story": {"characters": ["the pup", "the chick"]},
     {"id": 1, "shot": True, "cast": [2], "keyframe_prompt": "It naps.", "background": "a farm", "layout": ""},
     {"id": 2, "shot": True, "cast": [1], "location": "park", "keyframe_prompt": "It runs.", "background": "a park", "layout": ""},
     {"id": 3, "shot": True, "cast": [1], "location": "park", "keyframe_prompt": "It sits.", "background": "a park", "layout": ""}]})
-made, sims, vlm = [], {}, {}
+made, sims, vlm, seeds = [], {}, {}, {}
 real = (p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload)
 
 
 def fake_comfy(workflow, images, out, loras=(), **values):
     made.append((out.parent.name, out.name, len(images), list(loras), values["prompt"]))
+    seeds[out.parent.name, out.name] = values["seed"]
     Image.new("RGB", (8, 8)).save(out)
 
 
@@ -266,12 +268,22 @@ s1 = [m for m in made if m[0] == "001"]
 assert [n for _, n, *_ in s1] == [f"kf{r}_{i}.png" for r in (0, 1) for i in range(3)] and all(not m[3] for m in s1)
 qa = p._load(d / "scenes/001/kf_qa.json")
 assert qa["selected"] == "kf0_1.png" and "모두 검수 미달" in qa["fallback"] and qa["round"] == 1
-# 학습한 캐릭터 혼자 나오는 컷: 참조 없는 후보는 참조 0장(처음 나온 장소) 또는 배경 한 장(앞 컷과 같은 장소)
+assert len({seeds[k] for k in seeds if k[0] == "001"}) == 6  # 재생성까지 시드가 모두 달라야 후보가 달라진다
+# 다음 컷은 첫 컷에서 고른 조합(LoRA 0.6 + 참조)과 시드에서 이어 간다
 s2 = [m for m in made if m[0] == "002"]
-assert [(n, imgs, loras) for _, n, imgs, loras, _ in s2] == [
-    ("kf0_0.png", 1, [("pup.safetensors", 0.6)]), ("kf0_1.png", 0, [("pup.safetensors", 0.8)]), ("kf0_2.png", 1, [])], s2
+base = seeds["000", "kf0_0.png"]
+assert [(n, imgs, loras) for _, n, imgs, loras, _ in s2] == [(f"kf0_{i}.png", 1, [("pup.safetensors", 0.6)]) for i in range(3)], s2
+assert [seeds["002", f"kf0_{i}.png"] for i in range(3)] == [base, base + 1, base + 2]
+# 첫 컷에서 LoRA 0.8, 참조 없음을 고르면: 참조 0장(처음 나온 장소), 배경 한 장(앞 컷과 같은 장소)
+p._save(d / "scenes/000/kf_qa.json", {**p._load(d / "scenes/000/kf_qa.json"), "selected": "kf0_1.png"})
+assert p.kf_lock(d, p._load(d / "manifest.json")["scenes"])[:3] == ["klein", 0.8, False]
+made.clear()
+for i in (2, 3):
+    p.reset_scene(d, i, keyframe=True)
+p.keyframes(d)
+assert [imgs for sc, _, imgs, _, _ in made if sc == "002"] == [0, 0, 0] and {m[3][0] for m in made} == {("pup.safetensors", 0.8)}
 s3 = [m for m in made if m[0] == "003"]
-assert [imgs for _, _, imgs, _, _ in s3] == [2, 1, 2] and "only for the place" in s3[1][4] and "other reference" not in s3[1][4]
+assert [imgs for _, _, imgs, _, _ in s3] == [1, 1, 1] and "only for the place" in s3[1][4] and "other reference" not in s3[1][4]
 # 영상만 다시: 키프레임과 후보·기록은 남긴다. 키프레임부터 다시: 모두 지운다
 (d / "scenes/000/clip.mp4").write_text("x")
 p.reset_scene(d, 0)
@@ -447,7 +459,7 @@ p.unload = lambda m: None
 p._sub = lambda stage, proj: [p._save(f / "kf_scores.json", {c.name: 0.7 for c in f.glob("kf*_*.png")})
                               for f in proj.glob("scenes/*")]
 p.char_lora = lambda proj, k: ("pup.safetensors", "kdspup") if k == 1 else None
-p.vlm_keyframe = lambda proj, s, c: {"ok": c.name == "kf0_3.png", "reason": "-"}
+p.vlm_keyframe = lambda proj, s, c: {"ok": c.name == "kf0_3.png" or s["id"] == 1, "reason": "-"}
 p.keyframes(d)
 s0 = [m if m == "free" else m[1:4] for m in made[:made.index("free", 4) + 1]]
 assert s0 == [("keyframe.json", 1, [("pup.safetensors", 0.6)]), ("keyframe.json", 0, [("pup.safetensors", 0.8)]),
@@ -456,9 +468,9 @@ assert s0 == [("keyframe.json", 1, [("pup.safetensors", 0.6)]), ("keyframe.json"
 qa = p._load(d / "scenes/000/kf_qa.json")
 assert qa["selected"] == "kf0_3.png" and qa["variants"]["kf0_3.png"] == "Qwen · 참조만"
 assert qa["variants"]["kf0_0.png"] == "klein · LoRA 0.6 + 참조"
-# 둘이 나오는 컷의 Qwen 후보도 영역 분할, LoRA 없이 캐릭터마다 참조 한 장 (+ 같은 장소의 앞 컷 키프레임은 배경 조건에)
-q1 = [m for m in made if m != "free" and m[0] == "001" and m[1] == "keyframe_qwen.json"]
-assert len(q1) == 3 and all([(len(r["images"]), r["lora"]) for r in m[4]] == [(1, None), (1, None), (1, None)] for m in q1)
+# 첫 컷에서 Qwen이 뽑혔으니 다음 컷은 Qwen만. 둘이 나오는 컷도 영역 분할, LoRA 없이 캐릭터마다 참조 한 장 (+ 같은 장소의 앞 컷 키프레임은 배경 조건에)
+q1 = [m for m in made if m != "free" and m[0] == "001"]
+assert {m[1] for m in q1} == {"keyframe_qwen.json"} and len(q1) == 3 and all([(len(r["images"]), r["lora"]) for r in m[4]] == [(1, None), (1, None), (1, None)] for m in q1)
 # 직접 고르기: 그 후보를 키프레임으로, 이 컷 영상은 다시
 (d / "scenes/000/clip.mp4").write_text("x")
 p.pick_keyframe(d, 0, "kf0_1.png")
@@ -519,6 +531,13 @@ p.vlm_check = lambda proj, s, c: {"ok": True, "reason": "-"}
 p.judge(d, s)
 assert p._load(sd / "qa.json")["selected"] == "c0_1.mp4" and (sd / "clip.mp4").read_text() == "clip 1"
 assert Image.open(sd / "last.png").getpixel((0, 0)) == (1, 0, 0)
+# 배경 때문에 화면 전체 유사도(dino)가 낮아도 캐릭터를 따라가 잰 점수가 있으면 후보가 된다. 없으면 dino 기준으로 떨어진다
+(sd / "clip.mp4").unlink()
+p._save(sd / "qa.json", {"attempt": 0, "vlm": {}})
+p._save(sd / "scores.json", {"c0_0.mp4": {"dino": 0.2, "flicker": 1}, "c0_1.mp4": {"dino": 0.2, "flicker": 1, "chars": {"the pup": 0.8}},
+                             "c0_2.mp4": {"dino": 0.2, "flicker": 1}})
+p.judge(d, s)
+assert p._load(sd / "qa.json")["selected"] == "c0_1.mp4" and list(p._load(sd / "qa.json")["vlm"]) == ["c0_1.mp4"]
 p.vlm_check = real
 
 # comfy(): 이름 붙인 파일({{REF}}), 영역 분할, 함께 받을 출력(also)
