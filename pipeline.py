@@ -310,6 +310,12 @@ def split_scenes(proj):
 # ② 씬마다 영상 프롬프트: 콘티 전체를 보고 이번 씬의 키프레임(새 컷만)·움직임 프롬프트를 쓴다.
 # 같은 장소는 콘티의 배경 문장을 글자 그대로 같이 쓰고, 캐릭터는 늘 번호순으로 화면 왼쪽부터 서서 컷이 바뀌어도 자리가 같다.
 
+# 씬 그래프의 카메라·자리 값. 정해진 낱말 중에서만 고르게 해(JSON enum) 키프레임 프롬프트에 그대로 넣는다
+CAMERA_SHOTS = ["wide shot", "full shot", "medium shot", "close-up"]
+CAMERA_ANGLES = ["eye level", "low angle", "high angle"]
+POSITIONS = {"left": 0.2, "center": 0.5, "right": 0.8}  # 화면 가로 위치 → 가운데 x (영역 분할 띠 경계를 정한다)
+POSITION_WORDS = {"left": "on the left side", "center": "in the middle", "right": "on the right side"}
+
 STORY_SCHEMA = {
     "type": "object",
     "properties": {
@@ -317,8 +323,9 @@ STORY_SCHEMA = {
         # 씬 그래프: 장소마다 장소·빛·색감을 따로 받아 한 문장으로 고정한다 (같은 장소는 영상 내내 글자 그대로 같은 문장)
         "locations": {"type": "array", "items": {
             "type": "object",
-            "properties": {"place": {"type": "string"}, "lighting": {"type": "string"}, "colors": {"type": "string"}},
-            "required": ["place", "lighting", "colors"],
+            "properties": {"place": {"type": "string"}, "lighting": {"type": "string"}, "colors": {"type": "string"},
+                           "props": {"type": "array", "items": {"type": "string"}}},
+            "required": ["place", "lighting", "colors", "props"],
         }},
         "scenes": {
             "type": "array",
@@ -329,8 +336,11 @@ STORY_SCHEMA = {
                     "location": {"type": "integer"},
                     "characters": {"type": "array", "items": {"type": "integer"}},
                     "description": {"type": "string"},
+                    "camera_shot": {"type": "string", "enum": CAMERA_SHOTS},
+                    "camera_angle": {"type": "string", "enum": CAMERA_ANGLES},
+                    "positions": {"type": "array", "items": {"type": "string", "enum": list(POSITIONS)}},
                 },
-                "required": ["scene", "location", "characters", "description"],
+                "required": ["scene", "location", "characters", "description", "camera_shot", "camera_angle", "positions"],
             },
         },
     },
@@ -355,11 +365,17 @@ STORY_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 노�
     흰 배경, 단색 배경, 배경 없음은 안 된다.
   - lighting: 시간대와 빛, 영어 (예: bright midday sunlight with soft shadows)
   - colors: 그 장소의 색감, 영어 (예: soft pastel greens, warm yellows and sky blue)
+  - props: 그 장소에 늘 있는 물건 2~5개, 영어 (예: a red barn, a wooden fence, sunflowers). 그 장소의 모든 컷에 같은 물건이 나온다.
 - scenes: 씬마다 하나씩, 1번부터 {total}번까지 빠짐없이.
   - scene: 씬 번호
   - location: 장소 번호 (locations의 몇 번째인지, 1부터)
   - characters: 이 씬에 나오는 캐릭터 번호 목록 (1명 이상). 이야기가 이어지는 동안에는 바꾸지 않는다.
   - description: 장면 설명 한국어 한 줄 (사람이 검수할 때 읽는다)
+  - camera_shot: 샷 크기 (wide shot: 장소가 넓게, full shot: 캐릭터 전신, medium shot: 허리 위, close-up: 얼굴).
+    아이가 캐릭터를 잘 알아보게 대부분 full shot이나 medium shot. 같은 장소가 이어지면 가끔 바꿔 단조롭지 않게.
+  - camera_angle: eye level, low angle(아래에서 올려다봄), high angle(위에서 내려다봄). 대부분 eye level.
+  - positions: characters의 캐릭터마다 화면 가로 위치 left, center, right 중 하나 (같은 순서로). 번호가 작은 캐릭터가 늘 더
+    왼쪽이다 (컷이 바뀌어도 자리가 같아야 아이가 헷갈리지 않는다). 혼자면 보통 center.
 
 조건
 - 시나리오의 줄거리와 분위기를 따르고, 장면이 그 씬의 가사 내용과 맞게 한다.
@@ -379,6 +395,7 @@ SCENE_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 곡 �
 장면: {description}
 배경: {background}
 등장 캐릭터 (화면 왼쪽부터): {cast}
+카메라: {camera}
 앞 씬 움직임: {prev}
 
 필드
@@ -439,18 +456,46 @@ def cast(s, n_chars):
     return s.get("cast") or list(range(1, n_chars + 1))
 
 
-def layout(names, who):
-    """캐릭터는 늘 번호순으로 화면 왼쪽부터 선다. 컷이 바뀌어도 자리가 같아야 아이가 헷갈리지 않는다 (180도 규칙)."""
+def layout(names, who, positions=None):
+    """캐릭터는 늘 번호순으로 화면 왼쪽부터 선다. 컷이 바뀌어도 자리가 같아야 아이가 헷갈리지 않는다 (180도 규칙).
+    positions(씬 그래프, who 순서의 left·center·right)가 있으면 자리도 적는다. 혼자면 자리만."""
+    if positions and len(positions) == len(who):
+        spots = [f"{names[k - 1]} {POSITION_WORDS[pos]}" for k, pos in zip(who, positions)]
+        return (f"{spots[0][0].upper()}{spots[0][1:]} of the picture." if len(who) == 1
+                else "From left to right: " + ", ".join(spots) + ".")
     return "From left to right: " + ", ".join(names[k - 1] for k in who) + "." if len(who) > 1 else ""
 
 
+def fix_positions(raw_chars, raw_pos, who):
+    """LLM이 준 자리(그 씬 characters 순서의 left·center·right)를 who(번호순) 순서로 맞춘다. 번호가 작은 캐릭터가 더 왼쪽이어야
+    하므로, 받은 자리를 왼쪽부터 정렬해 번호순으로 나눠 준다. 같은 자리가 겹치거나 모자라면 기본 배치 (혼자 center, 둘 left·right,
+    셋 left·center·right). 넷 이상은 자리 없이 (왼쪽부터 순서만)."""
+    if len(who) > len(POSITIONS):
+        return None
+    got = {k: p for k, p in zip(raw_chars or [], raw_pos or []) if p in POSITIONS}
+    spots = sorted((got[k] for k in who if k in got), key=POSITIONS.get)
+    if len(spots) == len(who) and len(set(spots)) == len(spots):
+        return spots
+    return {1: ["center"], 2: ["left", "right"], 3: ["left", "center", "right"]}[len(who)]
+
+
+def camera_text(s):
+    """씬 그래프의 카메라 → 키프레임 프롬프트 문장 (예전 기획은 없음)."""
+    return f"Camera: {s['camera']}." if s.get("camera") else ""
+
+
 def location_text(loc):
-    """씬 그래프의 장소 하나 → 배경 문장 "장소, 빛, 색감" (키프레임·영역·Animate 프롬프트에 글자 그대로 들어간다).
+    """씬 그래프의 장소 하나 → 배경 문장 "장소, with 소품, 빛, 색감" (키프레임·영역·Animate 프롬프트에 글자 그대로 들어간다).
     예전 콘티(장소가 문장 하나)도 그대로 받는다."""
     if isinstance(loc, str):
         return loc.strip()
-    parts = [str(loc.get(k, "")).strip().rstrip(".") for k in ("place", "lighting", "colors")] if isinstance(loc, dict) else []
-    return ", ".join(x for x in parts if x) if parts and parts[0] else ""  # 장소가 비면 빛·색감만으로는 쓰지 않는다
+    if not isinstance(loc, dict) or not str(loc.get("place", "")).strip():
+        return ""  # 장소가 비면 빛·색감만으로는 쓰지 않는다
+    props = [str(x).strip().rstrip(".") for x in loc.get("props") or [] if str(x).strip()]
+    parts = [str(loc.get("place", "")).strip().rstrip("."),
+             "with " + (", ".join(props[:-1]) + " and " + props[-1] if len(props) > 1 else props[0]) if props else "",
+             str(loc.get("lighting", "")).strip().rstrip("."), str(loc.get("colors", "")).strip().rstrip(".")]
+    return ", ".join(x for x in parts if x)
 
 
 def fix_story(raw, n_scenes, n_chars):
@@ -472,7 +517,11 @@ def fix_story(raw, n_scenes, n_chars):
                or (prev["cast"] if prev else list(range(1, n_chars + 1))))
         shot = not prev or loc != prev["location"] or who != prev["cast"] or run >= SHOT_MAX
         run = 1 if shot else run + 1
-        out.append({"shot": bool(shot), "location": loc, "cast": who, "description": s.get("description", "").strip()})
+        cam_shot = s.get("camera_shot") if s.get("camera_shot") in CAMERA_SHOTS else "full shot"
+        cam_angle = s.get("camera_angle") if s.get("camera_angle") in CAMERA_ANGLES else "eye level"
+        out.append({"shot": bool(shot), "location": loc, "cast": who, "description": s.get("description", "").strip(),
+                    "camera": f"{cam_shot}, {cam_angle}",
+                    "positions": fix_positions(s.get("characters"), s.get("positions"), who)})
     return {"characters": names, "locations": locs}, out
 
 
@@ -537,7 +586,8 @@ def _plan_story(m, chars, scenario):
     for s, f in zip(scenes, per_scene):
         for k in ("keyframe_prompt", "keyframe_cast", "motion_prompt"):  # 콘티가 바뀌었으니 프롬프트는 새로 쓴다
             s.pop(k, None)
-        s.update(f, background=story["locations"][f["location"] - 1], layout=layout(story["characters"], f["cast"]))
+        s.update(f, background=story["locations"][f["location"] - 1],
+                 layout=layout(story["characters"], f["cast"], f["positions"]))
 
 
 def _plan_scene(s, m, scenario):
@@ -566,7 +616,9 @@ def _plan_scene(s, m, scenario):
         scene_lyrics=s["lyrics"] or "(간주, 가사 없음)",
         description=s["description"],
         background=s["background"],
-        cast=", ".join(names[k - 1] for k in s["cast"]),
+        cast=", ".join(names[k - 1] + (f" ({pos})" if pos else "") for k, pos in
+                       zip(s["cast"], s.get("positions") or [None] * len(s["cast"]))),
+        camera=s.get("camera") or "-",
         prev="없음 (새 컷)" if shot else scenes[s["id"] - 1].get("motion_prompt", "-"),
         fields="\n".join(fields),
     )
@@ -831,10 +883,15 @@ def _regional_qwen(wf, regions):
     return wf
 
 
-def region_masks(n, w=W, h=H, feather=KF_REGION_FEATHER):
-    """캐릭터 n명의 세로 띠 마스크 (왼쪽부터, 흑백 PNG용). 경계는 2·feather 폭으로 서서히 넘어가고, 어느 칸이든 합이 1이다."""
+def region_masks(n, w=W, h=H, feather=KF_REGION_FEATHER, positions=None):
+    """캐릭터 n명의 세로 띠 마스크 (왼쪽부터, 흑백 PNG용). 경계는 2·feather 폭으로 서서히 넘어가고, 어느 칸이든 합이 1이다.
+    positions(씬 그래프의 left·center·right)가 있으면 이웃한 두 캐릭터 자리의 가운데를 띠 경계로 한다 (없으면 똑같이 나눈다)."""
     x = np.arange(w) + 0.5
-    edges = [w * i / n for i in range(n + 1)]
+    if positions and len(positions) == n:
+        mids = [w * (POSITIONS[a] + POSITIONS[b]) / 2 for a, b in zip(positions, positions[1:])]
+        edges = [0.0, *mids, float(w)]
+    else:
+        edges = [w * i / n for i in range(n + 1)]
     out = []
     for i in range(n):
         lo = np.clip((x - (edges[i] - feather)) / (2 * feather), 0, 1) if i > 0 else np.ones(w)
@@ -990,7 +1047,7 @@ def keyframe_text(s):
     bg = s.get("background", "").strip().rstrip(".")
     if not bg:
         return s["keyframe_prompt"]
-    return " ".join(x for x in (_clean_kf(s["keyframe_prompt"], bg), s.get("layout"),
+    return " ".join(x for x in (_clean_kf(s["keyframe_prompt"], bg), camera_text(s), s.get("layout"),
                                 f"The background is {bg}, filling the whole frame.", NO_TEXT) if x)
 
 
@@ -1002,13 +1059,14 @@ def regional(s):
 def region_bg_text(s):
     """영역 분할의 배경 조건: 캐릭터 이름 없이 배경만 (캐릭터를 부르면 이 조건에서 캐릭터끼리 섞인다)."""
     bg = s.get("background", "").strip().rstrip(".")
-    return " ".join(x for x in (f"The background is {bg}, filling the whole frame." if bg else "", STYLE, NO_TEXT) if x)
+    return " ".join(x for x in (camera_text(s), f"The background is {bg}, filling the whole frame." if bg else "", STYLE,
+                                NO_TEXT) if x)
 
 
 def region_text(s, names, i, trigger=None):
     """영역 분할에서 i번째(왼쪽부터) 띠의 프롬프트: 그 캐릭터 혼자의 모습 + 배경. 다른 캐릭터 이름은 넣지 않는다."""
     name, bg = names[s["cast"][i] - 1], s.get("background", "").strip().rstrip(".")
-    return " ".join(x for x in (_clean_kf(s["keyframe_cast"][i].strip(), bg), f"Only {name} is in this picture.",
+    return " ".join(x for x in (_clean_kf(s["keyframe_cast"][i].strip(), bg), f"Only {name} is in this picture.", camera_text(s),
                                 f"The background is {bg}, filling the whole frame." if bg else "", STYLE, NO_TEXT,
                                 f"{name} is {trigger}." if trigger else "") if x)
 
@@ -1189,7 +1247,7 @@ def _keyframe_regions(proj, s, chars, names, bg, loras, strength, lora_ref, out,
         images.append(Image.open(bg).convert("RGB"))
         regions[0]["images"] = [0]
         regions[0]["text"] += " Use the reference image only for the place, background and art style."
-    for i, (k, mask) in enumerate(zip(s["cast"], region_masks(len(s["cast"])))):
+    for i, (k, mask) in enumerate(zip(s["cast"], region_masks(len(s["cast"]), positions=s.get("positions")))):
         lora = loras.get(k) if strength is not None else None
         region = {"text": region_text(s, names, i, lora[1] if lora else None), "images": [], "mask": mask, "strength": 1.0,
                   "lora": (lora[0], strength) if lora else None}
@@ -1677,7 +1735,7 @@ def stop(proj):
 
 
 PLAN_FIELDS = ("description", "background", "keyframe_prompt", "keyframe_cast", "motion_prompt", "shot", "location", "cast",
-               "layout", "characters", "link")  # 뒤 둘은 예전 형식
+               "layout", "camera", "positions", "characters", "link")  # 뒤 둘은 예전 형식
 
 
 def invalidate(proj, changed):

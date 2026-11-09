@@ -411,7 +411,9 @@ for s in scenes:
                            else f"키프레임 (앞 씬 키프레임을 고쳐 그림): {p.anchor_text(s)}\n" if anchor else "")
                 if shot and p.regional(s):  # 영역 분할: 띠마다 들어가는 캐릭터별 문장 (왼쪽부터)
                     kf_line += "".join(f"  영역 {i + 1}: {x}\n" for i, x in enumerate(s["keyframe_cast"]))
-                st.text(f"장소: {s.get('location', '-')} · 등장: {who}\n배경: {s.get('background', '-')}\n"
+                spots = " · 자리: " + ", ".join(s["positions"]) if s.get("positions") else ""
+                st.text(f"장소: {s.get('location', '-')} · 등장: {who}{spots} · 카메라: {s.get('camera', '-')}\n"
+                        f"배경: {s.get('background', '-')}\n"
                         f"{kf_line}움직임: {s.get('motion_prompt', '-')}")
         if kfqa.get("fallback"):
             info.warning(kfqa["fallback"])

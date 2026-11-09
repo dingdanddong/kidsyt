@@ -119,7 +119,9 @@ asked.pop()
 assert [s.get("keyframe_cast") for s in m["scenes"]][:3] == [["pose 0", "pose 1"], None, ["pose 0", "pose 1"]]
 assert p.regional(m["scenes"][0]) and not p.regional(m["scenes"][5])  # 5번 컷은 한 명
 assert all(s["motion_prompt"] for s in m["scenes"]) and m["scenes"][4]["background"] == "a pond"
-assert m["scenes"][0]["layout"] == "From left to right: the chick, character 2."
+# 자리를 안 주면(가짜 LLM) 둘은 왼쪽·오른쪽 기본 배치, 카메라는 full shot·eye level 기본값
+assert m["scenes"][0]["layout"] == "From left to right: the chick on the left side, character 2 on the right side."
+assert m["scenes"][0]["camera"] == "full shot, eye level" and m["scenes"][0]["positions"] == ["left", "right"]
 p.plan(d)  # 다 끝난 기획은 다시 부르지 않는다
 assert len(asked) == 11
 p._save(d / "manifest.json", {"scenes": [{"id": 0, "start": 0, "end": 4, "lyrics": "x", "motion_prompt": "old"}]})
@@ -648,7 +650,36 @@ assert p.location_text(" a pond ") == "a pond" and p.location_text({"place": "",
 story, _ = p.fix_story({"characters": ["the chick"], "locations": [{"place": "a farm", "lighting": "dusk", "colors": "warm"}, {}],
                         "scenes": [{"scene": 1, "location": 1, "characters": [1], "description": "a"}]}, 1, 1)
 assert story["locations"] == ["a farm, dusk, warm"]
-assert p.STORY_SCHEMA["properties"]["locations"]["items"]["required"] == ["place", "lighting", "colors"]
+assert p.STORY_SCHEMA["properties"]["locations"]["items"]["required"] == ["place", "lighting", "colors", "props"]
+# 소품: 장소 문장에 "with …"로 들어가 그 장소의 모든 컷에 같은 물건이 나온다
+assert p.location_text({"place": "a farm", "props": ["a red barn", "a fence", "sunflowers."], "lighting": "dusk",
+                        "colors": "warm"}) == "a farm, with a red barn, a fence and sunflowers, dusk, warm"
+assert p.location_text({"place": "a pond", "props": ["a lily pad"], "lighting": "", "colors": ""}) == "a pond, with a lily pad"
+# 자리: 번호가 작은 캐릭터가 더 왼쪽 (받은 자리를 정렬해 번호순으로), 겹치거나 모자라면 기본 배치, 넷 이상은 자리 없이
+assert p.fix_positions([2, 1], ["left", "center"], [1, 2]) == ["left", "center"]
+assert p.fix_positions([1, 2], ["right", "left"], [1, 2]) == ["left", "right"]
+assert p.fix_positions([1, 2], ["left", "left"], [1, 2]) == ["left", "right"]
+assert p.fix_positions([1], ["right"], [1]) == ["right"] and p.fix_positions([1], [], [1]) == ["center"]
+assert p.fix_positions([1, 2, 3], ["left"], [1, 2, 3]) == ["left", "center", "right"]
+assert p.fix_positions([1, 2, 3, 4], [], [1, 2, 3, 4]) is None
+assert p.layout(["the chick"], [1], ["right"]) == "The chick on the right side of the picture."
+assert p.layout(["the chick", "the rabbit"], [1, 2], ["left", "center"]) == \
+    "From left to right: the chick on the left side, the rabbit in the middle."
+assert p.layout(["the chick", "the rabbit"], [1, 2]) == "From left to right: the chick, the rabbit."  # 예전 기획
+# 카메라: 정해진 낱말만, 틀리면 기본값. 키프레임·영역 프롬프트에 들어간다
+_, per1 = p.fix_story({"characters": ["the chick"], "locations": ["a farm"], "scenes": [
+    {"scene": 1, "location": 1, "characters": [1], "description": "a", "camera_shot": "close-up", "camera_angle": "low angle",
+     "positions": ["left"]},
+    {"scene": 2, "location": 1, "characters": [1], "description": "b", "camera_shot": "drone", "camera_angle": "?"}]}, 2, 1)
+assert [(x["camera"], x["positions"]) for x in per1] == [("close-up, low angle", ["left"]), ("full shot, eye level", ["center"])]
+ks = {"keyframe_prompt": "It hops.", "background": "a farm", "camera": "close-up, low angle", "layout": "", "cast": [1, 2],
+      "keyframe_cast": ["The chick hops.", "The rabbit sits."]}
+assert "It hops. Camera: close-up, low angle. The background" in p.keyframe_text(ks)
+assert "Camera: close-up, low angle." in p.region_text(ks, ["the chick", "the rabbit"], 0) and "Camera:" in p.region_bg_text(ks)
+assert "Camera" not in p.keyframe_text({"keyframe_prompt": "x", "background": "a farm"})  # 예전 기획
+# 영역 분할 띠: 이웃한 두 자리의 가운데가 경계 (왼쪽 0.2·가운데 0.5 → 0.35)
+ms = [np.asarray(x, float) / 255 for x in p.region_masks(2, 1000, 4, 10, ["left", "center"])]
+assert ms[0][0, 300] == 1 and ms[1][0, 400] == 1 and 0 < ms[0][0, 350] < 1 and np.allclose(sum(ms), 1, atol=2 / 255)
 
 # FLF: 컷 안 이어지는 씬은 자기 키프레임(앞 씬 키프레임을 고쳐 그림)에서 시작하고, 각 씬 영상은 다음 씬 키프레임에서 끝난다.
 # 뼈대 영상(Animate) 씬 다음은 끝을 고정할 수 없어 예전처럼 마지막 프레임에서 잇는다
