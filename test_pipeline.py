@@ -912,6 +912,66 @@ p.comfy, p.comfy_free, p.comfy_has, p.plan = real
 assert "3D animated movie" in p.STYLE and p.STYLE in p.KEYFRAME_FIELD and "2D" not in p.KEYFRAME_FIELD
 assert "3D 애니메이션" in p.STORY_PROMPT and p.STYLE in p.region_bg_text({"background": "a farm"}) and p.STYLE in p.BASE_PROMPT
 
+# 컷별 영상 + 프롬프트 수정: 움직임만 고치면 그 씬 영상만, 키프레임을 고치면 그 키프레임에서 끝나는 앞 씬 영상과
+# 그 키프레임을 고쳐 그린 같은 컷의 뒤 씬도 다시 만든다. 한국어로 고치면 다음 실행의 기획 단계에서 영어로 옮긴다
+d = Path(tempfile.mkdtemp())
+(d / "characters").mkdir()
+Image.new("RGB", (8, 8), "white").save(d / "characters/1.png")
+(d / "characters/1.txt").write_text("노란 병아리")
+sc = [{"id": i, "start": i * 4.0, "end": i * 4.0 + 4, "shot": i in (0, 3), "cast": [1], "location": 1, "background": "a farm",
+       "keyframe_prompt": f"pose {i}", "motion_prompt": f"move {i}", "layout": "", "keyframe_cast": ["x"]} for i in range(5)]
+p._save(d / "manifest.json", {"story": {"characters": ["the chick"]}, "scenes": sc})
+assert [p.redo_targets(d, i) for i in range(5)] == [[0], [1], [2], [3], [4]]
+assert [p.redo_targets(d, i, True) for i in range(5)] == [[0, 1, 2], [0, 1, 2], [1, 2], [3, 4], [3, 4]]
+
+
+def fill():
+    for i in range(5):
+        sd = p.scene_dir(d, i)
+        sd.mkdir(parents=True, exist_ok=True)
+        for f_ in ("keyframe.png", "clip.mp4", "c0_0.mp4", "qa.json"):
+            (sd / f_).write_text("x")
+    (d / "final.mp4").write_text("x")
+
+
+fill()
+assert p.edit_prompts(d, 1, "move 1", "pose 1") == (False, [])  # 바뀐 것이 없으면 아무것도 지우지 않는다
+assert (d / "final.mp4").exists()
+assert p.edit_prompts(d, 1, "병아리가 날개를 파닥인다", "pose 1") == (False, [1])
+got = p._load(d / "manifest.json")["scenes"]
+assert got[1]["motion_prompt"] == "병아리가 날개를 파닥인다" and got[1]["edited"] and got[1]["keyframe_cast"] == ["x"]
+assert not (d / "scenes/001/clip.mp4").exists() and (d / "scenes/001/keyframe.png").exists() and not (d / "final.mp4").exists()
+assert all((d / f"scenes/{i:03d}/clip.mp4").exists() for i in (0, 2, 3, 4))
+fill()
+assert p.edit_prompts(d, 1, "", "the chick bows") == (True, [0, 1, 2])
+got = p._load(d / "manifest.json")["scenes"]
+assert got[1]["keyframe_prompt"] == "the chick bows" and "keyframe_cast" not in got[1] and got[1]["motion_prompt"] == "병아리가 날개를 파닥인다"
+assert not (d / "scenes/000/clip.mp4").exists() and (d / "scenes/000/keyframe.png").exists()  # 앞 씬: 영상만
+assert not (d / "scenes/001/keyframe.png").exists() and not (d / "scenes/002").exists() and (d / "scenes/003/clip.mp4").exists()
+# 번역: 한국어가 섞인 프롬프트만 영어로, 고친 원문은 _ko에 남는다. 영어로 옮기지 못하면 다시 묻는다
+assert p.needs_translate(got[1]) and not p.needs_translate(got[0])
+asked = []
+replies = iter(["병아리가 파닥", "The chick flaps its wings."])
+p.ollama.chat = lambda model, messages, format, **kw: (asked.append(messages[0]["content"]), Resp({"prompt": next(replies)}))[1]
+m = p._load(d / "manifest.json")
+p._translate(m["scenes"][1], m, p.characters(d))
+assert m["scenes"][1]["motion_prompt"] == "The chick flaps its wings." and m["scenes"][1]["motion_prompt_ko"] == "병아리가 날개를 파닥인다"
+assert len(asked) == 2 and "the chick (노란 병아리)" in asked[0] and not p.needs_translate(m["scenes"][1])
+assert {"motion_prompt_ko", "keyframe_prompt_ko", "edited"} <= set(p.PLAN_FIELDS)
+# 컷별 영상까지: 영상을 만들고 합성하지 않고 멈춘다
+ran, real = [], (p.bases_ready, p.plan, p.keyframes, p.clips, p.compose)
+for f_ in ("vocals.wav", "align.json", "lyrics.ass"):
+    (d / f_).write_text("{}")
+p.bases_ready = lambda proj: True
+p.plan, p.keyframes, p.clips, p.compose = (lambda proj: ran.append("plan"), lambda proj: ran.append("kf"),
+                                           lambda proj: ran.append("clips"), lambda proj: ran.append("compose"))
+p.run(d, "clips")
+assert ran == ["plan", "kf", "clips"]
+p.run(d)
+assert ran[3:] == ["plan", "kf", "clips", "compose"]
+p.bases_ready, p.plan, p.keyframes, p.clips, p.compose = real
+assert p.RUN_UNTIL["clips"] in p.RUN_START and p.RUN_UNTIL[None] == p.RUN_START[0]
+
 # 실행 잠금: 누가 쥐고 있으면 실행 중이고 두 번째 잠금은 실패, 놓으면 실행 중 아님
 d = Path(tempfile.mkdtemp())
 assert not p.running(d)

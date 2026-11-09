@@ -4,6 +4,7 @@
 작업은 pipeline.start()로 별도 프로세스에서 돌아서, 브라우저를 닫아도 계속된다.
 """
 
+import hashlib
 import re
 import shutil
 from functools import partial
@@ -351,7 +352,7 @@ kf_choice = st.radio(
          "보고 직접 바꿀 수도 있다. 바꾸면 키프레임이 없는 컷부터 적용된다 (모두 새로 하려면 키프레임 재생성).")
 if KF_CHOICES[kf_choice] != cur_models:
     p.set_kf_models(proj, KF_CHOICES[kf_choice])
-left, regen, mid, right, _ = st.columns([1, 1, 1, 1, 2])
+left, regen, cut, mid, right, _ = st.columns([1, 1, 1, 1, 1, 1])
 if left.button("키프레임까지 실행", disabled=running or editing, width="stretch"):
     p.start(proj, "keyframes")
     st.rerun()
@@ -362,16 +363,24 @@ with regen.popover("키프레임 재생성", disabled=running or editing or not 
         p.reset_keyframes(proj)
         p.start(proj, "keyframes")
         st.rerun()
+if cut.button("컷별 영상 생성", disabled=running or editing, width="stretch",
+              help="씬마다 영상을 만들고 합성 전에 멈춥니다. 씬 카드에서 영상을 보고 프롬프트를 고쳐 저장하면 그 씬만 다시 만듭니다. "
+                   "다 되면 전체 실행(합성만)"):
+    p.start(proj, "clips")
+    st.rerun()
 if mid.button("전체 실행", type="primary", disabled=running or editing, width="stretch"):
     p.start(proj)
     st.rerun()
 if right.button("중지", disabled=not running, width="stretch"):
     p.stop(proj)
     st.rerun()
-st.caption("키프레임까지 먼저 돌려 컷마다 첫 장면(캐릭터와 배경)을 확인한 뒤 전체 실행(밤새)을 권장합니다. "
+st.caption("키프레임까지 먼저 돌려 컷마다 첫 장면(캐릭터와 배경)을 확인하고, 컷별 영상 생성(밤새)으로 씬마다 영상을 확인·수정한 뒤 "
+           "전체 실행(합성)을 권장합니다. "
            "새 컷은 캐릭터 원본으로 만든 키프레임에서 시작하고, 컷 안에서는 씬마다 앞 씬의 마지막 프레임에서 이어집니다. "
            "중단돼도 다시 누르면 이어서 합니다." + (" 왼쪽에서 수정 중이라 실행할 수 없습니다." if editing else ""))
 status()
+if flash := st.session_state.pop(f"flash_{project}", None):  # 프롬프트를 저장한 뒤 한 번 보여 준다
+    st.success(flash)
 
 final = proj / "final.mp4"
 m = p._load(proj / "manifest.json")
@@ -445,6 +454,47 @@ if m and "story" not in m and all(s.get("motion_prompt") for s in scenes):
             "캐릭터별 참조)을 쓰려면 기획부터 다시 하세요. 지금 키프레임·영상은 지워지고, 완성 영상은 `final_이전_날짜.mp4`로 남습니다.")
     st.button("기획부터 다시", on_click=p.invalidate, args=(proj, {"plan"}), disabled=running or editing)
 
+def prompt_editor(box, s, own_kf):
+    """씬 카드의 프롬프트 수정: 영상을 보고 움직임(·키프레임) 프롬프트를 고쳐 저장하면 그 씬만 다시 만든다 (pipeline.edit_prompts).
+    다른 씬 영상이 다 있으면 바로 컷별 영상 생성을 돌려 고친 씬만 만들고, 아직 없는 씬이 있으면 저장만 한다."""
+    i = s["id"]
+    mo_only = p.redo_targets(proj, i, False, scenes)
+    with_kf = p.redo_targets(proj, i, True, scenes) if own_kf else []
+    with box.expander("프롬프트 수정" + (f" (직접 고침 · {s['edited']})" if s.get("edited") else "")):
+        st.caption("영상을 보고 고칠 프롬프트를 바꿔 **저장**하면 그 씬만 다시 만듭니다. 한국어로 써도 됩니다 (다시 만들 때 기획 LLM이 "
+                   "영어로 옮긴다). 노래·말하기·웃기처럼 입을 움직이는 동작은 쓰지 마세요 (얼굴이 무섭게 바뀐다).")
+        st.caption("움직임만 고치면 다시 만드는 씬: " + ", ".join(str(t + 1) for t in mo_only)
+                   + (" · 키프레임을 고치면: " + ", ".join(str(t + 1) for t in with_kf)
+                      + (" (장면이 이어지게 함께)" if len(with_kf) > 1 else "") if with_kf else ""))
+        sig = hashlib.md5((s["motion_prompt"] + s.get("keyframe_prompt", "")).encode()).hexdigest()[:8]
+        with st.form(f"edit_{project}_{i}_{sig}", border=False):  # 저장된 값이 바뀌면 칸을 새로 만든다
+            mo = st.text_area("움직임 프롬프트 (영상)", s["motion_prompt"], height=110)
+            if s.get("motion_prompt_ko"):
+                st.caption(f"고친 원문: {s['motion_prompt_ko']}")
+            kf_new = None
+            if own_kf and s.get("keyframe_prompt"):
+                kf_new = st.text_area("키프레임 프롬프트 (" + ("첫 장면 그림" if p.is_shot(s) else "앞 씬 키프레임을 고쳐 그린 시작 장면")
+                                      + ")", s["keyframe_prompt"], height=110)
+                if s.get("keyframe_prompt_ko"):
+                    st.caption(f"고친 원문: {s['keyframe_prompt_ko']}")
+            saved = st.form_submit_button("저장", type="primary", disabled=running or editing)
+        if not saved:
+            return
+        new_kf, targets = p.edit_prompts(proj, i, mo, kf_new)
+        if not targets:
+            st.info("바뀐 것이 없습니다.")
+            return
+        names = ", ".join(str(t + 1) for t in targets)
+        others = all((p.scene_dir(proj, t["id"]) / "clip.mp4").exists() for t in scenes if t["id"] not in targets)
+        if others:  # 다른 씬 영상이 다 있으면 고친 씬만 만들어진다
+            p.start(proj, "clips")
+            msg = f"저장했습니다. {'키프레임부터 ' if new_kf else ''}씬 {names} 영상을 다시 만듭니다."
+        else:
+            msg = f"저장했습니다. 아직 영상이 없는 씬이 있어 바로 만들지 않습니다. **컷별 영상 생성**을 누르면 씬 {names}도 새 프롬프트로 만듭니다."
+        st.session_state[f"flash_{project}"] = msg
+        st.rerun()
+
+
 # 씬별 진행 표시: 지금 만드는 씬 카드 위에 빙글빙글 도는 모달을 덮는다
 st.markdown("""<style>
 .scene-busy{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;
@@ -490,6 +540,8 @@ for s in scenes:
                 st.text(f"장소: {s.get('location', '-')} · 등장: {who}{spots} · 카메라: {s.get('camera', '-')}\n"
                         f"배경: {s.get('background', '-')}\n"
                         f"{kf_line}움직임: {s.get('motion_prompt', '-')}")
+        if s.get("motion_prompt"):
+            prompt_editor(info, s, shot or anchor)
         if kfqa.get("fallback"):
             info.warning(kfqa["fallback"])
         if kf_scores:

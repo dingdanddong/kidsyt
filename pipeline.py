@@ -8,7 +8,7 @@
 메모리: torch를 쓰는 단계(분리, 정렬, 수치 검수)는 별도 프로세스로 돌려 끝나면 반환된다.
 Ollama 모델은 LLM 구간이 어떻게 끝나든(정상·에러·중지) 내리고 내려갈 때까지 확인한다. ComfyUI는 /free를 부른다.
 
-실행: python pipeline.py run projects/<이름> [--until keyframes]
+실행: python pipeline.py run projects/<이름> [--until keyframes|clips]
 """
 
 import fcntl
@@ -127,7 +127,8 @@ def _load(path):
     return json.loads(path.read_text()) if path.exists() else None
 
 
-RUN_START = ("== 전체 실행합니다", "== 키프레임까지 실행합니다")  # 화면 로그는 마지막으로 이 줄로 시작하는 곳부터 보여준다
+RUN_START = ("== 전체 실행합니다", "== 키프레임까지 실행합니다", "== 컷별 영상까지 실행합니다")  # 화면 로그는 마지막 시작 줄부터
+RUN_UNTIL = {None: RUN_START[0], "keyframes": RUN_START[1], "clips": RUN_START[2]}
 
 
 def working(proj, scene=None, stage=None):
@@ -572,6 +573,9 @@ def plan(proj):
                 _plan_scene(s, m, scenario)
                 _save(proj / "manifest.json", m)
                 print(f"기획 {s['id'] + 1}/{len(scenes)}: {s['description']}", flush=True)
+            if needs_translate(s):  # 사람이 한국어로 고친 프롬프트
+                _translate(s, m, chars)
+                _save(proj / "manifest.json", m)
             if needs_cast(s):  # 영역 분할용 캐릭터별 장면 설명. 이 기능 전에 기획한 프로젝트도 여기서 채운다
                 _plan_cast(s, m)
                 _save(proj / "manifest.json", m)
@@ -676,6 +680,44 @@ CAST_PROMPT = """어린이 애니메이션 한 장면의 이미지 프롬프트�
 - cast: 위 캐릭터마다 하나씩, 같은 순서로 {n}개. 그 캐릭터 혼자의 동작·표정·자세를 영어 한 문장으로, 그 캐릭터 이름으로 시작한다.
   다른 캐릭터 이름은 넣지 않는다 (예: 서로 손을 잡는다 → 옆을 보며 손을 내민다).
   색·옷 같은 생김새와 배경은 쓰지 않는다. 입을 움직이는 동작(노래·말·웃음)과 따옴표 대사는 쓰지 않는다."""
+
+
+HANGUL = re.compile(r"[\uac00-\ud7a3\u3131-\u318e]")
+TRANSLATE_PROMPT = """어린이 3D 애니메이션의 {kind} 프롬프트를 사람이 한국어로 고쳐 썼다. 이미지·영상 모델은 영어를 가장 잘 알아들으므로 영어로 옮긴다.
+
+고친 프롬프트: {text}
+등장 캐릭터 영어 이름 (설명): {cast}
+
+- prompt: 영어로 옮긴 프롬프트. 뜻을 더하거나 빼지 않는다. 이미 영어인 부분은 그대로 둔다.
+  캐릭터는 위 영어 이름으로 부른다 (예: 병아리 → the chick). 따옴표 대사는 넣지 않는다."""
+TRANSLATE_KINDS = {"keyframe_prompt": "장면 이미지(키프레임)", "motion_prompt": "영상 움직임"}
+
+
+def needs_translate(s):
+    """사람이 한국어로 고친 프롬프트가 있는지."""
+    return any(HANGUL.search(s.get(k) or "") for k in TRANSLATE_KINDS)
+
+
+def _translate(s, m, chars):
+    """한국어가 섞인 프롬프트를 영어로 옮긴다. 고친 원문은 <필드>_ko에 남긴다 (화면에 보여 준다)."""
+    names = m.get("story", {}).get("characters") or []
+    cast_text = ", ".join(f"{names[k - 1]} ({chars[k - 1][1]})" for k in s.get("cast", []) if k <= len(names) and k <= len(chars))
+    for k, kind in TRANSLATE_KINDS.items():
+        if not HANGUL.search(s.get(k) or ""):
+            continue
+        schema = {"type": "object", "properties": {"prompt": {"type": "string"}}, "required": ["prompt"]}
+        out = ""
+        for _ in range(PLAN_TRIES):
+            out = _ask(TRANSLATE_PROMPT.format(kind=kind, text=s[k], cast=cast_text or "-"), schema, 4096).get("prompt", "").strip()
+            if out and not HANGUL.search(out):
+                break
+        if not out:
+            print(f"씬 {s['id'] + 1}: 고친 {kind} 프롬프트를 영어로 옮기지 못해 그대로 씁니다", flush=True)
+            continue
+        s[f"{k}_ko"], s[k] = s[k], out
+        print(f"씬 {s['id'] + 1}: 고친 {kind} 프롬프트를 영어로 옮겼습니다: {out}", flush=True)
+        if found := sorted({w.lower() for w in MOUTH.findall(out)}):
+            print(f"씬 {s['id'] + 1}: 고친 프롬프트에 입 동작({', '.join(found)})이 있습니다. 얼굴이 무섭게 바뀔 수 있어요", flush=True)
 
 
 def needs_anchor(s):
@@ -2041,6 +2083,9 @@ def run(proj, until=None):
             return
         step("영상 생성·검수", False, lambda: clips(proj))
         working(proj)
+        if until == "clips":  # 컷별 영상: 합성하지 않고 멈춘다. 씬마다 확인하고 프롬프트를 고쳐 다시 만든 뒤 전체 실행(합성만)
+            print("== 컷별 영상까지 완료. 씬마다 확인하고, 고칠 씬은 프롬프트를 고쳐 저장하세요. 다 되면 전체 실행(합성)", flush=True)
+            return
         step("합성", (proj / "final.mp4").exists(), lambda: compose(proj))
         print("== 완료. 대체 처리된 씬을 확인한 뒤 업로드하세요.", flush=True)
     finally:
@@ -2053,7 +2098,7 @@ def start(proj, until=None):
     if running(proj):
         return
     with open(proj / "run.log", "a") as log:  # 서버 로그는 지우지 않는다. 화면은 마지막 시작 줄부터만 보여준다
-        log.write(RUN_START[until == "keyframes"] + "\n")
+        log.write(RUN_UNTIL[until] + "\n")
         log.flush()
         subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, cwd=ROOT)
 
@@ -2083,7 +2128,8 @@ def stop(proj):
 
 
 PLAN_FIELDS = ("description", "background", "keyframe_prompt", "keyframe_cast", "motion_prompt", "shot", "location", "cast",
-               "layout", "camera", "positions", "overlay_text", "effect", "transition",
+               "layout", "camera", "positions", "overlay_text", "effect", "transition", "keyframe_prompt_ko",
+               "motion_prompt_ko", "edited",
                "characters", "link")  # 뒤 둘은 예전 형식
 
 
@@ -2156,16 +2202,53 @@ def reset_scene(proj, i, keyframe=False, picked=False):
     - 키프레임이 바뀌면: 이 키프레임을 고쳐 그린 같은 컷의 뒤 씬(키프레임·영상)을 모두 지우고, 이 키프레임에서 끝나는
       앞 씬 영상도 지운다 (FLF).
     다음 컷부터는 자기 키프레임에서 시작하므로 그대로 둔다."""
-    scenes = _load(proj / "manifest.json")["scenes"]
-    s, changed = scenes[i], keyframe or picked
-    _clear(proj, i, keep_kf=not keyframe)
-    if changed and anchored(proj, s, scenes):
-        _clear(proj, i - 1)  # 앞 씬 영상은 이 키프레임에서 끝난다
-    for t in scenes[i + 1:]:
-        if is_shot(t) or (not changed and anchored(proj, t, scenes)):
-            break
-        shutil.rmtree(scene_dir(proj, t["id"]), ignore_errors=True)
+    for t in redo_targets(proj, i, keyframe or picked):
+        if t == i:
+            _clear(proj, i, keep_kf=not keyframe)
+        elif t < i:
+            _clear(proj, t)  # 앞 씬 영상은 이 키프레임에서 끝난다 (키프레임은 그대로)
+        else:
+            shutil.rmtree(scene_dir(proj, t), ignore_errors=True)
     (proj / "final.mp4").unlink(missing_ok=True)
+
+
+def redo_targets(proj, i, keyframe=False, scenes=None):
+    """씬 i를 다시 만들 때 영상을 함께 다시 만드는 씬 번호 (reset_scene). keyframe: 키프레임도 바뀌는지.
+    영상만: 이 씬 + 같은 컷에서 이 씬 마지막 프레임에서 잇는 뒤 씬(예전 방식). 키프레임까지: 이 키프레임에서 끝나는 앞 씬(FLF) +
+    이 씬 + 이 키프레임을 고쳐 그린 같은 컷의 뒤 씬 전부."""
+    scenes = scenes or _load(proj / "manifest.json")["scenes"]
+    out = [i - 1] if keyframe and anchored(proj, scenes[i], scenes) else []
+    out.append(i)
+    for t in scenes[i + 1:]:
+        if is_shot(t) or (not keyframe and anchored(proj, t, scenes)):
+            break
+        out.append(t["id"])
+    return out
+
+
+def edit_prompts(proj, i, motion=None, keyframe=None):
+    """사람이 고친 프롬프트를 저장하고 그 씬을 다시 만들게 결과를 지운다 (바뀐 것만). 움직임만 바뀌면 이 씬 영상만,
+    키프레임 프롬프트가 바뀌면 키프레임부터 (redo_targets). 한국어가 섞여 있으면 다음 실행의 기획 단계에서 영어로 옮긴다 (_translate).
+    → (키프레임이 바뀌었는지, 다시 만드는 씬 번호 목록). 바뀐 것이 없으면 (False, [])."""
+    m = _load(proj / "manifest.json")
+    s = m["scenes"][i]
+    motion, keyframe = (motion or "").strip(), (keyframe or "").strip()
+    new_mo = bool(motion) and motion != s.get("motion_prompt")
+    new_kf = bool(keyframe) and keyframe != s.get("keyframe_prompt")
+    if not (new_mo or new_kf):
+        return False, []
+    targets = redo_targets(proj, i, new_kf, m["scenes"])
+    if new_mo:
+        s["motion_prompt"] = motion
+        s.pop("motion_prompt_ko", None)
+    if new_kf:
+        s["keyframe_prompt"] = keyframe
+        s.pop("keyframe_prompt_ko", None)
+        s.pop("keyframe_cast", None)  # 영역 분할용 캐릭터별 문장은 새 프롬프트로 다시 받는다 (기획 단계)
+    s["edited"] = time.strftime("%Y-%m-%d %H:%M")
+    _save(proj / "manifest.json", m)
+    reset_scene(proj, i, keyframe=new_kf)
+    return new_kf, targets
 
 
 if __name__ == "__main__":
