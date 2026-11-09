@@ -864,6 +864,54 @@ assert a[a.index("-map", a.index("[out]")) + 1] == "7:a"  # 클립 3 + 그래픽
 assert not (d / "fx/old_123.mov").exists() and (d / "final.mp4").exists()
 assert Image.open(d / fx_in[-1]).height == round(p.OUT_H * p.LOGO_H)
 
+# 3D 기준 그림 (프로젝트): 고르기 전에는 후보만 만들고 기획·키프레임으로 넘어가지 않는다. 고르면 원본은 2d/에 두고 키프레임부터 다시
+d = Path(tempfile.mkdtemp())
+(d / "characters").mkdir()
+for k, color in ((1, "red"), (2, "green")):
+    Image.new("RGB", (16, 16), color).save(d / f"characters/{k}.png")
+    (d / f"characters/{k}.txt").write_text("캐릭터")
+for f in ("vocals.wav", "align.json", "lyrics.ass"):
+    (d / f).write_text("{}")
+p._save(d / "manifest.json", {"scenes": []})
+made, real = [], (p.comfy, p.comfy_free, p.comfy_has, p.plan)
+p.comfy = lambda wf, img, out, **v: (made.append((wf, out.name)), Image.new("RGB", (8, 8), "blue").save(out))
+p.comfy_free, p.comfy_has = lambda: None, lambda *a: True
+p.plan = lambda proj: (_ for _ in ()).throw(AssertionError("기준 그림 전에 기획"))
+p.run(d)
+assert [n for _, n in made] == [f"{k}_{i}_{m}.png" for k in (1, 2) for i, m in enumerate(["klein", "klein", "qwen", "qwen"])]
+assert not p.bases_ready(d) and len(p.base_candidates(d, 1)) == 4
+p.scene_dir(d, 0).mkdir(parents=True)
+(d / "final.mp4").write_text("x")
+p.pick_base(d, 1, "1_2_qwen.png")
+assert p.char_3d(d, 1) and Image.open(d / "characters/1.png").getpixel((0, 0)) == (0, 0, 255)
+assert Image.open(p.char_2d(d, 1)).getpixel((0, 0)) == (255, 0, 0)  # 원본은 2d/에
+assert not (d / "scenes").exists() and not (d / "final.mp4").exists() and list(d.glob("final_이전_*.mp4"))
+assert [k for k, _ in enumerate(p.characters(d), 1)] == [1, 2]  # 2d/·base/ 폴더 그림은 캐릭터로 세지 않는다
+p.pick_base(d, 2)  # 이미 3D 그림: 원본 그대로
+assert p.bases_ready(d) and Image.open(d / "characters/2.png").getpixel((0, 0)) == (0, 128, 0)
+p.unpick_base(d, 1)  # 다시 고르기: 원본으로 되돌린다 (후보는 남는다)
+assert not p.char_3d(d, 1) and Image.open(d / "characters/1.png").getpixel((0, 0)) == (255, 0, 0) and p.base_candidates(d, 1)
+p.redo_bases(d, 1)
+assert not p.base_candidates(d, 1)
+buf = __import__("io").BytesIO()
+Image.new("RGB", (8, 8), "yellow").save(buf, "PNG")
+p.pick_base(d, 1, None, buf.getvalue())  # 직접 올린 3D 그림
+assert Image.open(d / "characters/1.png").getpixel((0, 0)) == (255, 255, 0) and p.bases_ready(d)
+# 저장소에서 기준 그림을 고른 캐릭터는 그 그림을 그대로 쓴다 (3D 전에 만든 프로젝트도)
+real_lib, p.LIBRARY = p.LIBRARY, d / "lib"
+(p.LIBRARY / "pup").mkdir(parents=True)
+Image.new("RGB", (8, 8), "purple").save(p.LIBRARY / "pup/base.png")
+p.unpick_base(d, 2)
+(d / "characters/2.name").write_text("pup")
+made.clear()
+p.char_bases(d)
+assert not made and p.char_3d(d, 2) and Image.open(d / "characters/2.png").getpixel((0, 0)) == (128, 0, 128)
+p.LIBRARY = real_lib
+p.comfy, p.comfy_free, p.comfy_has, p.plan = real
+# 3D 화풍: 기획 지시·키프레임·영역 프롬프트가 같은 3D 문장을 쓴다
+assert "3D animated movie" in p.STYLE and p.STYLE in p.KEYFRAME_FIELD and "2D" not in p.KEYFRAME_FIELD
+assert "3D 애니메이션" in p.STORY_PROMPT and p.STYLE in p.region_bg_text({"background": "a farm"}) and p.STYLE in p.BASE_PROMPT
+
 # 실행 잠금: 누가 쥐고 있으면 실행 중이고 두 번째 잠금은 실패, 놓으면 실행 중 아님
 d = Path(tempfile.mkdtemp())
 assert not p.running(d)

@@ -1,5 +1,7 @@
 """캐릭터 화면: 캐릭터 저장소의 캐릭터마다 학습 이미지를 만들고, 고치고, Kaggle에서 학습시킨다 (app.py의 '캐릭터' 화면)."""
 
+from functools import partial
+
 import streamlit as st
 
 import library as lib
@@ -15,12 +17,37 @@ LORA_STATE = {"uploading": "Kaggle에 올리는 중", "queued": "Kaggle에서 GP
 
 
 def label(name):
-    """캐릭터 이름 옆 표시: 🔴 기준 미달 이미지 있음, ⏳ 학습 중, ✅ 학습 완료."""
+    """캐릭터 이름 옆 표시: 🔴 기준 미달 이미지 있음, ⏳ 학습 중, ✅ 학습 완료, (2D 학습) 예전 2D로 학습해 쓰지 않는 LoRA."""
     if name == NEW_CHAR:
         return name
     state = lib.lora(name).get("state")
     return name + (" 🔴" if lib.low_count(name) else "") + (
-        " ✅" if state == "done" else " ⏳" if state in ("uploading", "queued", "running") else "")
+        " (2D 학습)" if lib.lora_2d(name) else " ✅" if state == "done" else " ⏳" if state in ("uploading", "queued", "running")
+        else "")
+
+
+def base_grid(key, cands, on_pick, disabled, original=None):
+    """3D 기준 그림 후보를 한 줄에 4장씩 (original이 있으면 맨 앞에 원본). '이 그림으로'를 누르면 on_pick(후보 파일 이름)."""
+    tiles = ([None] if original else []) + list(cands)
+    for row in range(0, len(tiles), 4):
+        for col, f in zip(st.columns(4), tiles[row:row + 4]):
+            if f is None:
+                col.image(str(original), caption="원본")
+                continue
+            model = f.stem.rsplit("_", 1)[-1]
+            col.image(str(f), caption=f"후보 · {p.KF_MODEL_NAMES.get(model, model)}")
+            col.button("이 그림으로", key=f"{key}_{f.name}", on_click=on_pick, args=(f.name,), disabled=disabled,
+                       width="stretch")
+
+
+def base_upload(key, on_upload, disabled):
+    """직접 만든 3D 그림을 기준 그림으로 올린다 (on_upload(바이트))."""
+    v = st.session_state.setdefault(f"{key}_v", 0)  # 올린 뒤 칸을 비우려고 키를 바꾼다
+    up = st.file_uploader("직접 만든 3D 그림 올리기", type=["png", "jpg", "jpeg", "webp"], key=f"{key}_{v}", disabled=disabled)
+    if up and st.button("이 그림을 기준으로", key=f"{key}_set", disabled=disabled):
+        on_upload(up.getvalue())
+        st.session_state[f"{key}_v"] = v + 1
+        st.rerun()
 
 
 def new_character_form():
@@ -78,7 +105,10 @@ def render():
     if state:
         text = f"**학습:** {LORA_STATE.get(state, state)}" + (f" · {info['updated']}" if info.get("updated") else "")
         right.markdown(text + (f" · [Kaggle에서 보기]({info['url']})" if info.get("url") else ""))
-        if state == "done":
+        if lib.lora_2d(name):
+            right.warning("예전 2D 학습 이미지로 학습한 LoRA라 3D 영상에는 쓰지 않습니다. 아래에서 3D 기준 그림을 고르고 "
+                          "학습 이미지를 다시 만든 뒤 다시 학습하세요.")
+        elif state == "done":
             right.success(f"이 캐릭터가 나오는 컷의 키프레임에 자동으로 적용됩니다 (`{info['file']}`, 트리거 단어 `{info['trigger']}`)")
         elif state == "error":
             right.error(info.get("message", ""))
@@ -88,12 +118,15 @@ def render():
         elif not running:  # 상태를 확인하던 프로세스가 끝났다 (서버 재시작 등). Kaggle 학습은 계속되고 있을 수 있다
             right.button("상태 다시 확인", on_click=lib.start, args=(name, "train"))
 
+    base_section(name, running)
+
     low = sum(i["state"] == "low" for i in imgs)
     missing = sum(i["state"] == "missing" for i in imgs)
     a, b, c, _ = st.columns([1, 1, 1, 2])
-    a.button("학습 이미지 생성", width="stretch", disabled=running or not missing, on_click=lib.start, args=(name, "images"),
-             help=f"원본 한 장으로 {len(imgs)}장(각도·표정·동작)을 만듭니다. 유사도 {lib.SIM_MIN} 미만이면 최대 "
-                  f"{lib.RETRIES}번 다시 만듭니다 (약 10~30분)")
+    a.button("학습 이미지 생성", width="stretch", disabled=running or not missing or not lib.base(name), on_click=lib.start,
+             args=(name, "images"),
+             help=f"3D 기준 그림 한 장으로 {len(imgs)}장(각도·표정·동작)을 만듭니다. 유사도 {lib.SIM_MIN} 미만이면 최대 "
+                  f"{lib.RETRIES}번 다시 만듭니다 (약 10~30분). 3D 기준 그림을 먼저 고르세요")
     b.button("다시 학습" if state == "done" else "학습 시작", type="primary", width="stretch",
              disabled=running or bool(missing) or not lib.kaggle_ready(), on_click=lib.start, args=(name, "train"),
              help="학습 이미지를 Kaggle에 올려 무료 GPU에서 학습합니다 (몇 시간). 브라우저를 닫아도 계속됩니다")
@@ -115,7 +148,7 @@ def render():
     for row in range(0, len(tiles), 4):
         for col, it in zip(st.columns(4), tiles[row:row + 4]):
             if it is None:
-                col.image(str(orig if orig.exists() else d / "image.png"), caption="00 원본")
+                col.image(str(orig if orig.exists() else lib.base(name) or d / "image.png"), caption="00 3D 기준 그림")
                 continue
             if it["state"] == "missing":
                 col.caption(f"{it['no']} {it['name']}: "
@@ -137,6 +170,33 @@ def render():
         samples = sorted((d / "samples").glob("*"))[-3:]
         for col, f in zip(st.columns(3), samples):
             col.image(str(f))
+
+
+def base_section(name, running):
+    """3D 기준 그림: 원본으로 후보(klein·Qwen)를 만들어 하나를 고른다. 학습 이미지와 프로젝트의 캐릭터 그림이 모두 이 그림을 쓴다."""
+    d, b, cands = lib.char_dir(name), lib.base(name), lib.base_candidates(name)
+    pick = partial(lib.set_base, name)
+    st.subheader("3D 기준 그림" + ("" if b else " (먼저 고르세요)"))
+    st.caption("영상은 모두 3D 애니메이션 영화풍입니다. 원본을 3D로 옮긴 정면 그림 하나를 고르면, 그 그림으로 학습 이미지를 만들고 "
+               "영상의 모든 컷이 그 그림을 참조합니다. 원본 그대로 14장을 3D로 그리면 장마다 털·재질이 달라져 LoRA가 흔들립니다.")
+    if b:
+        x, y, _ = st.columns([1, 1, 2])
+        x.image(str(d / "image.png"), caption="원본")
+        y.image(str(b), caption="3D 기준 그림")
+        with st.expander("기준 그림 바꾸기"):
+            st.warning("바꾸면 학습 이미지를 지우고 다시 만들어야 하고, LoRA도 다시 학습해야 합니다. "
+                       "이 캐릭터를 쓰는 기존 프로젝트는 그 프로젝트 화면에서 다시 고릅니다.")
+            base_grid(f"libbase_{name}", cands, pick, running)
+            st.button("후보 다시 만들기", key=f"libbase_redo_{name}", on_click=lib.start, args=(name, "base"), disabled=running)
+            base_upload(f"libbase_up_{name}", partial(lib.set_base, name, None), running)
+        return
+    if cands:
+        base_grid(f"libbase_{name}", cands, pick, running, original=d / "image.png")
+    else:
+        st.image(str(d / "image.png"), width=200, caption="원본")
+    st.button("후보 다시 만들기" if cands else f"3D 후보 {p.BASE_CANDS}장 만들기", key=f"libbase_make_{name}", type="primary",
+              on_click=lib.start, args=(name, "base"), disabled=running, help="klein 2장 + Qwen 2장 (몇 분)")
+    base_upload(f"libbase_up_{name}", partial(lib.set_base, name, None), running)
 
 
 def status(name, running):

@@ -1,4 +1,4 @@
-"""음원·가사·캐릭터 이미지로 어린이 노래 2D 애니메이션을 만드는 화면.
+"""음원·가사·캐릭터 이미지로 어린이 노래 3D 애니메이션을 만드는 화면.
 
 실행: streamlit run app.py
 작업은 pipeline.start()로 별도 프로세스에서 돌아서, 브라우저를 닫아도 계속된다.
@@ -6,6 +6,7 @@
 
 import re
 import shutil
+from functools import partial
 from pathlib import Path
 
 import httpx
@@ -90,7 +91,7 @@ def char_slot(key, slot=None, old_desc=""):
         desc = st.text_input("설명", key=f"{key}_desc_photo", placeholder="노란 병아리, 빨간 모자, 동그란 몸")
         return {**empty, "img": img, "photo": True, "desc": desc.strip()}
     keep = choice == cur
-    st.image(slot["old"] if keep else str(lib.char_dir(choice) / "image.png"))
+    st.image(slot["old"] if keep else str(lib.base(choice) or lib.char_dir(choice) / "image.png"))
     desc = st.text_input("설명", old_desc if keep else lib.meta(choice)["desc"], key=f"{key}_desc_{choice}")
     return {**empty, "old": slot["old"] if keep else None, "lib": None if choice == KEEP else choice, "desc": desc.strip()}
 
@@ -114,14 +115,31 @@ def slots_error(slots):
 
 def save_slots(proj, slots):
     """프로젝트 캐릭터 폴더를 1번부터 다시 쓴다. 저장소 캐릭터는 이름으로 연결한다 (키프레임에 그 캐릭터의 LoRA가 걸린다).
-    사진으로 추가한 캐릭터는 이름 파일 없이 사진·설명만 둔다 (학습 없이 참조 사진으로 그린다)."""
-    # 기존 사진은 폴더를 지우기 전에 메모리로 읽어 둔다. 휴대폰 사진은 회전 정보대로 세운다
-    imgs = [ImageOps.exif_transpose(Image.open(c["old"] or c["img"] or lib.char_dir(c["lib"]) / "image.png")).copy()
-            for c in slots]
+    사진으로 추가한 캐릭터는 이름 파일 없이 사진·설명만 둔다 (학습 없이 참조 사진으로 그린다).
+    3D 기준 그림이 있으면(저장소에서 골랐거나 이 프로젝트에서 골랐으면) 그 그림을 캐릭터 그림으로, 원본은 2d/에 둔다."""
+    def load(path):  # 기존 사진은 폴더를 지우기 전에 메모리로 읽어 둔다. 휴대폰 사진은 회전 정보대로 세운다
+        return ImageOps.exif_transpose(Image.open(path)).copy()
+
+    imgs, origs = [], []
+    for c in slots:
+        if c["old"]:
+            orig = Path(c["old"]).parent / "2d" / Path(c["old"]).name
+            imgs.append(load(c["old"]))
+            origs.append(load(orig) if orig.exists() else None)
+        elif c["img"]:
+            imgs.append(load(c["img"]))
+            origs.append(None)
+        else:
+            b = lib.base(c["lib"])
+            imgs.append(load(b or lib.char_dir(c["lib"]) / "image.png"))
+            origs.append(load(lib.char_dir(c["lib"]) / "image.png") if b else None)
     shutil.rmtree(proj / "characters", ignore_errors=True)
     (proj / "characters").mkdir(parents=True)
-    for k, (im, c) in enumerate(zip(imgs, slots), 1):
+    for k, (im, orig, c) in enumerate(zip(imgs, origs, slots), 1):
         im.save(proj / "characters" / f"{k}.png")
+        if orig is not None:
+            (proj / "characters" / "2d").mkdir(exist_ok=True)
+            orig.save(p.char_2d(proj, k))
         (proj / "characters" / f"{k}.txt").write_text(c["desc"])
         if c["lib"]:
             (proj / "characters" / f"{k}.name").write_text(c["lib"])
@@ -205,7 +223,8 @@ with st.sidebar:
                             if not new or new in lib.names():
                                 st.error("비었거나 이미 있는 이름입니다.")
                             else:
-                                lib.create(new, img, desc)
+                                three = p.char_3d(proj, k)  # 3D 기준 그림을 골랐으면 원본과 기준 그림을 함께 넣는다
+                                lib.create(new, p.char_2d(proj, k) if three else img, desc, base=img if three else None)
                                 (proj / "characters" / f"{k}.name").write_text(new)
                                 st.rerun()
             if st.button("수정", width="stretch", disabled=p.running(proj), help="실행 중에는 수정할 수 없습니다"):
@@ -358,6 +377,36 @@ final = proj / "final.mp4"
 m = p._load(proj / "manifest.json")
 scenes = m["scenes"] if m else []
 fallbacks = [s["id"] + 1 for s in scenes if (p._load(p.scene_dir(proj, s["id"]) / "qa.json") or {}).get("fallback")]
+
+# 캐릭터 3D 기준 그림: 영상은 모두 3D다. 캐릭터마다 하나를 골라야 기획·키프레임으로 넘어간다 (pipeline.run)
+proj_chars = p.characters(proj)
+need = [k for k in range(1, len(proj_chars) + 1) if not p.char_3d(proj, k)]
+if proj_chars:
+    with st.expander("캐릭터 3D 기준 그림" + (f" (고를 캐릭터 {len(need)}명)" if need else ""), expanded=bool(need)):
+        st.caption("영상은 모두 3D 애니메이션 영화풍입니다. 캐릭터마다 3D 기준 그림 하나를 고르면 모든 컷이 그 그림을 참조합니다 "
+                   "(컷마다 따로 3D로 옮기면 털·재질이 컷마다 달라진다). 저장소에서 기준 그림을 고른 캐릭터는 그 그림을 그대로 씁니다. "
+                   "고르거나 바꾸면 키프레임부터 다시 만듭니다.")
+        dis = running or editing
+        for k, (img, desc) in enumerate(proj_chars, 1):
+            with st.container(border=True):
+                st.markdown(f"**캐릭터 {k}** · {desc}")
+                if p.char_3d(proj, k):
+                    a, b, _ = st.columns([1, 1, 2])
+                    a.image(str(p.char_2d(proj, k)), caption="원본")
+                    b.image(str(img), caption="3D 기준 그림")
+                    st.button("다시 고르기", key=f"unbase_{project}_{k}", on_click=p.unpick_base, args=(proj, k), disabled=dis)
+                    continue
+                cands = p.base_candidates(proj, k)
+                if cands:
+                    characters_page.base_grid(f"base_{project}_{k}", cands, partial(p.pick_base, proj, k), dis, original=img)
+                    st.button("후보 다시 만들기", key=f"rebase_{project}_{k}", on_click=p.redo_bases, args=(proj, k),
+                              disabled=dis, help="후보를 지웁니다. 다음 실행에서 새로 만듭니다")
+                else:
+                    st.image(str(img), width=200, caption="원본")
+                    st.caption(f"**키프레임까지 실행**을 누르면 3D 후보 {p.BASE_CANDS}장(klein·Qwen)을 만들고 멈춥니다. 여기서 고른 뒤 다시 실행하세요.")
+                st.button("원본 그대로 쓰기 (이미 3D 그림일 때)", key=f"keepbase_{project}_{k}", on_click=p.pick_base,
+                          args=(proj, k), disabled=dis)
+                characters_page.base_upload(f"upbase_{project}_{k}", partial(p.pick_base, proj, k, None), dis)
 
 has_brand = [n for k, n in (("title", "타이틀"), ("logo", "로고")) if p.brand(proj, k)]
 with st.expander("타이틀·채널 로고" + (f" ({', '.join(has_brand)})" if has_brand else "")):

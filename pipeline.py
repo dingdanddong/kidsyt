@@ -1,4 +1,4 @@
-"""어린이 노래 2D 애니메이션 파이프라인.
+"""어린이 노래 3D 애니메이션 파이프라인.
 
 보컬 분리(Demucs) → 가사 정렬(WhisperX) → 씬 분할 → 기획(Ollama: 곡 전체 콘티 → 씬별 프롬프트)
 → 키프레임(ComfyUI, 새 컷마다, 둘 이상이면 캐릭터별 영역 분할) → 영상 생성(ComfyUI I2V + 참조 패널, 뼈대 영상 씬은 Wan Animate 2,
@@ -31,7 +31,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 import ollama
-from PIL import Image
+from PIL import Image, ImageOps
 
 import overlays
 ROOT = Path(__file__).parent
@@ -69,6 +69,11 @@ OUT_W, OUT_H = 1920, 1080  # 최종 영상
 FPS = 24
 FRAME_STEP = 4  # 영상 모델의 프레임 수 규칙: Wan 4n+1 (LTX로 바꾸면 8n+1)
 SCENE_MIN, SCENE_MAX = 3.0, 5.0
+# 화풍: 영상은 모두 3D 애니메이션 영화풍이다. 키프레임·영역·Animate 프롬프트, 기획 지시, 3D 기준 그림·학습 이미지가 이 문장을 쓴다.
+# STYLE_ID는 학습 이미지·LoRA·프로젝트 캐릭터 그림이 어느 화풍으로 만들어졌는지 적는 표시다 (예전 2D로 만든 것은 다시 만든다)
+STYLE = ("3D animated movie style, soft rounded shapes, smooth detailed materials, soft cinematic lighting with gentle shadows, "
+         "children's animation.")
+STYLE_ID = "3d"
 SEEDS = 3  # 씬당 후보 수
 # 한 컷에서 앞 씬의 마지막 프레임으로 이어 붙이는 최대 씬 수. 넘으면 새 키프레임으로 다시 시작해 변형이 쌓이지 않게 한다.
 # 3이었을 때 입·눈이 뭉개진 마지막 프레임을 다음 씬이 물려받아 얼굴이 점점 무섭게 바뀌어서 2로 줄였다. 그래도 쌓이면 1(씬마다 새 키프레임)
@@ -354,7 +359,7 @@ STORY_SCHEMA = {
     "required": ["characters", "locations", "scenes"],
 }
 
-STORY_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 노래 한 곡을 {total}개의 짧은 씬(3~5초)으로 나눴다. 곡 전체의 콘티를 짠다.
+STORY_PROMPT = """너는 유아용 동요 3D 애니메이션 연출가다. 노래 한 곡을 {total}개의 짧은 씬(3~5초)으로 나눴다. 곡 전체의 콘티를 짠다.
 
 시나리오 (어떤 내용의 영상인지)
 {scenario}
@@ -391,7 +396,7 @@ STORY_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 노�
 - 아이에게 무섭거나 위험한 장면은 넣지 않는다.
 - 캐릭터 설명에 있는 배경 표현(흰 배경, 배경 없음 등)은 원본 사진에 대한 설명일 뿐이니 무시한다."""
 
-SCENE_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 곡 전체 콘티는 정해졌고, 지금은 그중 한 씬의 영상 프롬프트를 쓴다.
+SCENE_PROMPT = """너는 유아용 동요 3D 애니메이션 연출가다. 곡 전체 콘티는 정해졌고, 지금은 그중 한 씬의 영상 프롬프트를 쓴다.
 
 시나리오
 {scenario}
@@ -420,8 +425,8 @@ SCENE_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 곡 �
 - 동작은 캐릭터 몸에 있는 부위로만 한다. 병아리처럼 팔·손이 없는 캐릭터에게 "arms", "hands"를 쓰면
   영상 모델이 사람 팔을 새로 그려 캐릭터가 바뀐다. 날개를 파닥이기, 깡충 뛰기, 고개 끄덕이기처럼 쓴다."""
 
-KEYFRAME_FIELD = """- keyframe_prompt: 이 컷 첫 장면 이미지 프롬프트, 영어. 등장 캐릭터가 배경 속에 함께 있는 모습,
-  캐릭터의 동작·표정, 구도. 2D cartoon, flat colors, children's animation style."""
+KEYFRAME_FIELD = f"""- keyframe_prompt: 이 컷 첫 장면 이미지 프롬프트, 영어. 등장 캐릭터가 배경 속에 함께 있는 모습,
+  캐릭터의 동작·표정, 구도. {STYLE}"""
 DETAIL_FIELD = """  카메라가 extreme close-up이다: {name}의 어느 부위(예: 이빨, 발톱, 등판, 꼬리)를 화면 가득 크게 보여 주는지
   첫 문장에 쓴다 (예: An extreme close-up of {name}'s big round teeth). 몸 전체나 다른 캐릭터는 그리지 않는다."""
 ANCHOR_FIELD = """- keyframe_prompt: 이 씬이 시작할 때의 장면 이미지 프롬프트, 영어. 앞 씬 움직임이 끝난 뒤의 모습이다
@@ -453,7 +458,8 @@ def char_lora(proj, k):
     """캐릭터 k가 학습을 마친 저장소 캐릭터면 (LoRA 파일 이름, 트리거 단어), 아니면 None."""
     name = char_name(proj, k)
     info = _load(LIBRARY / name / "lora.json") if name else None
-    return (info["file"], info["trigger"]) if info and info.get("state") == "done" else None
+    # 예전 2D 학습 이미지로 학습한 LoRA는 3D 프롬프트와 부딪혀 쓰지 않는다 (캐릭터 화면에서 3D로 다시 학습)
+    return (info["file"], info["trigger"]) if info and info.get("state") == "done" and info.get("style") == STYLE_ID else None
 
 
 def is_shot(s):
@@ -710,7 +716,7 @@ FX_SCHEMA = {
     "required": ["scenes"],
 }
 
-FX_PROMPT = """너는 유아용 동요 2D 애니메이션 편집자다. 콘티가 정해졌고, 영상 위에 얹을 큰 글자·효과와 컷 전환을 정한다.
+FX_PROMPT = """너는 유아용 동요 3D 애니메이션 편집자다. 콘티가 정해졌고, 영상 위에 얹을 큰 글자·효과와 컷 전환을 정한다.
 
 시나리오
 {scenario}
@@ -1132,7 +1138,107 @@ SPEECH = re.compile(r",?\s*\b(?:say|says|saying|shout|shouts|shouting|sing|sings
 NO_TEXT = "No text, letters or speech bubbles anywhere in the image."
 
 
-STYLE = "2D cartoon, flat colors, children's animation style."
+# ── 5-0. 캐릭터 3D 기준 그림 ─────────────────────────────────────
+# 2D 원본을 컷마다 따로 3D로 옮기면 털·재질·입체감이 컷마다 달라진다. 그래서 캐릭터마다 3D 기준 그림(정면 전신) 하나를
+# 사람이 후보 중에서 골라 두고, 키프레임 참조·참조 패널·검수·학습 이미지가 모두 그 그림을 쓴다.
+# 프로젝트: characters/<k>.png가 기준 그림, 원본 2D는 characters/2d/<k>.png, 후보는 characters/base/<k>_<n>_<모델>.png.
+# 저장소 캐릭터는 저장소에서 고른 기준 그림(library/<이름>/base.png)을 그대로 가져온다.
+BASE_CANDS = 4  # 후보 수: 반은 klein, 반은 Qwen-Image-Edit (Qwen이 없으면 모두 klein)
+BASE_W, BASE_H = 1024, 1024
+BASE_PROMPT = ("Turn the character in the reference image into a 3D animated movie character. Keep its design exactly the same: "
+               "body shape, proportions (head, body and leg size), colors, patterns and every item it wears. Do not add anything "
+               f"it does not have (no new clothes, accessories or body parts). {STYLE} Front view, standing still, calm "
+               "expression, full body, centered. Plain pure white background, no floor and no shadow on the ground. "
+               "Only this one character.")
+
+
+def make_bases(src, out_dir, prefix, n=BASE_CANDS):
+    """2D 그림 한 장 → 3D 기준 그림 후보 n장 (<prefix>_<번호>_<모델>.png). 반은 klein, 반은 Qwen (어느 쪽이 잘 옮기는지
+    모델마다 다르다). 이미 있는 후보는 건너뛴다."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    qwen = (WORKFLOWS / KF_WORKFLOWS["qwen"]).exists() and comfy_has("TextEncodeQwenImageEditPlus")
+    models = ["klein"] * (n // 2) + ["qwen" if qwen else "klein"] * (n - n // 2)
+    ref, loaded, out = _on_white(src), None, []
+    for i, model in enumerate(models):
+        f = out_dir / f"{prefix}_{i}_{model}.png"
+        if not f.exists():
+            if loaded and loaded != model:
+                comfy_free()  # 두 이미지 모델을 한꺼번에 올리지 않는다
+            loaded = model
+            comfy(KF_WORKFLOWS[model], ref, f, prompt=BASE_PROMPT, seed=random.randrange(2**31), width=BASE_W, height=BASE_H)
+        out.append(f)
+    return out
+
+
+def char_2d(proj, k):
+    """캐릭터 k의 원본 2D 그림 (3D 기준 그림을 고르면 여기로 옮겨 둔다)."""
+    return proj / "characters" / "2d" / f"{k}.png"
+
+
+def char_3d(proj, k):
+    """캐릭터 k의 3D 기준 그림을 골랐는지."""
+    return char_2d(proj, k).exists()
+
+
+def base_candidates(proj, k):
+    return sorted((proj / "characters" / "base").glob(f"{k}_*.png"))
+
+
+def bases_ready(proj):
+    return all(char_3d(proj, k) for k in range(1, len(characters(proj)) + 1))
+
+
+def _set_base(proj, k, img):
+    """캐릭터 k의 그림을 3D 기준 그림 img로 바꾼다. 처음이면 지금 그림을 원본(2d/)으로 옮겨 둔다.
+    참조 그림이 바뀌었으니 키프레임부터 다시 만든다 (이전 완성 영상은 final_이전_<시각>.mp4로 남는다)."""
+    d = proj / "characters"
+    if not char_3d(proj, k):
+        char_2d(proj, k).parent.mkdir(exist_ok=True)
+        shutil.copy(d / f"{k}.png", char_2d(proj, k))
+    img.save(d / f"{k}.png")
+    reset_keyframes(proj)
+
+
+def pick_base(proj, k, cand=None, data=None):
+    """후보(cand: 파일 이름)나 직접 올린 그림(data)을 캐릭터 k의 3D 기준 그림으로. 둘 다 없으면 지금 그림 그대로
+    (이미 3D 그림을 올린 경우)."""
+    src = (proj / "characters" / "base" / cand if cand else BytesIO(data) if data is not None
+           else proj / "characters" / f"{k}.png")
+    _set_base(proj, k, ImageOps.exif_transpose(Image.open(src)).copy())
+
+
+def unpick_base(proj, k):
+    """3D 기준 그림을 다시 고른다: 원본 2D 그림으로 되돌린다 (후보는 남는다). 키프레임부터 다시 만든다."""
+    if char_3d(proj, k):
+        shutil.move(char_2d(proj, k), proj / "characters" / f"{k}.png")
+        reset_keyframes(proj)
+
+
+def redo_bases(proj, k):
+    """캐릭터 k의 후보를 지운다. 다음 실행에서 새로 만든다."""
+    for f in base_candidates(proj, k):
+        f.unlink()
+
+
+def sync_bases(proj):
+    """저장소 캐릭터가 저장소에서 3D 기준 그림을 골라 두었으면 그 그림을 쓴다 (3D 전에 만든 프로젝트도)."""
+    for k in range(1, len(characters(proj)) + 1):
+        name = char_name(proj, k)
+        if name and not char_3d(proj, k) and (LIBRARY / name / "base.png").exists():
+            _set_base(proj, k, Image.open(LIBRARY / name / "base.png").copy())
+
+
+def char_bases(proj):
+    """3D 기준 그림이 없는 캐릭터마다 후보를 만든다 (저장소에서 고른 그림이 있으면 그것을 쓴다).
+    사람이 화면에서 고를 때까지 기획·키프레임으로 넘어가지 않는다 (run)."""
+    sync_bases(proj)
+    try:
+        for k in range(1, len(characters(proj)) + 1):
+            if not char_3d(proj, k) and not base_candidates(proj, k):
+                make_bases(proj / "characters" / f"{k}.png", proj / "characters" / "base", str(k))
+                print(f"캐릭터 {k}: 3D 기준 그림 후보 {BASE_CANDS}장", flush=True)
+    finally:
+        comfy_free()
 
 
 def _clean_kf(text, bg):
@@ -1924,6 +2030,10 @@ def run(proj, until=None):
     step("자막", (proj / "lyrics.ass").exists(), lambda: write_ass(proj))
     step("씬 분할", (proj / "manifest.json").exists(), lambda: split_scenes(proj))
     try:
+        step("캐릭터 3D 기준 그림", bases_ready(proj), lambda: char_bases(proj))
+        if not bases_ready(proj):
+            print("== 캐릭터 3D 기준 그림 후보를 만들었습니다. 화면에서 캐릭터마다 고른 뒤 다시 실행하세요", flush=True)
+            return
         step("기획", False, lambda: plan(proj))
         step("키프레임", False, lambda: keyframes(proj))
         if until == "keyframes":

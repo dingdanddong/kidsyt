@@ -52,13 +52,42 @@ def fake_score(f):
 
 
 p.comfy, p.comfy_free = fake_comfy, lambda: None
+
+# 3D 기준 그림: 고르기 전에는 학습 이미지를 만들지 않는다. 후보는 klein 반 + Qwen 반 (Qwen 노드가 없으면 모두 klein)
+try:
+    lib.make_images("뽀삐", score=fake_score)
+    raise AssertionError("기준 그림 없이 만들었다")
+except RuntimeError:
+    pass
+used, real_has = [], p.comfy_has
+p.comfy = lambda workflow, image, out, **v: (used.append((workflow, out.name, v["prompt"])), Image.new("RGB", (8, 8), "blue").save(out))
+p.comfy_has = lambda *a: True
+with contextlib.redirect_stdout(io.StringIO()):
+    lib.make_base("뽀삐")
+assert [n for _, n, _ in used] == ["c_0_klein.png", "c_1_klein.png", "c_2_qwen.png", "c_3_qwen.png"]
+assert [w for w, _, _ in used] == ["keyframe.json"] * 2 + ["keyframe_qwen.json"] * 2 and p.STYLE in used[0][2]
+p.comfy_has = lambda *a: False
+used.clear()
+with contextlib.redirect_stdout(io.StringIO()):
+    lib.make_base("뽀삐")  # 다시 만들기: 예전 후보는 지운다
+assert [n for _, n, _ in used] == [f"c_{i}_klein.png" for i in range(4)] and len(lib.base_candidates("뽀삐")) == 4
+p.comfy_has, p.comfy = real_has, fake_comfy
+lib.set_base("뽀삐", "c_2_klein.png")
+assert Image.open(lib.base("뽀삐")).getpixel((0, 0)) == (0, 0, 255)
+# 기준 그림을 고른 캐릭터를 프로젝트에 넣으면 기준 그림이 캐릭터 그림, 원본은 2d/에
+proj3 = tmp / "proj3"
+lib.copy_to_project("뽀삐", proj3, 1)
+assert p.char_3d(proj3, 1) and Image.open(proj3 / "characters/1.png").getpixel((0, 0)) == (0, 0, 255)
+assert Image.open(p.char_2d(proj3, 1)).size == (64, 48) and p.bases_ready(proj3)
+
 lib.make_images("뽀삐", score=fake_score)
 n = len(lib.spec()["items"])
 assert n == 14 and len(calls) == 1 + 6 + (n - 2), calls
 assert calls[:3] == ["01_a0.png", "02_a0.png", "02_a1.png"]
 imgs = {i["no"]: i for i in lib.images("뽀삐")}
 assert imgs["01"]["state"] == "ok" and imgs["02"]["state"] == "low" and imgs["02"]["sim"] == 0.75
-assert lib.low_count("뽀삐") == 1 and Image.open(tmp / "library/뽀삐/training/00.png").getpixel((0, 0)) == (255, 255, 255)
+# 00.png는 3D 기준 그림 (2D 원본은 넣지 않는다)
+assert lib.low_count("뽀삐") == 1 and Image.open(tmp / "library/뽀삐/training/00.png").getpixel((0, 0)) == (0, 0, 255)
 lib.make_images("뽀삐", score=fake_score)  # 다 만든 뒤에는 다시 만들지 않는다
 assert len(calls) == 1 + 6 + (n - 2)
 
@@ -158,6 +187,11 @@ info = lib.lora("뽀삐")
 assert info["state"] == "done" and info["file"] == lib.lora_file("뽀삐") and info["url"] == "https://kaggle.com/x"
 assert (p.COMFY_LORAS / lib.lora_file("뽀삐")).read_text() == "lora" and (tmp / "library/뽀삐/samples/s1.jpg").exists()
 assert p.char_lora(proj, 1) == (lib.lora_file("뽀삐"), lib.trigger("뽀삐"))  # 이제 프로젝트 키프레임에 걸린다
+assert info["style"] == p.STYLE_ID and not lib.lora_2d("뽀삐")
+# 예전 2D 학습 이미지로 학습한 LoRA(화풍 표시 없음)는 3D 영상에 걸지 않는다
+p._save(tmp / "library/뽀삐/lora.json", {k: v for k, v in info.items() if k != "style"})
+assert lib.lora_2d("뽀삐") and p.char_lora(proj, 1) is None
+p._save(tmp / "library/뽀삐/lora.json", info)
 
 # 다시 학습: 데이터셋은 새 버전으로 올린다
 api = FakeApi([Status.COMPLETE], dataset_exists=True)
@@ -219,6 +253,21 @@ log.write_text("[" + "\n,".join(json.dumps(e, ensure_ascii=False, separators=(",
 assert lib.log_tail("뽀삐") == want
 log.write_text("\n".join("," + json.dumps(e) for e in entries) + "\n]")  # 앞이 잘린 기록
 assert lib.log_tail("뽀삐") == want
+
+# 예전 2D로 만든 학습 이미지(화풍 표시 없음)는 없는 것으로 보고 다시 만든다. 기준 그림을 바꾸면 학습 이미지를 지운다
+d = lib.train_dir("뽀삐")
+picked = p._load(d / "picked.json")
+picked["04"].pop("style")
+p._save(d / "picked.json", picked)
+assert {i["no"]: i for i in lib.images("뽀삐")}["04"]["state"] == "missing"
+calls.clear()
+lib.make_images("뽀삐", score=fake_score)
+assert calls == ["04_a0.png"]
+buf = io.BytesIO()
+Image.new("RGB", (8, 8), "green").save(buf, "PNG")
+lib.set_base("뽀삐", data=buf.getvalue())
+assert Image.open(lib.base("뽀삐")).getpixel((0, 0)) == (0, 128, 0) and not d.exists()
+assert all(i["state"] == "missing" for i in lib.images("뽀삐"))
 
 # 작업 기록: 마지막 시작 줄부터
 (tmp / "library/뽀삐/job.log").write_text("== 학습 이미지를 만듭니다\nold\n== 학습을 시작합니다\nnew\n")
