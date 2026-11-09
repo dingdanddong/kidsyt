@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 import ollama
 import streamlit as st
-from PIL import Image
+from PIL import Image, ImageOps
 
 import characters_page
 import library as lib
@@ -54,7 +54,9 @@ p.PROJECTS.mkdir(exist_ok=True)
 names = sorted((d.name for d in p.PROJECTS.iterdir() if d.is_dir()), key=lambda n: -(p.PROJECTS / n).stat().st_mtime)
 
 NEW = "＋ 새 프로젝트"
-KEEP = "기존 캐릭터 (저장소에 없음)"  # 캐릭터 저장소가 생기기 전에 만든 프로젝트의 캐릭터를 수정할 때 그대로 두는 선택지
+# 저장소와 연결되지 않은 이 프로젝트의 캐릭터 사진(사진으로 추가했거나 저장소 전에 만든 프로젝트)을 수정할 때 그대로 두는 선택지
+KEEP = "이 프로젝트 사진 그대로 (저장소에 없음)"
+PHOTO = "＋ 사진으로 추가 (이 프로젝트만)"  # 학습 없이 이 프로젝트에서만 쓰는 캐릭터
 
 
 def trained():
@@ -62,27 +64,46 @@ def trained():
 
 
 def char_slot(key, slot=None, old_desc=""):
-    """캐릭터 칸 하나: 학습을 마친 저장소 캐릭터 중에서 고른다 (새 캐릭터는 캐릭터 화면에서 만들고 학습한다).
+    """캐릭터 칸 하나: 학습을 마친 저장소 캐릭터를 고르거나, 이 프로젝트에서만 쓸 캐릭터 사진을 올린다(PHOTO).
+    사진으로 넣은 캐릭터는 저장소에 넣지 않고 학습(LoRA)도 없이 참조 사진만으로 그린다. 여러 영상에 쓸 캐릭터는 캐릭터 화면에서 학습한다.
     slot: 수정할 때 기존 칸 {"old": 프로젝트에 저장된 사진, "lib": 연결된 저장소 캐릭터}, old_desc: 그 칸의 설명.
     기존 캐릭터를 그대로 두면 사진·설명도 그대로 쓴다. 학습 전이거나 저장소에 없는 기존 캐릭터도 목록 맨 앞에 남겨 둔다.
-    → {"old": 그대로 쓰는 기존 사진, "lib": 저장소 캐릭터, "desc": 설명}. 고르지 않은 칸은 old·lib이 None"""
+    → {"old": 그대로 쓰는 기존 사진, "lib": 저장소 캐릭터, "img": 새로 올린 사진, "photo": 사진 칸을 골랐는지, "desc": 설명}"""
     slot = slot or {"old": None, "lib": None}
     cur = slot["lib"] or (KEEP if slot["old"] else None)
     options = trained()
     if cur and cur not in options:
         options.insert(0, cur)
+    options.append(PHOTO)
     choice = st.selectbox("캐릭터", options, index=options.index(cur) if cur else None, key=f"{key}_lib",
-                          placeholder="학습한 캐릭터 고르기", format_func=lambda n: n if n == KEEP else characters_page.label(n))
+                          placeholder="학습한 캐릭터 고르기 또는 사진으로 추가",
+                          format_func=lambda n: n if n in (KEEP, PHOTO) else characters_page.label(n))
+    empty = {"old": None, "lib": None, "img": None, "photo": False, "desc": ""}
     if choice is None:
-        return {"old": None, "lib": None, "desc": ""}
+        return empty
+    if choice == PHOTO:
+        img = st.file_uploader("사진", type=["png", "jpg", "jpeg", "webp"], key=f"{key}_photo",
+                               help="캐릭터 한 명이 크게 나온 사진. 투명 배경 PNG도 된다 (흰 배경에 얹어 쓴다). "
+                                    "저장소에 넣지 않고 학습도 하지 않는다. 나중에 프로젝트 화면에서 저장소에 등록할 수 있다")
+        if img:
+            st.image(img)
+        desc = st.text_input("설명", key=f"{key}_desc_photo", placeholder="노란 병아리, 빨간 모자, 동그란 몸")
+        return {**empty, "img": img, "photo": True, "desc": desc.strip()}
     keep = choice == cur
     st.image(slot["old"] if keep else str(lib.char_dir(choice) / "image.png"))
     desc = st.text_input("설명", old_desc if keep else lib.meta(choice)["desc"], key=f"{key}_desc_{choice}")
-    return {"old": slot["old"] if keep else None, "lib": None if choice == KEEP else choice, "desc": desc.strip()}
+    return {**empty, "old": slot["old"] if keep else None, "lib": None if choice == KEEP else choice, "desc": desc.strip()}
+
+
+def filled(c):
+    """고른 칸인지 (추가만 하고 아무것도 고르지 않은 칸은 무시한다)."""
+    return bool(c["old"] or c["lib"] or c["photo"])
 
 
 def slots_error(slots):
-    """캐릭터 설명이 비었거나 같은 캐릭터를 두 칸에 골랐으면 오류 문구."""
+    """사진 칸에 사진이 없거나, 캐릭터 설명이 비었거나, 같은 캐릭터를 두 칸에 골랐으면 오류 문구."""
+    if any(c["photo"] and not c["img"] for c in slots):
+        return "사진으로 추가한 칸에 사진을 올리세요."
     if not all(c["desc"] for c in slots):
         return "캐릭터 설명을 채우세요."
     picked = [c["lib"] for c in slots if c["lib"]]
@@ -92,9 +113,11 @@ def slots_error(slots):
 
 
 def save_slots(proj, slots):
-    """프로젝트 캐릭터 폴더를 1번부터 다시 쓴다. 저장소 캐릭터는 이름으로 연결한다 (키프레임에 그 캐릭터의 LoRA가 걸린다)."""
-    # 기존 사진은 폴더를 지우기 전에 메모리로 읽어 둔다
-    imgs = [Image.open(c["old"] or lib.char_dir(c["lib"]) / "image.png").copy() for c in slots]
+    """프로젝트 캐릭터 폴더를 1번부터 다시 쓴다. 저장소 캐릭터는 이름으로 연결한다 (키프레임에 그 캐릭터의 LoRA가 걸린다).
+    사진으로 추가한 캐릭터는 이름 파일 없이 사진·설명만 둔다 (학습 없이 참조 사진으로 그린다)."""
+    # 기존 사진은 폴더를 지우기 전에 메모리로 읽어 둔다. 휴대폰 사진은 회전 정보대로 세운다
+    imgs = [ImageOps.exif_transpose(Image.open(c["old"] or c["img"] or lib.char_dir(c["lib"]) / "image.png")).copy()
+            for c in slots]
     shutil.rmtree(proj / "characters", ignore_errors=True)
     (proj / "characters").mkdir(parents=True)
     for k, (im, c) in enumerate(zip(imgs, slots), 1):
@@ -121,8 +144,8 @@ with st.sidebar:
         song = st.file_uploader("음원", type=["mp3", "wav", "m4a", "flac"], key=f"song_{fv}")
         lyrics = st.text_area("가사 (한 줄에 한 소절)", height=200, key=f"lyrics_{fv}")
         chars = []
-        if not trained():
-            st.info("학습을 마친 캐릭터가 없습니다. 위 **캐릭터** 화면에서 캐릭터를 만들고 학습하세요.")
+        st.caption("캐릭터 칸: 학습한 캐릭터를 고르거나, 이 영상에서만 쓸 캐릭터는 **사진으로 추가**를 고른다 (학습 없이 사진만으로 그림). "
+                   "여러 영상에 쓸 캐릭터는 위 **캐릭터** 화면에서 만들고 학습하면 더 잘 지켜진다.")
         for i in range(n_chars):
             with st.container(border=True):
                 st.markdown(f"**캐릭터 {i + 1}**")
@@ -132,7 +155,7 @@ with st.sidebar:
             st.rerun()
         if st.button("만들기", type="primary", width="stretch"):
             name = re.sub(r'[\\/:*?"<>|]', "", name).strip(". ")  # 폴더 이름으로 쓰므로 경로 문자 제거
-            chars = [c for c in chars if c["lib"]]  # 추가만 하고 고르지 않은 칸은 무시
+            chars = [c for c in chars if filled(c)]  # 추가만 하고 고르지 않은 칸은 무시
             if not (name and scenario.strip() and song and lyrics.strip() and chars):
                 st.error("이름·시나리오·음원·가사·캐릭터(1명 이상)를 모두 채우세요.")
             elif err := slots_error(chars):
@@ -171,10 +194,10 @@ with st.sidebar:
                         if lib.low_count(cname):
                             st.markdown(f":red[● 기준 미달 학습 이미지 {lib.low_count(cname)}장] (캐릭터 화면에서 확인)")
                     else:
-                        st.markdown(f"**캐릭터 {k}**")
+                        st.markdown(f"**캐릭터 {k}** (이 프로젝트 사진, 학습 없음)")
                     st.image(str(img))
                     st.text_input("설명", desc, disabled=True, key=f"v_desc_{project}_{k}_{ev}")
-                    if not cname:  # 캐릭터 저장소가 생기기 전에 만든 프로젝트
+                    if not cname:  # 사진으로 추가했거나 저장소 전에 만든 캐릭터: 저장소에 넣으면 학습해 다른 영상에서도 쓴다
                         new = st.text_input("캐릭터 이름", key=f"reg_{project}_{k}_{ev}",
                                             placeholder="저장소에 넣으면 학습하고 다른 영상에서도 쓸 수 있다")
                         if st.button("캐릭터 저장소에 등록", key=f"regb_{project}_{k}_{ev}", width="stretch"):
@@ -210,7 +233,7 @@ with st.sidebar:
             song = st.file_uploader("음원 교체", type=["mp3", "wav", "m4a", "flac"], key=f"e_song_{project}_{ev}")
             lyrics = st.text_area("가사 (한 줄에 한 소절)", (proj / "lyrics.txt").read_text(), height=200,
                                   key=f"e_lyrics_{project}_{ev}")
-            edited = []  # 칸마다 {"old": 그대로 쓰는 기존 사진 경로, "lib": 저장소 캐릭터, "desc"}
+            edited = []  # 칸마다 char_slot 결과 {"old", "lib", "img", "photo", "desc"}
             for k, slot in enumerate(st.session_state.slots, 1):
                 with st.container(border=True):
                     st.markdown(f"**캐릭터 {k}**")
@@ -225,7 +248,7 @@ with st.sidebar:
                 st.rerun()
 
             # 무엇이 바뀌었는지 보고, 저장하기 전에 어디서부터 다시 만드는지 먼저 보여준다
-            edited = [c for c in edited if c["old"] or c["lib"]]  # 추가만 하고 고르지 않은 칸은 무시
+            edited = [c for c in edited if filled(c)]  # 추가만 하고 고르지 않은 칸은 무시
             changed = set()
             if song:
                 changed.add("song")
