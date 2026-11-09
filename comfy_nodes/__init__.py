@@ -6,6 +6,10 @@ KidsytWanRefPanelLatent: Wan 2.2 TI2V 5B 영상에 캐릭터 원본을 '참조 �
   Wan 2.2 5B는 토큰마다 시간값을 따로 받아서(mask 0 = 깨끗한 값) 영상이 끝날 때까지 패널은 원본 그대로 남고,
   모델은 생성하는 내내 같은 화면 안의 원본을 보고 그린다. 프레임이 지나며 캐릭터 생김새를 잊고 뭉개는 것을 줄이려는 것이다.
 - 디코드한 뒤 ImageCrop으로 왼쪽 width만 남긴다 (workflows/i2v_ref.json).
+- end_image를 주면 마지막 latent 프레임도 그 그림으로 고정한다 (FLF: 시작·끝 프레임 고정). Wan 2.2 5B는 이렇게 학습되지 않아
+  공식 기능은 아니지만, 토큰별 시간값으로 끝 토큰을 '깨끗한 값'으로 주면 모델이 그 끝으로 가는 움직임을 그린다.
+  파이프라인은 컷 안에서 다음 씬의 키프레임을 끝 그림으로 준다 (앞 씬의 뭉개진 마지막 프레임에서 잇지 않게).
+- ref_image가 없거나 panel_width가 0이면 패널 없이 (끝 프레임만 고정할 때).
 Wan22ImageToVideoLatent(ComfyUI 기본 노드)와 같은 방식으로 latent·mask를 만든다.
 
 KidsytWanTokenTimesteps: 위 패널이 제대로 동작하게 모델의 시간값 계산을 토큰 단위로 바꾼다.
@@ -29,36 +33,52 @@ def _fit(image, width, height):
 class KidsytWanRefPanelLatent:
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": {
-            "vae": ("VAE",),
-            "start_image": ("IMAGE",),
-            "ref_image": ("IMAGE",),
-            "width": ("INT", {"default": 1024, "min": 32, "max": 8192, "step": 32}),
-            "height": ("INT", {"default": 576, "min": 32, "max": 8192, "step": 32}),
-            "panel_width": ("INT", {"default": 320, "min": 32, "max": 4096, "step": 32}),
-            "length": ("INT", {"default": 121, "min": 1, "max": 8192, "step": 4}),
-            "batch_size": ("INT", {"default": 1, "min": 1, "max": 64}),
-        }}
+        return {
+            "required": {
+                "vae": ("VAE",),
+                "start_image": ("IMAGE",),
+                "width": ("INT", {"default": 1024, "min": 32, "max": 8192, "step": 32}),
+                "height": ("INT", {"default": 576, "min": 32, "max": 8192, "step": 32}),
+                "panel_width": ("INT", {"default": 320, "min": 0, "max": 4096, "step": 32}),  # 0이면 패널 없이
+                "length": ("INT", {"default": 121, "min": 1, "max": 8192, "step": 4}),
+                "batch_size": ("INT", {"default": 1, "min": 1, "max": 64}),
+            },
+            "optional": {
+                "ref_image": ("IMAGE",),  # 참조 패널 (없거나 panel_width 0이면 패널 없이)
+                "end_image": ("IMAGE",),  # 끝 프레임 (FLF): 마지막 latent 프레임을 이 그림으로 고정한다
+            },
+        }
 
     RETURN_TYPES = ("LATENT",)
     FUNCTION = "build"
     CATEGORY = "kidsyt"
 
-    def build(self, vae, start_image, ref_image, width, height, panel_width, length, batch_size):
+    def build(self, vae, start_image, width, height, panel_width, length, batch_size, ref_image=None, end_image=None):
         device = comfy.model_management.intermediate_device()
         frames = (length - 1) // 4 + 1
+        panel_width = panel_width if ref_image is not None else 0
         w, wp, h = width // 16, panel_width // 16, height // 16  # Wan 2.2 VAE: 공간 16배, 시간 4배 압축
         start = _fit(start_image[:1], width, height)
-        panel = _fit(ref_image[:1], panel_width, height)
-        first = vae.encode(torch.cat((start, panel), dim=2)[:, :, :, :3])  # [1, 48, 1, h, w + wp]
-        # 나머지 프레임의 패널: 멈춰 있는 패널 영상을 인코딩한다 (Wan VAE는 첫 프레임과 그 뒤 4프레임 묶음을 다르게 인코딩한다)
-        still = vae.encode(panel.repeat(length, 1, 1, 1)[:, :, :, :3])  # [1, 48, frames, h, wp]
         latent = torch.zeros([1, 48, frames, h, w + wp], device=device)
         mask = torch.ones([1, 1, frames, h, w + wp], device=device)
+        if wp:
+            panel = _fit(ref_image[:1], panel_width, height)
+            first = vae.encode(torch.cat((start, panel), dim=2)[:, :, :, :3])  # [1, 48, 1, h, w + wp]
+            # 나머지 프레임의 패널: 멈춰 있는 패널 영상을 인코딩한다 (Wan VAE는 첫 프레임과 그 뒤 4프레임 묶음을 다르게 인코딩한다)
+            still = vae.encode(panel.repeat(length, 1, 1, 1)[:, :, :, :3])  # [1, 48, frames, h, wp]
+            latent[:, :, 1:, :, w:] = still[:, :, 1:frames].to(device)
+            mask[:, :, :, :, w:] = 0.0
+        else:
+            first = vae.encode(start[:, :, :, :3])
         latent[:, :, :1] = first.to(device)
-        latent[:, :, 1:, :, w:] = still[:, :, 1:frames].to(device)
         mask[:, :, :1] = 0.0
-        mask[:, :, :, :, w:] = 0.0
+        if end_image is not None and frames > 1:
+            # 끝 프레임: 마지막 latent 프레임(= 마지막 4프레임)을 끝 그림이 멈춰 있는 모습으로 고정한다. 첫 프레임 + 4프레임짜리
+            # 정지 영상을 인코딩해 그 두 번째 latent를 쓴다 (첫 프레임만 따로 인코딩되는 Wan VAE 방식에 맞춘다)
+            end = _fit(end_image[:1], width, height)
+            tail = vae.encode(end.repeat(5, 1, 1, 1)[:, :, :, :3])  # [1, 48, 2, h, w]
+            latent[:, :, -1:, :, :w] = tail[:, :, -1:].to(device)
+            mask[:, :, -1:, :, :w] = 0.0
         latent = comfy.latent_formats.Wan22().process_out(latent) * mask + latent * (1.0 - mask)
         return ({"samples": latent.repeat(batch_size, 1, 1, 1, 1), "noise_mask": mask.repeat(batch_size, 1, 1, 1, 1)},)
 

@@ -47,12 +47,28 @@ class FakeVAE:
 # 참조 패널 latent: 첫 프레임은 [시작 이미지 | 패널], 나머지 프레임은 패널 자리만 원본. 패널 자리와 첫 프레임은 mask 0
 start = torch.full((1, 64, 128, 3), 0.25)
 ref = torch.full((1, 64, 64, 3), 0.75)
-lat = kn.KidsytWanRefPanelLatent().build(FakeVAE(), start, ref, width=128, height=64, panel_width=64, length=9, batch_size=2)[0]
+lat = kn.KidsytWanRefPanelLatent().build(FakeVAE(), start, ref_image=ref, width=128, height=64, panel_width=64, length=9,
+                                         batch_size=2)[0]
 x, m = lat["samples"], lat["noise_mask"]
 assert x.shape == (2, 48, 3, 4, 12) and m.shape == (2, 1, 3, 4, 12)
 assert (m[:, :, 0] == 0).all() and (m[:, :, 1:, :, 8:] == 0).all() and (m[:, :, 1:, :, :8] == 1).all()
 assert torch.allclose(x[0, 0, 0, :, :8], torch.tensor(0.25)) and torch.allclose(x[0, 0, :, :, 8:], torch.tensor(0.75))
 assert torch.allclose(x[0, 0, 1:, :, :8], torch.tensor(100.0))  # 생성할 자리: process_out(0)
+
+# 끝 프레임(FLF): 마지막 latent 프레임의 화면 쪽을 끝 그림으로 고정한다 (패널 쪽은 그대로 패널). 가운데 프레임은 생성
+end = torch.full((1, 64, 128, 3), 0.5)
+lat = kn.KidsytWanRefPanelLatent().build(FakeVAE(), start, ref_image=ref, end_image=end, width=128, height=64, panel_width=64,
+                                         length=9, batch_size=1)[0]
+x, m2 = lat["samples"], lat["noise_mask"]
+assert (m2[:, :, 0] == 0).all() and (m2[:, :, -1] == 0).all() and (m2[:, :, 1, :, :8] == 1).all()
+assert torch.allclose(x[0, 0, -1, :, :8], torch.tensor(0.5)) and torch.allclose(x[0, 0, -1, :, 8:], torch.tensor(0.75))
+assert torch.allclose(x[0, 0, 1, :, :8], torch.tensor(100.0))
+# 패널 없이 끝 프레임만 (panel_width 0 또는 ref_image 없음): 화면 폭 그대로
+for kw in ({"panel_width": 0, "ref_image": ref}, {"panel_width": 64}):
+    lat = kn.KidsytWanRefPanelLatent().build(FakeVAE(), start, end_image=end, width=128, height=64, length=9, batch_size=1, **kw)[0]
+    assert lat["samples"].shape == (1, 48, 3, 4, 8) and (lat["noise_mask"][:, :, 1] == 1).all()
+    assert (lat["noise_mask"][:, :, 0] == 0).all() and (lat["noise_mask"][:, :, -1] == 0).all()
+assert set(kn.KidsytWanRefPanelLatent.INPUT_TYPES()["optional"]) == {"ref_image", "end_image"}
 
 # 토큰별 시간값: mask를 2×2 패치로 줄여 토큰마다. 프레임 단위 mask면 ComfyUI 원래 계산(프레임 평균)과 같다
 t = torch.tensor([500.0, 250.0])

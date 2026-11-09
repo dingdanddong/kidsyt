@@ -73,7 +73,11 @@
    "height": "{{HEIGHT}}",
    "panel_width": "{{PANEL}}",
    "length": "{{FRAMES}}",
-   "batch_size": 1
+   "batch_size": 1,
+   "end_image": [
+    "23",
+    0
+   ]
   }
  },
  "9": {
@@ -230,6 +234,12 @@
     "13",
     0
    ]
+  }
+ },
+ "23": {
+  "class_type": "LoadImage",
+  "inputs": {
+   "image": "{{END}}"
   }
  }
 }

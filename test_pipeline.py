@@ -103,7 +103,19 @@ p.plan(d)
 m = p._load(d / "manifest.json")
 # 콘티 1 + 씬 7 + 둘이 나오는 컷(1·3·5번 씬)의 캐릭터별 설명 3
 assert asked[0] == ["characters", "locations", "scenes"] and len(asked) == 11 and asked.count(["cast"]) == 3
-assert [("keyframe_prompt" in s) for s in m["scenes"]] == [x["shot"] for x in per]
+# 새 컷은 첫 장면, 이어지는 씬도 시작 장면(FLF)을 키프레임 프롬프트로 받는다. 기획 요청마다 둘 다 받는다
+assert all("keyframe_prompt" in s for s in m["scenes"])
+assert [a for a in asked[1:] if a != ["cast"]] == [["keyframe_prompt", "motion_prompt"]] * 7
+assert not p.needs_anchor(m["scenes"][1])
+# 예전 기획(이어지는 씬에 시작 장면 없음)은 시작 장면만 더 받고 움직임은 그대로 둔다
+m["scenes"][1].pop("keyframe_prompt")
+motion1 = m["scenes"][1]["motion_prompt"]
+p._save(d / "manifest.json", m)
+assert p.needs_anchor(m["scenes"][1])
+p.plan(d)
+m = p._load(d / "manifest.json")
+assert asked[-1] == ["keyframe_prompt"] and m["scenes"][1]["motion_prompt"] == motion1 and len(asked) == 12
+asked.pop()
 assert [s.get("keyframe_cast") for s in m["scenes"]][:3] == [["pose 0", "pose 1"], None, ["pose 0", "pose 1"]]
 assert p.regional(m["scenes"][0]) and not p.regional(m["scenes"][5])  # 5번 컷은 한 명
 assert all(s["motion_prompt"] for s in m["scenes"]) and m["scenes"][4]["background"] == "a pond"
@@ -489,17 +501,28 @@ p._save(d / "manifest.json", {"story": {"characters": ["the pup"]}, "scenes": [s
 (d / "scenes/000").mkdir(parents=True)
 Image.new("RGB", (p.W, p.H), "white").save(d / "scenes/000/keyframe.png")
 calls, real = [], (p.comfy, p.comfy_has, p._drive_clip)
-p.comfy = lambda workflow, images, out, files=None, also=(), **kw: calls.append((workflow, sorted(files or {}), also, kw))
+p.comfy = lambda workflow, images, out, files=None, also=(), **kw: calls.append(
+    (workflow, sorted(k for k, v in (files or {}).items() if v is not None), also, kw))
 p._drive_clip = lambda src, out, frames: out.write_text("x")
-p.comfy_has = lambda node: True
+p.comfy_has = lambda node, *inputs: True
 out = d / "scenes/000/c0_0.mp4"
 p._clip(d, s, out, None, ["the pup"], 1, 96)
 p._clip(d, s, out, d / "drive.mp4", ["the pup"], 1, 96)
-p.comfy_has = lambda node: False
+p._clip(d, s, out, None, ["the pup"], 1, 96, end=d / "scenes/000/keyframe.png")  # 끝 프레임 고정 (FLF)
+real_panel, p.REF_PANEL = p.REF_PANEL, False
+p._clip(d, s, out, None, ["the pup"], 1, 96, end=d / "scenes/000/keyframe.png")  # 패널 없이 끝만
+p._clip(d, s, out, None, ["the pup"], 1, 96)  # 패널도 끝도 없으면 기본 워크플로
+p.REF_PANEL = real_panel
+p.comfy_has = lambda node, *inputs: not inputs  # 노드는 있지만 예전 판 (끝 프레임 입력 없음): 끝 없이 패널만
+p._clip(d, s, out, None, ["the pup"], 1, 96, end=d / "scenes/000/keyframe.png")
+p.comfy_has = lambda node, *inputs: False
 p._clip(d, s, out, None, ["the pup"], 1, 96)
-assert [(w, f) for w, f, *_ in calls] == [("i2v_ref.json", ["REF"]), ("animate.json", ["VIDEO"]), ("i2v.json", [])]
+assert [(w, f) for w, f, *_ in calls] == [
+    ("i2v_ref.json", ["REF"]), ("animate.json", ["VIDEO"]), ("i2v_ref.json", ["END", "REF"]), ("i2v_ref.json", ["END"]),
+    ("i2v.json", []), ("i2v_ref.json", ["REF"]), ("i2v.json", [])], calls
 assert all(a == [d / "scenes/000/c0_0_last.png"] and kw["last"] == 95 and kw["frames"] == 97 for _, _, a, kw in calls)
 assert calls[0][3]["panel"] == p.PANEL_W and "the pup" in calls[1][3]["prompt"] and calls[1][3]["pose"] == "The pup hops."
+assert calls[3][3]["panel"] == 0
 assert p.panel_image(d, [1, 1]).size == (p.PANEL_W, p.H)
 p.comfy, p.comfy_has, p._drive_clip = real
 # 뼈대 영상: 넣으면 그 씬부터 컷 끝까지 다시, 가사가 바뀌면(씬 경계가 바뀌면) 지운다
@@ -617,6 +640,93 @@ assert len(checks.interior_points(body)) == 3 and checks.interior_points(np.zero
 im = Image.new("RGB", (100, 80), "white")
 im.paste((250, 220, 40), (20, 10, 51, 71))
 assert checks.content_box(im) == (20, 10, 51, 71) and checks.ref_crop(im).size == (61, 61)
+
+# 씬 그래프: 장소마다 장소·빛·색감을 받아 한 문장으로 고정한다. 예전 콘티(문장 하나)도 받는다. 장소가 비면 버린다
+assert p.location_text({"place": "a farm.", "lighting": "bright midday sunlight", "colors": "pastel greens"}) == \
+    "a farm, bright midday sunlight, pastel greens"
+assert p.location_text(" a pond ") == "a pond" and p.location_text({"place": "", "lighting": "x"}) == ""
+story, _ = p.fix_story({"characters": ["the chick"], "locations": [{"place": "a farm", "lighting": "dusk", "colors": "warm"}, {}],
+                        "scenes": [{"scene": 1, "location": 1, "characters": [1], "description": "a"}]}, 1, 1)
+assert story["locations"] == ["a farm, dusk, warm"]
+assert p.STORY_SCHEMA["properties"]["locations"]["items"]["required"] == ["place", "lighting", "colors"]
+
+# FLF: 컷 안 이어지는 씬은 자기 키프레임(앞 씬 키프레임을 고쳐 그림)에서 시작하고, 각 씬 영상은 다음 씬 키프레임에서 끝난다.
+# 뼈대 영상(Animate) 씬 다음은 끝을 고정할 수 없어 예전처럼 마지막 프레임에서 잇는다
+d = Path(tempfile.mkdtemp())
+(d / "characters").mkdir()
+Image.new("RGB", (8, 8), "white").save(d / "characters/1.png")
+(d / "characters/1.txt").write_text("캐릭터")
+sc = [{"id": i, "start": i * 4.0, "end": i * 4.0 + 4, "shot": i in (0, 3), "cast": [1], "location": 1, "background": "a farm",
+       "keyframe_prompt": f"pose {i}", "motion_prompt": f"move {i}", "layout": ""} for i in range(5)]
+p._save(d / "manifest.json", {"story": {"characters": ["the pup"]}, "scenes": sc})
+assert [p.anchored(d, s) for s in sc] == [False, True, True, False, True]
+assert [p.start_image(d, s).name for s in sc] == ["keyframe.png"] * 5
+assert [p.end_image(d, s) and p.end_image(d, s).parent.name for s in sc] == ["001", "002", None, "004", None]
+p.set_drive_video(d, 1, b"v")  # 1번 씬을 뼈대 영상으로: 2번은 1번 마지막 프레임에서 잇고 1번은 끝을 고정하지 않는다
+assert [p.anchored(d, s) for s in sc] == [False, True, False, False, True] and p.end_image(d, sc[1]) is None
+assert p.start_image(d, sc[2]).name == "start.png" and p.end_image(d, sc[0]).parent.name == "001"
+p.set_drive_video(d, 1)
+real_anchors, p.ANCHORS = p.ANCHORS, False
+assert [p.start_image(d, s).name for s in sc] == ["keyframe.png", "start.png", "start.png", "keyframe.png", "start.png"]
+p.ANCHORS = real_anchors
+# 키프레임: 차례대로, 이어지는 씬은 앞 씬 키프레임을 첫 참조로 고쳐 그린다 (영역 분할 없이)
+made, real = [], (p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload)
+p.comfy = lambda workflow, images, out, loras=(), **kw: (
+    made.append((out.parent.name, images[0].size if images else None, kw.get("prompt", ""))),
+    Image.new("RGB", (16, 9) if out.parent.name == "000" else (8, 8), (int(out.parent.name), 0, 0)).save(out))
+p.comfy_free, p.unload, p.char_lora = (lambda: None), (lambda m: None), (lambda proj, k: None)
+p._sub = lambda stage, proj: [p._save(f / "kf_scores.json", {c.name: 0.7 for c in f.glob("kf*_*.png")}) for f in proj.glob("scenes/*")]
+p.vlm_keyframe = lambda proj, s, c: {"ok": True, "reason": "-"}
+p.keyframes(d)
+order = []
+for name, *_ in made:
+    if name not in order:
+        order.append(name)
+assert order == ["000", "001", "002", "003", "004"], order
+m1 = [m for m in made if m[0] == "001"]
+assert all(m[1] == (16, 9) for m in m1)  # 첫 참조 = 0번 씬 키프레임 (16×9로 그린 그림)
+assert m1[0][2].startswith("Edit the first reference image. pose 1") and "Keep the same place" in m1[0][2]
+assert all((d / f"scenes/{i:03d}/keyframe.png").exists() for i in range(5))
+p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
+# 영상: 키프레임이 모두 있으니 한 바퀴에 모든 씬을 만들고, 컷 안에서는 다음 씬 키프레임을 끝으로 준다
+ends, real = {}, (p._clip, p.comfy_free, p._sub, p.judge, p.unload)
+p._clip = lambda proj, s, out, drive, names, n_chars, n, end=None: (ends.setdefault(s["id"], end and end.parent.name),
+                                                                     out.write_text("x"))
+p.comfy_free, p._sub, p.unload = (lambda: None), (lambda stage, proj: None), (lambda m: None)
+rounds = []
+p.judge = lambda proj, s: (rounds.append(s["id"]), (p.scene_dir(proj, s["id"]) / "clip.mp4").write_text("x"))
+p.clips(d)
+assert rounds == [0, 1, 2, 3, 4] and ends == {0: "001", 1: "002", 2: None, 3: "004", 4: None}
+p._clip, p.comfy_free, p._sub, p.judge, p.unload = real
+# 다시 만들기: 영상만이면 그 씬만 (뒤 씬은 자기 키프레임에서 시작). 키프레임을 다시 하면 그 키프레임을 고쳐 그린 뒤 씬과
+# 그 키프레임에서 끝나는 앞 씬 영상도
+p.reset_scene(d, 1)
+assert not (d / "scenes/001/clip.mp4").exists() and (d / "scenes/001/keyframe.png").exists()
+assert (d / "scenes/002/clip.mp4").exists() and (d / "scenes/000/clip.mp4").exists()
+(d / "scenes/001/clip.mp4").write_text("x")
+p.reset_scene(d, 1, keyframe=True)
+assert not (d / "scenes/001/keyframe.png").exists() and not (d / "scenes/002").exists()
+assert not (d / "scenes/000/clip.mp4").exists() and (d / "scenes/000/keyframe.png").exists()
+assert (d / "scenes/003/clip.mp4").exists()  # 다음 컷은 그대로
+p.pick_keyframe(d, 3, "kf0_1.png")  # 직접 고른 키프레임: 4번 씬(3번 키프레임을 고쳐 그림)을 다시
+assert not (d / "scenes/004").exists() and (d / "scenes/003/keyframe.png").exists() and not (d / "scenes/003/clip.mp4").exists()
+# 대체 클립: 끝이 있으면 줌 대신 시작 그림 → 끝 그림으로 서서히 바뀌고, 다음 씬 시작용 마지막 그림은 끝 그림
+args, real = [], p._ffmpeg
+p._ffmpeg = lambda *a, **kw: (args.append(a), Path(a[-1]).write_text("x"))
+p.still_clip(d / "scenes/000/keyframe.png", d / "x.mp4", 97, d / "scenes/001/keyframe.png")
+assert "xfade" in " ".join(args[0]) and args[0].count("-loop") == 2 and (d / "x.mp4").exists()
+p._ffmpeg = real
+
+# comfy(): 끝 프레임 없이 i2v_ref.json을 돌리면 그 불러오기 노드와 입력을 뺀다
+real = (p.httpx, p._ffmpeg)
+p.httpx, sent, uploads = FakeHttp, {}, []
+p._ffmpeg = lambda *a, **kw: Path(a[-1]).write_bytes(Path(a[1]).read_bytes())
+d2 = Path(tempfile.mkdtemp())
+p.comfy("i2v_ref.json", Image.new("RGB", (8, 8)), d2 / "c.mp4", files={"REF": None, "END": Image.new("RGB", (8, 8))},
+        also=[d2 / "c_last.png"], prompt="hop", seed=1, width=64, height=32, frames=9, fps=24, last=7, panel=0)
+latent = next(v["inputs"] for v in sent.values() if v["class_type"] == "KidsytWanRefPanelLatent")
+assert "ref_image" not in latent and "end_image" in latent and links_ok(sent) and "{{" not in json.dumps(sent)
+p.httpx, p._ffmpeg = real
 
 # 실행 잠금: 누가 쥐고 있으면 실행 중이고 두 번째 잠금은 실패, 놓으면 실행 중 아님
 d = Path(tempfile.mkdtemp())

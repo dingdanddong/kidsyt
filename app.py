@@ -386,8 +386,10 @@ if scenes:
     st.subheader(f"씬 {len(scenes)}개")
 for s in scenes:
     d = p.scene_dir(proj, s["id"])
-    start = p.start_image(proj, s)
+    start = p.start_image(proj, s, scenes)
     shot = p.is_shot(s)
+    anchor = p.anchored(proj, s, scenes)  # 컷 안 이어지는 씬인데 자기 키프레임(앞 씬 키프레임을 고쳐 그림)에서 시작
+    end = p.end_image(proj, s, scenes)  # 이 씬 영상이 끝나는 그림 (다음 씬 키프레임)
     qa = p._load(d / "qa.json") or {}
     scores = p._load(d / "scores.json") or {}
     kfqa = p._load(d / "kf_qa.json") or {}  # 키프레임 후보 검수 기록
@@ -405,7 +407,8 @@ for s in scenes:
             info.write(s["description"])
             with info.expander("프롬프트"):
                 who = ", ".join(m["story"]["characters"][k - 1] for k in s["cast"]) if "cast" in s else "전원"
-                kf_line = f"키프레임: {p.keyframe_text(s)}\n" if shot and "keyframe_prompt" in s else ""
+                kf_line = (f"키프레임: {p.keyframe_text(s)}\n" if shot and "keyframe_prompt" in s
+                           else f"키프레임 (앞 씬 키프레임을 고쳐 그림): {p.anchor_text(s)}\n" if anchor else "")
                 if shot and p.regional(s):  # 영역 분할: 띠마다 들어가는 캐릭터별 문장 (왼쪽부터)
                     kf_line += "".join(f"  영역 {i + 1}: {x}\n" for i, x in enumerate(s["keyframe_cast"]))
                 st.text(f"장소: {s.get('location', '-')} · 등장: {who}\n배경: {s.get('background', '-')}\n"
@@ -459,14 +462,19 @@ for s in scenes:
                 st.session_state[f"drive_v_{dkey}"] = dv + 1
                 st.rerun()
         if start.exists():
-            kf.image(str(start), caption="컷 첫 장면 키프레임" if shot else "시작 프레임 (앞 씬의 마지막)")
+            kf.image(str(start), caption="컷 첫 장면 키프레임" if shot else "씬 키프레임 (앞 씬 키프레임을 고쳐 그림)" if anchor
+                     else "시작 프레임 (앞 씬의 마지막)")
+        if end:
+            kf.caption("영상은 다음 씬 키프레임에서 끝나게 고정 (FLF)")
         if (d / "clip.mp4").exists():
             clip.video(str(d / "clip.mp4"), muted=True)  # 클립에는 소리가 없다. 소리는 완성 영상의 원곡만
         if any(f.name not in ("keyframe.png", "start.png") and not f.name.startswith("kf") for f in d.glob("*")):
-            info.button("영상 다시 (이 씬부터 컷 끝까지)", key=f"redo_{s['id']}", on_click=p.reset_scene,
+            info.button("영상 다시", key=f"redo_{s['id']}", on_click=p.reset_scene,
                         args=(proj, s["id"]), disabled=running or editing,
-                        help="같은 컷의 뒤 씬은 이 씬의 마지막 프레임에서 이어지므로 함께 다시 만듭니다")
-        if shot and start.exists():
+                        help="이 씬 영상을 다시 만듭니다. 같은 컷의 뒤 씬이 이 씬 마지막 프레임에서 이어지면(예전 방식) 그 씬도 "
+                             "함께 다시 만듭니다. 자기 키프레임에서 시작하는 씬은 그대로 둡니다")
+        if (shot or anchor) and start.exists():
             info.button("키프레임부터 다시", key=f"redo_kf_{s['id']}", on_click=p.reset_scene, args=(proj, s["id"]),
                         kwargs={"keyframe": True}, disabled=running or editing,
-                        help="이 컷의 첫 장면부터 컷 끝까지 다시 만듭니다")
+                        help="이 씬 키프레임부터 다시 만듭니다. 이 키프레임을 고쳐 그린 같은 컷의 뒤 씬과, 이 키프레임에서 끝나는 "
+                             "앞 씬 영상도 함께 다시 만듭니다")
