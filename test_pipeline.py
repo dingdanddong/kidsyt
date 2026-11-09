@@ -91,6 +91,8 @@ class Resp:
 
 def fake_chat(model, messages, format, **kw):
     asked.append(sorted(format["properties"]))
+    if list(format["properties"]) == ["scenes"]:  # 화면 그래픽 (콘티 전체를 보고 한 번)
+        return Resp({"scenes": [{"scene": 1, "text": "출발!", "effect": "stars", "transition": "cloud"}]})
     if "scenes" in format["properties"]:
         return Resp(raw)
     if "cast" in format["properties"]:  # 영역 분할용 캐릭터별 장면 설명 (등장 캐릭터 둘인 컷)
@@ -101,11 +103,13 @@ def fake_chat(model, messages, format, **kw):
 p.ollama.chat, p.unload = fake_chat, lambda model: None
 p.plan(d)
 m = p._load(d / "manifest.json")
-# 콘티 1 + 씬 7 + 둘이 나오는 컷(1·3·5번 씬)의 캐릭터별 설명 3
-assert asked[0] == ["characters", "locations", "scenes"] and len(asked) == 11 and asked.count(["cast"]) == 3
+# 콘티 1 + 씬 7 + 둘이 나오는 컷(1·3·5번 씬)의 캐릭터별 설명 3 + 화면 그래픽 1
+assert asked[0] == ["characters", "locations", "scenes"] and len(asked) == 12 and asked.count(["cast"]) == 3
+assert asked[-1] == ["scenes"] and not p.needs_fx(m)
+assert [(s["overlay_text"], s["effect"], s["transition"]) for s in m["scenes"][:2]] == [("출발!", "stars", "cut"), ("", "none", "cut")]
 # 새 컷은 첫 장면, 이어지는 씬도 시작 장면(FLF)을 키프레임 프롬프트로 받는다. 기획 요청마다 둘 다 받는다
 assert all("keyframe_prompt" in s for s in m["scenes"])
-assert [a for a in asked[1:] if a != ["cast"]] == [["keyframe_prompt", "motion_prompt"]] * 7
+assert [a for a in asked[1:-1] if a != ["cast"]] == [["keyframe_prompt", "motion_prompt"]] * 7
 assert not p.needs_anchor(m["scenes"][1])
 # 예전 기획(이어지는 씬에 시작 장면 없음)은 시작 장면만 더 받고 움직임은 그대로 둔다
 m["scenes"][1].pop("keyframe_prompt")
@@ -114,7 +118,7 @@ p._save(d / "manifest.json", m)
 assert p.needs_anchor(m["scenes"][1])
 p.plan(d)
 m = p._load(d / "manifest.json")
-assert asked[-1] == ["keyframe_prompt"] and m["scenes"][1]["motion_prompt"] == motion1 and len(asked) == 12
+assert asked[-1] == ["keyframe_prompt"] and m["scenes"][1]["motion_prompt"] == motion1 and len(asked) == 13
 asked.pop()
 assert [s.get("keyframe_cast") for s in m["scenes"]][:3] == [["pose 0", "pose 1"], None, ["pose 0", "pose 1"]]
 assert p.regional(m["scenes"][0]) and not p.regional(m["scenes"][5])  # 5번 컷은 한 명
@@ -123,10 +127,10 @@ assert all(s["motion_prompt"] for s in m["scenes"]) and m["scenes"][4]["backgrou
 assert m["scenes"][0]["layout"] == "From left to right: the chick on the left side, character 2 on the right side."
 assert m["scenes"][0]["camera"] == "full shot, eye level" and m["scenes"][0]["positions"] == ["left", "right"]
 p.plan(d)  # 다 끝난 기획은 다시 부르지 않는다
-assert len(asked) == 11
+assert len(asked) == 12
 p._save(d / "manifest.json", {"scenes": [{"id": 0, "start": 0, "end": 4, "lyrics": "x", "motion_prompt": "old"}]})
 p.plan(d)  # 예전 방식으로 기획이 끝난 프로젝트는 그대로 둔다
-assert len(asked) == 11 and "story" not in p._load(d / "manifest.json")
+assert len(asked) == 12 and "story" not in p._load(d / "manifest.json")
 # 캐릭터별 설명: 다른 캐릭터 이름이 섞이거나 수가 틀리면 다시 묻고, 끝내 못 받으면 영역 분할 없이 그린다
 cs = {"id": 0, "shot": True, "cast": [1, 2], "keyframe_prompt": "They hug."}
 cm = {"story": {"characters": ["the chick", "the rabbit"]}, "scenes": [cs]}
@@ -758,6 +762,107 @@ p.comfy("i2v_ref.json", Image.new("RGB", (8, 8)), d2 / "c.mp4", files={"REF": No
 latent = next(v["inputs"] for v in sent.values() if v["class_type"] == "KidsytWanRefPanelLatent")
 assert "ref_image" not in latent and "end_image" in latent and links_ok(sent) and "{{" not in json.dumps(sent)
 p.httpx, p._ffmpeg = real
+
+# 부분 클로즈업: 한 캐릭터만 (둘 이상이면 close-up으로), 들어가고 나올 때 새 컷, 배치 문장 없이 카메라 문장으로
+_, per2 = p.fix_story({"characters": ["the pup", "the T-rex"], "locations": ["a forest"], "scenes": [
+    {"scene": 1, "location": 1, "characters": [2], "description": "a", "camera_shot": "full shot"},
+    {"scene": 2, "location": 1, "characters": [2], "description": "b", "camera_shot": "extreme close-up"},
+    {"scene": 3, "location": 1, "characters": [2], "description": "c", "camera_shot": "extreme close-up"},
+    {"scene": 4, "location": 1, "characters": [2], "description": "d", "camera_shot": "full shot"},
+    {"scene": 5, "location": 1, "characters": [1, 2], "description": "e", "camera_shot": "extreme close-up"}]}, 5, 2)
+assert [x["shot"] for x in per2] == [True, True, False, True, True], per2
+assert [p.detail(x) for x in per2] == [False, True, True, False, False] and per2[4]["camera"].startswith("close-up")
+ds = {"keyframe_prompt": "An extreme close-up of the T-rex's teeth.", "background": "a forest", "camera": "extreme close-up, eye level",
+      "layout": "The T-rex in the middle of the picture.", "cast": [2]}
+assert "only one part of the character's body fills the whole frame" in p.keyframe_text(ds)
+assert "middle of the picture" not in p.keyframe_text(ds) and not p.detail({}) and not p.detail(None)
+
+# 화면 그래픽 기획: 정해진 값만, 글자는 따옴표 빼고 짧게, 전환은 새 컷의 첫 씬에만 (1번 씬 제외), 빠진 씬은 없음
+fs = [{"id": 0, "shot": True}, {"id": 1, "shot": False}, {"id": 2, "shot": True}, {"id": 3, "shot": True}]
+fx = p.fix_fx({"scenes": [{"scene": 1, "text": '"출발!"', "effect": "stars", "transition": "cloud"},
+                          {"scene": 2, "text": "", "effect": "boom", "transition": "cloud"},
+                          {"scene": 3, "text": "3/2/1", "effect": "none", "transition": "iris"}]}, fs)
+assert fx == [{"overlay_text": "출발!", "effect": "stars", "transition": "cut"},
+              {"overlay_text": "", "effect": "none", "transition": "cut"},
+              {"overlay_text": "3/2/1", "effect": "none", "transition": "iris"},
+              {"overlay_text": "", "effect": "none", "transition": "cut"}], fx
+assert p.fix_fx(None, fs)[0] == {"overlay_text": "", "effect": "none", "transition": "cut"}
+assert p.needs_fx({"story": {}, "scenes": [{"effect": "none"}, {}]}) and not p.needs_fx({"scenes": [{}]})
+assert {"overlay_text", "effect", "transition"} <= set(p.PLAN_FIELDS)  # 기획부터 다시 하면 그래픽도 다시 정한다
+
+# 씬 그래픽: 전환은 새 컷으로 들어올 때(trans_in)와 다음 씬이 새 컷일 때(trans_out). 타이틀이 떠 있는 동안 시작하는 씬은 글자를 뺀다.
+# 효과 자리: 검수 때 찾은 캐릭터 상자(생성 해상도 → 최종 화면) > 기획의 가로 자리 > 없음
+d = Path(tempfile.mkdtemp())
+fs = [{"id": 0, "start": 0, "end": 4, "shot": True, "overlay_text": "출발!", "effect": "sparkles", "transition": "cut",
+       "positions": ["left", "right"]},
+      {"id": 1, "start": 4, "end": 8, "shot": False, "overlay_text": "", "effect": "none", "transition": "cut"},
+      {"id": 2, "start": 8, "end": 11, "shot": True, "overlay_text": "", "effect": "none", "transition": "cloud",
+       "camera": "extreme close-up, eye level"}]
+sp0 = p.fx_spec(d, fs[0], fs)
+assert sp0["trans_in"] == "cut" and sp0["trans_out"] == "cut" and sp0["text"] == "출발!" and sp0["frames"] == 4 * p.FPS
+assert sp0["area"] == [round(0.07 * p.OUT_W), round(0.3 * p.OUT_H), round(0.93 * p.OUT_W), round(0.9 * p.OUT_H)]
+assert p.fx_spec(d, fs[0], fs, title_end=3.0)["text"] == ""
+assert p.fx_spec(d, fs[1], fs)["trans_out"] == "cloud" and p.fx_spec(d, fs[2], fs)["trans_in"] == "cloud"
+assert p.fx_spec(d, fs[2], fs)["area"] is None  # 부분 클로즈업: 화면 가운데
+p.scene_dir(d, 0).mkdir(parents=True)
+p._save(p.scene_dir(d, 0) / "chars.json", {"boxes": {"the pup": [100, 200, 300, 500], "the T-rex": [600, 100, 900, 520]}})
+assert p.fx_area(d, fs[0]) == [round(100 * p.OUT_W / p.W), round(100 * p.OUT_H / p.H), round(900 * p.OUT_W / p.W),
+                               round(520 * p.OUT_H / p.H)]
+fs[1]["effect"] = "none"
+assert p.fx_spec(d, {**fs[1], "id": 1}, [fs[0], fs[1]]) is None  # 그릴 것이 없으면 그래픽 영상을 만들지 않는다
+# 타이틀: 첫 가사 자막 전까지, TITLE_SEC 사이
+p._save(d / "align.json", {"lines": [{"start": 4.0}]})
+assert p.title_span(d) == 4.0 - p.SUB_LEAD_SEC
+p._save(d / "align.json", {"lines": [{"start": 0.5}]})
+assert p.title_span(d) == p.TITLE_SEC[0]
+p._save(d / "align.json", {"lines": [{"start": 30.0}]})
+assert p.title_span(d) == p.TITLE_SEC[1]
+
+# 사람이 고치기: 그래픽·타이틀·로고를 바꾸면 영상은 그대로 두고 완성 영상만 지운다 (다시 합성). 새 컷이 아닌 씬의 전환은 바뀌지 않는다
+p._save(d / "manifest.json", {"scenes": fs})
+(d / "final.mp4").write_text("x")
+p.set_fx(d, 1, text="짠!/ ", effect="hearts", transition="iris")
+got = p._load(d / "manifest.json")["scenes"][1]
+assert (got["overlay_text"], got["effect"], got["transition"]) == ("짠!", "hearts", "cut") and not (d / "final.mp4").exists()
+p.set_fx(d, 2, transition="flash", effect="boom")
+assert p._load(d / "manifest.json")["scenes"][2]["transition"] == "flash" and p._load(d / "manifest.json")["scenes"][2]["effect"] == "none"
+buf = __import__("io").BytesIO()
+Image.new("RGB", (40, 20), "red").save(buf, "JPEG")
+(d / "final.mp4").write_text("x")
+p.set_brand(d, "logo", buf.getvalue())
+assert p.brand(d, "logo").name == "logo.png" and Image.open(d / "logo.png").mode == "RGBA" and not (d / "final.mp4").exists()
+p.set_brand(d, "logo")
+assert p.brand(d, "logo") is None and p.brand(d, "title") is None
+
+# 자막: 기본은 흰 글자 + 검은 테두리 (노래방 채우기 없음)
+p._save(d / "align.json", {"lines": [{"text": "반짝 반짝", "start": 1.0, "end": 2.0, "chars": line["chars"]}]})
+p.write_ass(d)
+ass = (d / "lyrics.ass").read_text()
+assert "\\k" not in ass and "Lyric,,0,0,0,,반짝 반짝" in ass and "Pretendard-ExtraBold,84,&H00FFFFFF," in ass
+
+# 합성: 그래픽이 있는 씬만 그래픽 영상을 얹고, 타이틀·로고를 얹은 뒤 자막, 마지막에 BT.709 YUV로 한 번만 바꾼다
+(d / "song.wav").write_text("x")
+for i in range(3):
+    p.scene_dir(d, i).mkdir(parents=True, exist_ok=True)
+logo = Image.new("RGBA", (200, 100), (0, 0, 255, 255))
+buf = __import__("io").BytesIO()
+logo.save(buf, "PNG")
+p.set_brand(d, "logo", buf.getvalue())
+(d / "fx").mkdir(exist_ok=True)
+(d / "fx/old_123.mov").write_text("x")
+args, real = [], p._ffmpeg
+p._ffmpeg = lambda *a, **kw: (args.append(a), (d / "final.tmp.mp4").write_text("x"))
+p.compose(d)
+p._ffmpeg = real
+a = args[0]
+graph = a[a.index("-filter_complex") + 1]
+fx_in = [x for x in a if str(x).startswith("fx/")]
+assert len(fx_in) == 4 and fx_in[-1].startswith("fx/logo_"), fx_in  # 씬 0(글자·반짝이), 1(하트·구름 나감), 2(구름 들어옴), 로고
+assert graph.count("overlay=format=gbrp:eof_action=pass") == 3 and f"overlay=x={p.LOGO_MARGIN}:y={p.LOGO_MARGIN}" in graph
+assert graph.index("overlay=x=") < graph.index("ass=lyrics.ass") < graph.index("out_color_matrix=bt709")
+assert a[a.index("-map", a.index("[out]")) + 1] == "7:a"  # 클립 3 + 그래픽 3 + 로고 → 노래는 8번째 입력
+assert not (d / "fx/old_123.mov").exists() and (d / "final.mp4").exists()
+assert Image.open(d / fx_in[-1]).height == round(p.OUT_H * p.LOGO_H)
 
 # 실행 잠금: 누가 쥐고 있으면 실행 중이고 두 번째 잠금은 실패, 놓으면 실행 중 아님
 d = Path(tempfile.mkdtemp())

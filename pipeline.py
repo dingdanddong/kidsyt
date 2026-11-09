@@ -12,6 +12,7 @@ Ollama 모델은 LLM 구간이 어떻게 끝나든(정상·에러·중지) 내�
 """
 
 import fcntl
+import hashlib
 import itertools
 import json
 import math
@@ -32,6 +33,7 @@ import numpy as np
 import ollama
 from PIL import Image
 
+import overlays
 ROOT = Path(__file__).parent
 PROJECTS = ROOT / "projects"
 FONTS = ROOT / "assets/fonts"  # Pretendard (OFL)
@@ -211,8 +213,10 @@ def align(proj):
     _save(proj / "align.json", {"duration": duration, "lines": out})
 
 
-# ── 자막 (.ass, 음절 단위 노래방 효과) ───────────────────────────
+# ── 자막 (.ass) ──────────────────────────────────────────────────
 
+# 기본은 흰 글자 + 검은 테두리 (참고 영상 방식). True면 노래방 효과: 아직 안 부른 글자는 흰색(Secondary), 부르는 순간 노란색(Primary)
+SUB_KARAOKE = False
 ASS_HEADER = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {OUT_W}
@@ -221,13 +225,12 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Lyric,Pretendard-ExtraBold,84,&H0000E5FF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,6,2,2,80,80,70,1
+Style: Lyric,Pretendard-ExtraBold,84,{"&H0000E5FF" if SUB_KARAOKE else "&H00FFFFFF"},&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,6,2,2,80,80,70,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 # 폰트 이름은 PostScript 이름으로 쓴다 ("Pretendard ExtraBold"는 libass가 못 찾는다).
-# 노래방 효과: 아직 안 부른 글자는 흰색(Secondary), 부르는 순간 노란색(Primary)으로 채워진다.
 SUB_LEAD_SEC = 0.3  # 부르기 직전에 미리 띄우는 시간
 SUB_HOLD_SEC = 1.0  # 다 부른 뒤 남겨 두는 시간
 
@@ -265,7 +268,8 @@ def write_ass(proj):
         nxt = lines[i + 1]["start"] if i + 1 < len(lines) else math.inf
         shown = max(line["start"] - SUB_LEAD_SEC, hidden)  # 앞 줄과 겹쳐 두 줄이 동시에 뜨지 않게
         hidden = max(min(line["end"] + SUB_HOLD_SEC, nxt - SUB_LEAD_SEC), line["end"])
-        events.append(f"Dialogue: 0,{_ass_time(shown)},{_ass_time(hidden)},Lyric,,0,0,0,,{karaoke(line, shown)}")
+        text = karaoke(line, shown) if SUB_KARAOKE else _ass_text(line["text"])
+        events.append(f"Dialogue: 0,{_ass_time(shown)},{_ass_time(hidden)},Lyric,,0,0,0,,{text}")
     (proj / "lyrics.ass").write_text(ASS_HEADER + "\n".join(events) + "\n")
 
 
@@ -311,7 +315,10 @@ def split_scenes(proj):
 # 같은 장소는 콘티의 배경 문장을 글자 그대로 같이 쓰고, 캐릭터는 늘 번호순으로 화면 왼쪽부터 서서 컷이 바뀌어도 자리가 같다.
 
 # 씬 그래프의 카메라·자리 값. 정해진 낱말 중에서만 고르게 해(JSON enum) 키프레임 프롬프트에 그대로 넣는다
-CAMERA_SHOTS = ["wide shot", "full shot", "medium shot", "close-up"]
+CAMERA_SHOTS = ["wide shot", "full shot", "medium shot", "close-up", "extreme close-up"]
+# 부분 클로즈업: 캐릭터 몸 한 부분(이빨·발톱·등판)만 화면 가득. 캐릭터 전체와 비교하는 검수(유사도·SAM2)는 맞지 않아 빼고,
+# VLM이 보이는 부위의 색·무늬만 원본과 비교한다 (detail)
+DETAIL_SHOT = "extreme close-up"
 CAMERA_ANGLES = ["eye level", "low angle", "high angle"]
 POSITIONS = {"left": 0.2, "center": 0.5, "right": 0.8}  # 화면 가로 위치 → 가운데 x (영역 분할 띠 경계를 정한다)
 POSITION_WORDS = {"left": "on the left side", "center": "in the middle", "right": "on the right side"}
@@ -371,8 +378,10 @@ STORY_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 노�
   - location: 장소 번호 (locations의 몇 번째인지, 1부터)
   - characters: 이 씬에 나오는 캐릭터 번호 목록 (1명 이상). 이야기가 이어지는 동안에는 바꾸지 않는다.
   - description: 장면 설명 한국어 한 줄 (사람이 검수할 때 읽는다)
-  - camera_shot: 샷 크기 (wide shot: 장소가 넓게, full shot: 캐릭터 전신, medium shot: 허리 위, close-up: 얼굴).
+  - camera_shot: 샷 크기 (wide shot: 장소가 넓게, full shot: 캐릭터 전신, medium shot: 허리 위, close-up: 얼굴,
+    extreme close-up: 캐릭터 몸 한 부분(이빨, 발톱, 등판, 긴 목, 꼬리, 눈)만 화면 가득).
     아이가 캐릭터를 잘 알아보게 대부분 full shot이나 medium shot. 같은 장소가 이어지면 가끔 바꿔 단조롭지 않게.
+    extreme close-up은 가사가 그 부위를 노래할 때만 쓰고, 그 씬 characters는 그 캐릭터 1명이다.
   - camera_angle: eye level, low angle(아래에서 올려다봄), high angle(위에서 내려다봄). 대부분 eye level.
   - positions: characters의 캐릭터마다 화면 가로 위치 left, center, right 중 하나 (같은 순서로). 번호가 작은 캐릭터가 늘 더
     왼쪽이다 (컷이 바뀌어도 자리가 같아야 아이가 헷갈리지 않는다). 혼자면 보통 center.
@@ -413,6 +422,8 @@ SCENE_PROMPT = """너는 유아용 동요 2D 애니메이션 연출가다. 곡 �
 
 KEYFRAME_FIELD = """- keyframe_prompt: 이 컷 첫 장면 이미지 프롬프트, 영어. 등장 캐릭터가 배경 속에 함께 있는 모습,
   캐릭터의 동작·표정, 구도. 2D cartoon, flat colors, children's animation style."""
+DETAIL_FIELD = """  카메라가 extreme close-up이다: {name}의 어느 부위(예: 이빨, 발톱, 등판, 꼬리)를 화면 가득 크게 보여 주는지
+  첫 문장에 쓴다 (예: An extreme close-up of {name}'s big round teeth). 몸 전체나 다른 캐릭터는 그리지 않는다."""
 ANCHOR_FIELD = """- keyframe_prompt: 이 씬이 시작할 때의 장면 이미지 프롬프트, 영어. 앞 씬 움직임이 끝난 뒤의 모습이다
   (같은 장소·같은 캐릭터·같은 구도에서 자세·표정·위치만 달라진다). 앞 씬 시작 모습에서 무엇이 어떻게 바뀌었는지 구체적으로 쓴다."""
 MOTION_FIELD = """- motion_prompt: 이 씬 {dur:.0f}초 동안의 움직임 프롬프트, 영어. {start}
@@ -481,7 +492,14 @@ def fix_positions(raw_chars, raw_pos, who):
 
 def camera_text(s):
     """씬 그래프의 카메라 → 키프레임 프롬프트 문장 (예전 기획은 없음)."""
+    if detail(s):
+        return f"Camera: {s['camera']}, only one part of the character's body fills the whole frame."
     return f"Camera: {s['camera']}." if s.get("camera") else ""
+
+
+def detail(s):
+    """부분 클로즈업 씬인지 (캐릭터 몸 한 부분만 화면 가득)."""
+    return bool(s) and str(s.get("camera", "")).startswith(DETAIL_SHOT)
 
 
 def location_text(loc):
@@ -515,9 +533,13 @@ def fix_story(raw, n_scenes, n_chars):
         loc = s.get("location") if 1 <= s.get("location", 0) <= len(locs) else prev["location"] if prev else 1
         who = (sorted({k for k in s.get("characters", []) if 1 <= k <= n_chars})
                or (prev["cast"] if prev else list(range(1, n_chars + 1))))
-        shot = not prev or loc != prev["location"] or who != prev["cast"] or run >= SHOT_MAX
-        run = 1 if shot else run + 1
         cam_shot = s.get("camera_shot") if s.get("camera_shot") in CAMERA_SHOTS else "full shot"
+        if cam_shot == DETAIL_SHOT and len(who) != 1:  # 부분 클로즈업은 한 캐릭터만 (누구의 어느 부위인지 분명하게)
+            cam_shot = "close-up"
+        # 부분 클로즈업으로 들어가거나 나올 때도 새 컷: 이어지는 씬은 앞 씬 키프레임의 구도를 그대로 지킨다 (anchor_text)
+        shot = (not prev or loc != prev["location"] or who != prev["cast"] or run >= SHOT_MAX
+                or (cam_shot == DETAIL_SHOT) != detail(prev))
+        run = 1 if shot else run + 1
         cam_angle = s.get("camera_angle") if s.get("camera_angle") in CAMERA_ANGLES else "eye level"
         out.append({"shot": bool(shot), "location": loc, "cast": who, "description": s.get("description", "").strip(),
                     "camera": f"{cam_shot}, {cam_angle}",
@@ -547,6 +569,12 @@ def plan(proj):
             if needs_cast(s):  # 영역 분할용 캐릭터별 장면 설명. 이 기능 전에 기획한 프로젝트도 여기서 채운다
                 _plan_cast(s, m)
                 _save(proj / "manifest.json", m)
+        if needs_fx(m):
+            _plan_fx(m, scenario)
+            _save(proj / "manifest.json", m)
+            print(f"화면 그래픽: 글자 {sum(bool(s['overlay_text']) for s in scenes)}개, "
+                  f"효과 {sum(s['effect'] != 'none' for s in scenes)}개, "
+                  f"전환 {sum(s['transition'] != 'cut' for s in scenes)}개", flush=True)
 
 
 def _ask(prompt, schema, num_ctx):
@@ -605,6 +633,7 @@ def _plan_scene(s, m, scenario):
     # 이미 있는 값은 다시 받지 않는다 (예전 기획에 이어지는 씬의 시작 장면만 채울 때 움직임은 그대로 둔다)
     keys = [k for k in (["keyframe_prompt"] if shot or anchor else []) + ["motion_prompt"] if not s.get(k)]
     fields = ([KEYFRAME_FIELD if shot else ANCHOR_FIELD] if "keyframe_prompt" in keys else []) + (
+        [DETAIL_FIELD.format(name=names[s["cast"][0] - 1])] if "keyframe_prompt" in keys and detail(s) else []) + (
         [MOTION_FIELD.format(dur=dur, start=start)] if "motion_prompt" in keys else [])
     prompt = SCENE_PROMPT.format(
         scenario=scenario,
@@ -666,6 +695,73 @@ def _plan_cast(s, m):
             s["keyframe_cast"] = out
             return
     print(f"씬 {s['id'] + 1}: 캐릭터별 장면 설명을 받지 못해 영역 분할 없이 그립니다", flush=True)
+
+
+# 화면 위에 얹는 그래픽 (overlays.py). 콘티 전체를 보고 정해야 아껴 쓴다 (씬마다 따로 물으면 거의 모든 씬에 넣었다).
+FX_SCHEMA = {
+    "type": "object",
+    "properties": {"scenes": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"scene": {"type": "integer"}, "text": {"type": "string"},
+                       "effect": {"type": "string", "enum": list(overlays.EFFECTS)},
+                       "transition": {"type": "string", "enum": list(overlays.TRANSITIONS)}},
+        "required": ["scene", "text", "effect", "transition"],
+    }}},
+    "required": ["scenes"],
+}
+
+FX_PROMPT = """너는 유아용 동요 2D 애니메이션 편집자다. 콘티가 정해졌고, 영상 위에 얹을 큰 글자·효과와 컷 전환을 정한다.
+
+시나리오
+{scenario}
+
+씬 (번호. [새 컷] 길이 · 가사 · 장면)
+{outline}
+
+필드: scenes — 씬마다 하나씩, 1번부터 {total}번까지 빠짐없이.
+- scene: 씬 번호
+- text: 화면 위쪽에 크게 띄울 한국어 글자. 대부분 씬은 빈 문자열("")이다. 노래·이야기의 중요한 순간에만, 영상 전체에서
+  {text_max}번 이하. 1~6글자로 짧게 (예: 출발!, 공룡 나라, 짠!, 최고!). 차례로 바뀌는 글자는 /로 나눈다 (예: 3/2/1/출발!).
+  가사를 그대로 옮기지 않는다 (가사는 자막으로 따로 나온다).
+- effect: 캐릭터 둘레에 얹을 효과. 대부분 none. sparkles(반짝이: 멋진 것·새로운 것을 보여 줄 때), hearts(좋아함·사랑),
+  stars(신남·성공), notes(음표: 노래·춤), confetti(색종이: 축하·파티), question(물음표: 궁금함·찾기), exclamation(느낌표: 놀람).
+  영상 전체에서 씬의 3분의 1 이하.
+- transition: [새 컷]으로 시작하는 씬에 들어올 때의 전환. 대부분 cut(바로 바뀜). 장소가 바뀔 때 cloud(구름 펑),
+  시간이 흐르거나 분위기가 바뀔 때 flash(흰 빛)나 rainbow(무지개 쓸기), 이야기가 끝날 때 iris(동그랗게 닫힘).
+  [새 컷]이 아닌 씬과 1번 씬은 cut."""
+
+
+def needs_fx(m):
+    """화면 글자·효과·전환을 아직 안 정했는지 (콘티가 있는 프로젝트만. 이 기능 전에 기획한 프로젝트도 여기서 채운다)."""
+    return "story" in m and any("effect" not in s for s in m["scenes"])
+
+
+def fix_fx(raw, scenes):
+    """LLM이 정한 그래픽을 규칙에 맞게: 정해진 값만, 글자는 짧게(따옴표 빼고), 전환은 새 컷의 첫 씬에만 (1번 씬 제외).
+    빠진 씬은 없음으로 둔다 (그래픽은 없어도 영상이 된다)."""
+    by_id = {x.get("scene"): x for x in (raw or {}).get("scenes", []) if isinstance(x, dict)}
+    out = []
+    for s in scenes:
+        x = by_id.get(s["id"] + 1, {})
+        text = "/".join(overlays.text_tokens(re.sub(r"[\"“”‘’'`]", "", str(x.get("text", "")))))
+        effect = x.get("effect") if x.get("effect") in overlays.EFFECTS else "none"
+        trans = x.get("transition") if x.get("transition") in overlays.TRANSITIONS else "cut"
+        out.append({"overlay_text": text, "effect": effect,
+                    "transition": trans if is_shot(s) and s["id"] > 0 else "cut"})
+    return out
+
+
+def _plan_fx(m, scenario):
+    scenes = m["scenes"]
+    outline = "\n".join(f"{s['id'] + 1}. {'[새 컷] ' if is_shot(s) else ''}{s['end'] - s['start']:.1f}초 · "
+                        f"{s['lyrics'] or '(간주)'} · {s.get('description', '')}" for s in scenes)
+    prompt = FX_PROMPT.format(scenario=scenario, outline=outline, total=len(scenes), text_max=max(2, round(len(scenes) / 5)))
+    try:
+        raw = _ask(prompt, FX_SCHEMA, 8192)
+    except ValueError:  # 출력이 잘려 JSON이 깨진 경우: 그래픽 없이
+        raw = None
+    for s, fx in zip(scenes, fix_fx(raw, scenes)):
+        s.update(fx)
 
 
 @contextmanager
@@ -1004,7 +1100,10 @@ def comfy(workflow, images, out, loras=(), files=None, also=(), regions=None, **
 
 
 def comfy_free():
-    httpx.post(f"{COMFY}/free", json={"unload_models": True, "free_memory": True})
+    try:
+        httpx.post(f"{COMFY}/free", json={"unload_models": True, "free_memory": True})
+    except httpx.HTTPError:  # ComfyUI가 꺼져 있으면 내릴 것도 없다 (합성만 다시 할 때)
+        pass
 
 
 # ── 5. 키프레임 ──────────────────────────────────────────────────
@@ -1047,7 +1146,7 @@ def keyframe_text(s):
     bg = s.get("background", "").strip().rstrip(".")
     if not bg:
         return s["keyframe_prompt"]
-    return " ".join(x for x in (_clean_kf(s["keyframe_prompt"], bg), camera_text(s), s.get("layout"),
+    return " ".join(x for x in (_clean_kf(s["keyframe_prompt"], bg), camera_text(s), None if detail(s) else s.get("layout"),
                                 f"The background is {bg}, filling the whole frame.", NO_TEXT) if x)
 
 
@@ -1135,9 +1234,10 @@ def keyframes(proj):
             if not out.exists():
                 out.parent.mkdir(parents=True, exist_ok=True)
                 prev = None if shot else start_image(proj, scenes[s["id"] - 1], scenes)
-                bg = place.get(s.get("location")) if shot and LOCATION_REF else None
+                # 부분 클로즈업은 배경이 거의 안 보여 장소 참조를 넣지 않고, 다음 컷의 장소 참조로도 쓰지 않는다
+                bg = place.get(s.get("location")) if shot and LOCATION_REF and not detail(s) else None
                 _keyframe(proj, s, chars, names, bg, kf_lock(proj, scenes), prev=prev)
-            if shot:
+            if shot and not detail(s):
                 place.setdefault(s.get("location"), out)
     finally:
         comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
@@ -1213,7 +1313,8 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
         top, count = [], {}
         for c in cands:  # 기준을 넘은 후보 중 모델마다 상위 VLM_TOP개 (두 모델을 비교할 때 한쪽이 VLM을 못 받는 일이 없게)
             m = qa.get("models", {}).get(c.name, "klein")
-            if scores[c.name] >= KF_SIM_MIN and not problems.get(c.name) and count.get(m, 0) < VLM_TOP:
+            # 부분 클로즈업은 캐릭터 전체 원본과의 유사도가 낮게 나오는 게 정상이라 기준 없이 줄 순서대로 VLM에 보낸다
+            if (detail(s) or scores[c.name] >= KF_SIM_MIN) and not problems.get(c.name) and count.get(m, 0) < VLM_TOP:
                 count[m] = count.get(m, 0) + 1
                 top.append(c)
         with llm(VLM_MODEL):
@@ -1288,7 +1389,7 @@ def keyframe_score(proj):
         who = tuple(cast(s, n_chars))
         if who not in refs:
             refs[who] = embed([ref_image(proj, who)])
-        if CHAR_CHECK:
+        if CHAR_CHECK and not detail(s):  # 부분 클로즈업은 캐릭터 전체를 찾을 수 없다 (화면 전체 유사도로 줄만 세운다)
             checker = checker or _checker(embed)
             found = _load(d / "kf_chars.json") or {}
             for c in new:
@@ -1297,7 +1398,7 @@ def keyframe_score(proj):
             _save(d / "kf_chars.json", found)
         for c in new:
             # 화면 전체 유사도는 배경이 좌우한다 (욕실 0.2, 풀밭 0.8). 캐릭터별 검수가 있으면 잘라 본 캐릭터 유사도로 줄 세운다
-            scores[c.name] = (min(found[c.name]["sims"].values()) if CHAR_CHECK else
+            scores[c.name] = (min(found[c.name]["sims"].values()) if CHAR_CHECK and not detail(s) else
                               round((embed([Image.open(c).convert("RGB")]) @ refs[who].T).item(), 3))
         _save(d / "kf_scores.json", scores)
 
@@ -1369,7 +1470,7 @@ def score(proj):
             idx = np.linspace(0, len(frames) - 1, 8).astype(int)
             sim = (embed([Image.fromarray(frames[i]) for i in idx]) @ ref.T).min().item()
             scores[c.name] = {"dino": round(sim, 3), "flicker": round(flicker(frames), 2)}
-            if CHAR_CHECK:
+            if CHAR_CHECK and not detail(s):  # 부분 클로즈업은 캐릭터 전체를 따라갈 수 없다 (VLM이 부위를 본다)
                 checker = checker or _checker(embed)
                 found = _start_chars(proj, s, who, checker)
                 small = _frames(c, W // 2, H // 2)
@@ -1426,16 +1527,35 @@ KF_VLM_PROMPT = """첫 번째 이미지는 캐릭터 원본이고(여러 명이�
 - ok: 깨지지 않았으면 true"""
 
 
+# 부분 클로즈업: 몸 일부만 보이는 게 정상이다. 보이는 부위가 원본의 같은 부위와 맞는지만 본다
+DETAIL_RULE = """이 장면은 캐릭터 몸의 한 부분(이빨·발톱·등판·꼬리 등)을 화면 가득 크게 보여 주는 클로즈업이다.
+몸 전체가 안 보이고 일부만 크게 보이는 것은 정상이니 깨짐으로 보지 않는다. 보이는 부위가 원본의 같은 부위와 색·무늬·모양이 맞는지 본다.
+깨짐: 보이는 부위의 색·무늬가 원본과 다름, 녹거나 뭉개짐, 원본에 없는 부위(사람 손 등)가 생김, 다른 캐릭터·동물이 나옴,
+화면에 글자·말풍선이 있음."""
+KF_VLM_DETAIL = """첫 번째 이미지는 캐릭터 원본이고, 두 번째 이미지는 그 캐릭터가 나오는 어린이 애니메이션 장면이다.
+장면 속 캐릭터가 깨졌는지 판정하라.
+""" + DETAIL_RULE + """
+- original: 원본 캐릭터의 부위별 색·무늬 목록 (원본 이미지만 보고)
+- reason: 판정 이유 한국어 한 줄
+- ok: 깨지지 않았으면 true"""
+VLM_DETAIL = f"""첫 번째 이미지는 캐릭터 원본이고, 나머지 {VLM_FRAMES}장은 어린이 애니메이션 클립에서 시간 순서대로 뽑은 프레임이다.
+클립 속 캐릭터가 원본과 달라졌거나 형태가 무너졌는지 판정하라.
+""" + DETAIL_RULE + """
+- original: 원본 캐릭터의 부위별 색·무늬 목록 (원본 이미지만 보고)
+- reason: 판정 이유 한국어 한 줄 (달라진 것이 있으면 무엇이 어떻게 바뀌었는지)
+- ok: 깨짐이 하나도 없으면 true"""
+
+
 def vlm_keyframe(proj, s, img):
     ref = ref_image(proj, cast(s, len(characters(proj))))
-    return _vlm(KF_VLM_PROMPT, [_jpeg(ref), _jpeg(Image.open(img).convert("RGB"))])
+    return _vlm(KF_VLM_DETAIL if detail(s) else KF_VLM_PROMPT, [_jpeg(ref), _jpeg(Image.open(img).convert("RGB"))])
 
 
 def vlm_check(proj, s, clip):
     frames = _frames(clip, 640, 360)  # 작은 소품이 바뀐 것도 보이게
     idx = np.linspace(0, len(frames) - 1, VLM_FRAMES).astype(int)
     images = [_jpeg(ref_image(proj, cast(s, len(characters(proj)))))] + [_jpeg(Image.fromarray(frames[i])) for i in idx]
-    return _vlm(VLM_PROMPT, images)
+    return _vlm(VLM_DETAIL if detail(s) else VLM_PROMPT, images)
 
 
 def _vlm(prompt, images):
@@ -1488,7 +1608,8 @@ def judge(proj, s):
     scores = _load(d / "scores.json")
     cands = [c for c in sorted(d.glob(f"c{qa['attempt']}_*.mp4"))
              # dino는 화면 전체 유사도라 배경이 좌우한다 (욕실 0.2). 캐릭터를 따라가 잰 점수(chars)가 있으면 그것으로 본다 (미달은 problems에)
-             if (scores[c.name].get("chars") or scores[c.name]["dino"] >= DINO_MIN) and scores[c.name]["flicker"] <= FLICKER_MAX
+             if (detail(s) or scores[c.name].get("chars") or scores[c.name]["dino"] >= DINO_MIN)
+             and scores[c.name]["flicker"] <= FLICKER_MAX
              and not scores[c.name].get("problems")]  # 캐릭터별 검수(SAM2)에 걸린 후보는 VLM에 보내지 않고 버린다
     cands.sort(key=lambda c: (-scores[c.name]["dino"], c.name))
     for c in cands[:VLM_TOP]:
@@ -1649,23 +1770,140 @@ def clips(proj):
 # ── 8. 합성 ──────────────────────────────────────────────────────
 
 
+# 타이틀·로고: 프로젝트에 올린 그림 (화면에서 올린다). 타이틀은 첫 가사 전까지(TITLE_SEC 사이), 로고는 내내 왼쪽 위
+BRAND = {"title": "title.png", "logo": "logo.png"}
+TITLE_SEC = (2.5, 6.0)
+LOGO_H = 0.11  # 로고 높이 (화면 높이 비율)
+LOGO_MARGIN = 32  # 화면 가장자리에서 띄우는 px (1080p)
+
+
+def brand(proj, kind):
+    """올린 타이틀·로고 그림 경로 (없으면 None)."""
+    return f if (f := proj / BRAND[kind]).exists() else None
+
+
+def set_brand(proj, kind, data=None):
+    """타이틀·로고 그림을 넣거나(data) 지운다(None). 투명 배경을 지키려고 PNG로 저장한다. 완성 영상만 다시 합성하면 된다."""
+    f = proj / BRAND[kind]
+    if data is None:
+        f.unlink(missing_ok=True)
+    else:
+        Image.open(BytesIO(data)).convert("RGBA").save(f)
+    (proj / "final.mp4").unlink(missing_ok=True)
+
+
+def set_fx(proj, i, text=None, effect=None, transition=None):
+    """씬 i의 화면 글자·효과·전환을 사람이 고친다. 영상은 그대로, 완성 영상만 다시 합성한다."""
+    m = _load(proj / "manifest.json")
+    s = m["scenes"][i]
+    if text is not None:
+        s["overlay_text"] = "/".join(overlays.text_tokens(text))
+    if effect in overlays.EFFECTS:
+        s["effect"] = effect
+    if transition in overlays.TRANSITIONS:
+        s["transition"] = transition if is_shot(s) and i > 0 else "cut"
+    _save(proj / "manifest.json", m)
+    (proj / "final.mp4").unlink(missing_ok=True)
+
+
+def title_span(proj):
+    """타이틀을 보여 줄 시간(초): 첫 가사 자막이 뜨기 전까지, TITLE_SEC 사이로."""
+    lines = (_load(proj / "align.json") or {}).get("lines") or []
+    first = lines[0]["start"] - SUB_LEAD_SEC if lines else TITLE_SEC[1]
+    return min(max(first, TITLE_SEC[0]), TITLE_SEC[1])
+
+
+def fx_area(proj, s):
+    """효과를 둘 캐릭터 자리 [x0, y0, x1, y1] (최종 화면 좌표). 검수 때 시작 그림에서 찾은 캐릭터 상자(chars.json)가 있으면
+    그것, 없으면 기획의 가로 자리로 어림한다. 부분 클로즈업이나 둘 다 없으면 None (화면 가운데)."""
+    if detail(s):
+        return None
+    boxes = list(((_load(scene_dir(proj, s["id"]) / "chars.json") or {}).get("boxes") or {}).values())
+    if boxes:
+        sx, sy = OUT_W / W, OUT_H / H
+        return [round(min(b[0] for b in boxes) * sx), round(min(b[1] for b in boxes) * sy),
+                round(max(b[2] for b in boxes) * sx), round(max(b[3] for b in boxes) * sy)]
+    if s.get("positions"):
+        xs = [POSITIONS[x] for x in s["positions"]]
+        return [round((min(xs) - 0.13) * OUT_W), round(0.3 * OUT_H), round((max(xs) + 0.13) * OUT_W), round(0.9 * OUT_H)]
+    return None
+
+
+def fx_spec(proj, s, scenes, title_end=0.0):
+    """씬 하나의 그래픽 (overlays.SceneLayer). 전환은 새 컷의 첫 씬으로 들어올 때(trans_in)와 다음 씬이 새 컷일 때(trans_out).
+    타이틀이 떠 있는 동안 시작하는 씬은 화면 글자를 빼서 겹치지 않게 한다. 그릴 것이 없으면 None."""
+    nxt = scenes[s["id"] + 1] if s["id"] + 1 < len(scenes) else None
+    spec = {"frames": scene_frames(s), "fps": FPS, "size": [OUT_W, OUT_H],
+            "text": "" if s["start"] < title_end else s.get("overlay_text", ""), "effect": s.get("effect", "none"),
+            "trans_in": s.get("transition", "cut") if is_shot(s) and s["id"] > 0 else "cut",
+            "trans_out": nxt.get("transition", "cut") if nxt and is_shot(nxt) else "cut",
+            "area": fx_area(proj, s), "seed": s["id"]}
+    return spec if overlays.needed(spec) else None
+
+
+def _fx_file(proj, name, spec, make):
+    """그래픽 영상을 fx/<이름>_<내용 해시>.mov로 만든다. 내용(spec)과 그리는 코드(overlays.py)가 같으면 다시 쓰지 않는다."""
+    key = hashlib.sha1(json.dumps(spec, sort_keys=True).encode() + Path(overlays.__file__).read_bytes()).hexdigest()[:12]
+    out = proj / "fx" / f"{name}_{key}.mov"
+    if not out.exists():
+        out.parent.mkdir(exist_ok=True)
+        overlays.render(make(), out)
+    return out
+
+
 def compose(proj):
-    """선정 클립을 씬 길이(프레임 단위)로 잘라 잇고, 원곡 오디오와 노래방 자막을 합친다."""
+    """선정 클립을 씬 길이(프레임 단위)로 잘라 잇고, 그래픽(화면 글자·효과·전환, 타이틀, 로고)을 얹고, 원곡 오디오와 자막을 합친다.
+    그래픽은 RGB에서 얹고 마지막에 한 번만 BT.709 YUV로 바꾼다 (YUV에 얹으면 그래픽 색이 BT.601로 바뀌어 조금 틀어진다)."""
+    write_ass(proj)  # 자막 모양을 바꿨을 수 있어 매번 새로 쓴다 (빠르다)
     scenes = _load(proj / "manifest.json")["scenes"]
-    inputs, parts = [], []
+    title, logo = brand(proj, "title"), brand(proj, "logo")
+    title_end = title_span(proj) if title else 0.0
+    used, inputs, parts = set(), [], []
     for i, s in enumerate(scenes):
         inputs += ["-i", f"scenes/{i:03d}/clip.mp4"]
         n = scene_frames(s)
         # 모델이 프레임을 덜 만들었으면 마지막 프레임을 늘려서라도 길이를 맞춘다
-        # 색 공간: 클립마다 붙은 표시(없으면 BT.601)대로 읽어 HD 표준 BT.709로 바꾸고, 결과에도 BT.709라고 적는다.
+        # 색 공간: 클립마다 붙은 표시(없으면 BT.601)대로 읽어 RGB로 바꾸고, 마지막에 HD 표준 BT.709로 바꿔 결과에도 BT.709라고 적는다.
         # 표시 없이 BT.601 값을 그대로 HD로 내보내면 플레이어가 BT.709로 읽어 빨강·초록이 틀어진다
         parts.append(f"[{i}:v]fps={FPS},tpad=stop_mode=clone:stop={n},trim=end_frame={n},setpts=PTS-STARTPTS,"
-                     f"scale={OUT_W}:{OUT_H}:flags=lanczos:in_color_matrix=auto:out_color_matrix=bt709:out_range=tv,"
-                     f"setsar=1[v{i}]")
-    chain = "".join(f"[v{i}]" for i in range(len(scenes)))
+                     f"scale={OUT_W}:{OUT_H}:flags=lanczos:in_color_matrix=auto:in_range=auto,format=gbrp,setsar=1[b{i}]")
+    k = len(scenes)
+    for i, s in enumerate(scenes):
+        if spec := fx_spec(proj, s, scenes, title_end):
+            f = _fx_file(proj, f"{i:03d}", spec, lambda: overlays.SceneLayer(spec))
+            used.add(f.name)
+            inputs += ["-i", f"fx/{f.name}"]
+            parts.append(f"[b{i}][{k}:v]overlay=format=gbrp:eof_action=pass[v{i}]")
+            k += 1
+        else:
+            parts.append(f"[b{i}]null[v{i}]")
+    chain = "".join(f"[v{i}]" for i in range(len(scenes))) + f"concat=n={len(scenes)}:v=1:a=0"
+    if title:
+        n = round(title_end * FPS)
+        spec = {"title": hashlib.sha1(title.read_bytes()).hexdigest(), "frames": n, "fps": FPS, "size": [OUT_W, OUT_H]}
+        f = _fx_file(proj, "title", spec, lambda: overlays.TitleLayer(title, n, FPS, (OUT_W, OUT_H)))
+        used.add(f.name)
+        inputs += ["-i", f"fx/{f.name}"]
+        chain += f"[c0];[c0][{k}:v]overlay=format=gbrp:eof_action=pass"
+        k += 1
+    if logo:
+        f = proj / "fx" / f"logo_{hashlib.sha1(logo.read_bytes()).hexdigest()[:12]}_{OUT_H}.png"
+        if not f.exists():
+            f.parent.mkdir(exist_ok=True)
+            img = Image.open(logo).convert("RGBA")
+            h = round(OUT_H * LOGO_H)
+            img.resize((max(1, round(img.width * h / img.height)), h), Image.LANCZOS).save(f)
+        used.add(f.name)
+        inputs += ["-i", f"fx/{f.name}"]  # 그림 한 장: overlay가 끝까지 마지막 프레임을 되풀이한다 (eof_action 기본 repeat)
+        chain += f"[c1];[c1][{k}:v]overlay=x={LOGO_MARGIN}:y={LOGO_MARGIN}:format=gbrp"
+        k += 1
+    for f in (proj / "fx").glob("*") if (proj / "fx").exists() else []:
+        if f.name not in used:  # 내용이 바뀌어 안 쓰는 예전 그래픽
+            f.unlink()
     fonts = os.path.relpath(FONTS, proj)
-    graph = ";".join(parts) + f";{chain}concat=n={len(scenes)}:v=1:a=0,ass=lyrics.ass:fontsdir={fonts}[out]"
-    _ffmpeg(*inputs, "-i", song(proj).name, "-filter_complex", graph, "-map", "[out]", "-map", f"{len(scenes)}:a",
+    graph = (";".join(parts) + f";{chain},ass=lyrics.ass:fontsdir={fonts},"
+             f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[out]")
+    _ffmpeg(*inputs, "-i", song(proj).name, "-filter_complex", graph, "-map", "[out]", "-map", f"{k}:a",
             "-c:v", "h264_videotoolbox", "-b:v", "12M", "-pix_fmt", "yuv420p", "-colorspace", "bt709",
             "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:a", "aac", "-b:a", "192k",
             "-shortest", "final.tmp.mp4", cwd=proj)
@@ -1735,7 +1973,8 @@ def stop(proj):
 
 
 PLAN_FIELDS = ("description", "background", "keyframe_prompt", "keyframe_cast", "motion_prompt", "shot", "location", "cast",
-               "layout", "camera", "positions", "characters", "link")  # 뒤 둘은 예전 형식
+               "layout", "camera", "positions", "overlay_text", "effect", "transition",
+               "characters", "link")  # 뒤 둘은 예전 형식
 
 
 def invalidate(proj, changed):

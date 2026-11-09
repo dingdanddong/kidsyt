@@ -358,6 +358,31 @@ final = proj / "final.mp4"
 m = p._load(proj / "manifest.json")
 scenes = m["scenes"] if m else []
 fallbacks = [s["id"] + 1 for s in scenes if (p._load(p.scene_dir(proj, s["id"]) / "qa.json") or {}).get("fallback")]
+
+has_brand = [n for k, n in (("title", "타이틀"), ("logo", "로고")) if p.brand(proj, k)]
+with st.expander("타이틀·채널 로고" + (f" ({', '.join(has_brand)})" if has_brand else "")):
+    st.caption("타이틀: 영상 처음, 첫 가사 자막 전까지(2.5~6초) 얹는 그림. 투명 배경 PNG(글자 로고)는 위쪽 가운데에 튀어나오고, "
+               "꽉 찬 그림은 화면 전체를 덮는다. 로고: 영상 내내 왼쪽 위에 작게. 넣거나 바꾸면 완성 영상만 다시 합성한다 (전체 실행).")
+    for col, kind, label in zip(st.columns(2), ("title", "logo"), ("타이틀", "채널 로고")):
+        with col:
+            st.markdown(f"**{label}**")
+            cur = p.brand(proj, kind)
+            if cur:
+                st.image(str(cur), width=280)
+                st.button(f"{label} 지우기", key=f"brand_del_{kind}_{project}", on_click=p.set_brand, args=(proj, kind),
+                          disabled=running or editing)
+            bkey = f"brand_v_{kind}_{project}"
+            bv = st.session_state.setdefault(bkey, 0)  # 넣은 뒤 칸을 비우려고 키를 바꾼다
+            up = st.file_uploader(label, type=["png", "jpg", "jpeg", "webp"], key=f"brand_{kind}_{project}_{bv}",
+                                  disabled=running or editing, label_visibility="collapsed")
+            if up and st.button(f"이 그림으로 {'바꾸기' if cur else '넣기'}", key=f"brand_set_{kind}_{project}",
+                                disabled=running or editing):
+                p.set_brand(proj, kind, up.getvalue())
+                st.session_state[bkey] = bv + 1
+                st.rerun()
+
+if not final.exists() and scenes and all((p.scene_dir(proj, s["id"]) / "clip.mp4").exists() for s in scenes):
+    st.info("그래픽·타이틀·로고를 고쳐 완성 영상을 다시 합성해야 합니다. **전체 실행**을 누르면 영상은 그대로 두고 합성만 다시 합니다.")
 if final.exists():
     st.subheader("완성 영상")
     st.video(str(final))
@@ -401,7 +426,8 @@ for s in scenes:
             st.markdown(f'<div class="scene-busy"><i></i>{s["id"] + 1}번 씬 {current["stage"]}</div>', unsafe_allow_html=True)
         info, kf, clip = st.columns([2, 1, 1])
         info.markdown(f"**{s['id'] + 1}. {mmss(s['start'])}–{mmss(s['end'])}** · {s['end'] - s['start']:.1f}초"
-                      + (" · **새 컷**" if shot and "story" in m else "") + (" · **뼈대 영상**" if drive else ""))
+                      + (" · **새 컷**" if shot and "story" in m else "") + (" · **부분 클로즈업**" if p.detail(s) else "")
+                      + (" · **뼈대 영상**" if drive else ""))
         info.caption(s["lyrics"] or "(간주)")
         if s.get("description"):
             info.write(s["description"])
@@ -446,6 +472,27 @@ for s in scenes:
                     sims = ", ".join(f"{n} {x}" for n, x in sc.get("chars", {}).items())
                     st.text(f"{c}: 유사도 {sc['dino']} · 깜빡임 {sc['flicker']}" + (f" · 캐릭터별 {sims}" if sims else "")
                             + vlm + "".join(f"\n   ✗ {x}" for x in sc.get("problems", [])))
+        if "effect" in s:  # 화면 그래픽 (기획 LLM이 제안, 여기서 고친다). 바꾸면 완성 영상만 다시 합성한다
+            fx_on = [x for x in (s.get("overlay_text"), p.overlays.EFFECTS[s["effect"]] if s["effect"] != "none" else "",
+                                 p.overlays.TRANSITIONS[s["transition"]] if s.get("transition", "cut") != "cut" else "") if x]
+            with info.expander("화면 그래픽" + (f" ({' · '.join(fx_on)})" if fx_on else "")):
+                st.caption("화면 위쪽 큰 글자는 /로 나누면 차례로 바뀐다 (예: 3/2/1/출발!). 전환은 새 컷으로 들어올 때만. "
+                           "고치면 영상은 그대로, 완성 영상만 다시 합성한다.")
+                fx_dis = running or editing
+                k_t = f"fxt_{project}_{s['id']}_{s.get('overlay_text', '')}"  # 저장된 값이 바뀌면 칸을 새로 만든다
+                st.text_input("화면 글자", s.get("overlay_text", ""), key=k_t, disabled=fx_dis, placeholder="없음",
+                              on_change=lambda i=s["id"], k=k_t: p.set_fx(proj, i, text=st.session_state[k]))
+                c1, c2 = st.columns(2)
+                k_e = f"fxe_{project}_{s['id']}_{s['effect']}"
+                c1.selectbox("효과", list(p.overlays.EFFECTS), index=list(p.overlays.EFFECTS).index(s["effect"]), key=k_e,
+                             format_func=p.overlays.EFFECTS.get, disabled=fx_dis,
+                             on_change=lambda i=s["id"], k=k_e: p.set_fx(proj, i, effect=st.session_state[k]))
+                if shot and s["id"] > 0:
+                    trans = s.get("transition", "cut")
+                    k_r = f"fxr_{project}_{s['id']}_{trans}"
+                    c2.selectbox("들어올 때 전환", list(p.overlays.TRANSITIONS), index=list(p.overlays.TRANSITIONS).index(trans),
+                                 key=k_r, format_func=p.overlays.TRANSITIONS.get, disabled=fx_dis,
+                                 on_change=lambda i=s["id"], k=k_r: p.set_fx(proj, i, transition=st.session_state[k]))
         with info.expander("특수 동작: 뼈대 영상" + (" (있음)" if drive else "")):
             st.caption("캐릭터가 해 본 적 없는 복잡한 동작이 필요하면 막대기 인간·3D 더미가 그 동작을 하는 영상을 올린다. "
                        "이 씬만 Wan Animate 2가 시작 이미지의 캐릭터에 뼈대의 움직임을 입힌다. 올리거나 지우면 이 씬부터 컷 끝까지 "
