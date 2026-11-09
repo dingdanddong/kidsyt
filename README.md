@@ -21,6 +21,24 @@
 
 정렬 모델(wav2vec2 한국어 약 1.2GB), DINOv2(약 350MB), SAM2(`facebook/sam2.1-hiera-base-plus`, 약 320MB)는 처음 쓸 때 자동으로 받는다.
 
+### GPU 메모리 한도 (선택, 큰 모델용)
+
+Mac은 GPU(Metal)가 쓸 수 있는 메모리 한도를 macOS가 정한다 (36GB Mac은 약 27GB). Qwen 편집(모델 14.7GB + 글 인코더 9GB),
+Wan Animate 2(13.5GB) 같은 큰 모델이 모자라 느려지거나 멈추면 한도를 올린다.
+
+```sh
+sudo ./gpu_memory.sh          # 30720MB(30GB)로. 36GB Mac이면 macOS·앱에 약 6GB가 남는다
+sudo ./gpu_memory.sh 28672    # 다른 값(MB)으로
+sudo ./gpu_memory.sh off      # 원래대로 (macOS 기본값)
+sysctl iogpu.wired_limit_mb   # 지금 값 (0이면 macOS 기본값)
+```
+
+- `sysctl -w iogpu.wired_limit_mb=…`로 바로 바꾸고, 재부팅하면 원래대로 돌아가서 부팅 때마다 다시 거는
+  `/Library/LaunchDaemons/local.iogpu.plist`도 깐다 (`off`가 지운다).
+- 전체 메모리에서 4GB는 꼭 남긴다 (그보다 크게 주면 거부한다). 너무 적게 남기면 시스템이 멈추거나 재부팅될 수 있다.
+- 바꾼 뒤 ComfyUI를 다시 시작해야 새 한도를 쓴다: `launchctl kickstart -k gui/$(id -u)/local.comfyui`
+- 파이프라인 코드는 이 값을 바꾸지 않는다 (관리자 권한이 필요해서, 이 스크립트를 직접 실행할 때만 바뀐다).
+
 ### ComfyUI (키프레임·영상 생성)
 
 `~/kidsyt/ComfyUI`에 설치돼 있다 (Python 3.12 `.venv`, torch 안정판 MPS, GGUF 모델용 `custom_nodes/ComfyUI-GGUF`).
