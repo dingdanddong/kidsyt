@@ -42,8 +42,9 @@ KAGGLE_GPU = "NvidiaTeslaT4"
 KAGGLE_POLL_SEC = 120  # 학습 상태를 확인하는 간격
 KAGGLE_STATUS_RETRIES = 15  # 상태 조회가 이만큼 연속 실패해야(약 30분) 학습 실패로 본다
 # Kaggle은 한 번에 12시간까지만 돌린다. 끝내지 못하면 마지막 중간본에서 다음 실행으로 이어 학습한다 (처음 실행 포함 최대 횟수).
-# 무료 GPU는 한 주에 30시간이라 3번(약 33시간)이면 한 주 한도를 거의 다 쓴다
-KAGGLE_RUNS = 3
+# 3000스텝 + DOP는 T4에서 스텝당 약 44초라 한 번에 약 750스텝 → 4번(약 40시간). 무료 GPU는 한 주에 30시간이라 두 주에 걸친다
+# (한도가 끝나 실패하면 다음 주에 화면의 이어서 학습으로 잇는다)
+KAGGLE_RUNS = 4
 JOB_TITLE = {"base": "== 3D 기준 그림 후보를 만듭니다", "images": "== 학습 이미지를 만듭니다", "train": "== 학습을 시작합니다",
              "resume": "== 마지막 중간본에서 이어서 학습합니다"}
 
@@ -429,6 +430,12 @@ def train(name, api=None, sleep=time.sleep, resume=False):
                     raise RuntimeError("이어서 할 Kaggle 학습 기록이 없습니다. 학습 시작을 누르세요.")
                 print("Kaggle에서 마지막 중간본을 찾습니다", flush=True)
                 ck = checkpoint(api, info["kernel"], cid, work)
+                old = work / "resume_data" / f"{cid}_{info.get('resumed_from', 0):09d}.safetensors"
+                if not ck and info.get("resumed_from") and old.exists():
+                    # 마지막 실행이 중간본을 남기기 전에 실패했다 (한 주 GPU 한도가 끝난 뒤 맡긴 실행 등): 그 실행이 이어받으려던 중간본에서 다시.
+                    # 올릴 때 지우는 폴더(resume_data)라 받은 중간본 자리로 옮겨 둔다
+                    shutil.copytree(old.parent, work / "resume", dirs_exist_ok=True)
+                    ck = (info["resumed_from"], work / "resume" / old.name)
                 if not ck:
                     raise RuntimeError("Kaggle에 이어서 학습할 중간본이 남아 있지 않습니다 (시간 초과로 끊기면서 저장 파일이 남지 않았을 수 "
                                        "있다). 다시 학습을 누르세요. 이제 노트북이 12시간 전에 스스로 멈춰 중간본을 남깁니다.")

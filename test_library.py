@@ -315,15 +315,18 @@ assert (p.COMFY_LORAS / lib.lora_file("뽀삐")).read_text() == "final" and (tmp
 assert "1750/3000스텝에서 멈췄습니다" in printed.getvalue()
 
 # 실행 횟수를 다 썼는데도 끝나지 않으면: 마지막 실행이 남긴 중간본이라도 쓰고 화면에 알린다
-api = FakeKaggle([stopped, {**stopped, "files": {**stopped["files"], ck(2000): "lora2000",
-                                                f"{cid}_progress.json": json.dumps({"step": 2000, "steps": 3000, "done": False})}},
-                  {**stopped, "files": {**stopped["files"], ck(2250): "lora2250", f"{cid}.safetensors": "partial2250",
-                                        f"{cid}_progress.json": json.dumps({"step": 2250, "steps": 3000, "done": False})}}])
+def stop_at(step):
+    return {**stopped, "files": {**stopped["files"], ck(step): f"lora{step}", f"{cid}.safetensors": f"partial{step}",
+                                 f"{cid}_progress.json": json.dumps({"step": step, "steps": 3000, "done": False})}}
+
+
+last = 1750 + 250 * (lib.KAGGLE_RUNS - 1)
+api = FakeKaggle([stop_at(1750 + 250 * i) for i in range(lib.KAGGLE_RUNS)])
 with contextlib.redirect_stdout(io.StringIO()):
     lib.train("뽀삐", api=api, sleep=lambda s: None)
 info = lib.lora("뽀삐")
-assert info["state"] == "done" and info["partial"] == "2250/3000스텝" and info["run"] == lib.KAGGLE_RUNS, info
-assert (p.COMFY_LORAS / lib.lora_file("뽀삐")).read_text() == "partial2250"
+assert info["state"] == "done" and info["partial"] == f"{last}/3000스텝" and info["run"] == lib.KAGGLE_RUNS, info
+assert (p.COMFY_LORAS / lib.lora_file("뽀삐")).read_text() == f"partial{last}"
 
 # Kaggle이 끊었는데 중간본 파일이 안 남았으면 이어 할 수 없다 → 실패로 남기고, 화면의 이어서 학습도 같은 이유로 실패한다
 api = FakeKaggle([{**killed, "files": {}}])
@@ -351,6 +354,17 @@ info = lib.lora("뽀삐")
 assert info["state"] == "done" and info["run"] == 2 and info["resumed_from"] == 2500, info
 assert [e[2] for e in api.log if e[0] == "push"] == [[f"me/kidsyt-{cid}", f"me/kidsyt-{cid}-resume"]]
 assert lib.JOB_TITLE["resume"]
+
+# 이어 맡긴 실행이 중간본을 남기기 전에 실패했으면 (한 주 GPU 한도가 끝난 뒤 등): 그 실행이 이어받으려던 중간본(올릴 때 남긴 사본)에서 다시
+p._save(tmp / "library/뽀삐/lora.json", {"state": "error", "kernel": f"me/kidsyt-train-{cid}", "run": 3, "resumed_from": 2500})
+api = FakeKaggle([finished])
+api.run, api.runs = 0, [{"statuses": [E]}, finished]  # 마지막 실행: 결과 파일도 저장 기록도 없다
+with contextlib.redirect_stdout(io.StringIO()):
+    lib.train("뽀삐", api=api, sleep=lambda s: None, resume=True)
+info = lib.lora("뽀삐")
+assert info["state"] == "done" and info["run"] == 4 and info["resumed_from"] == 2500, info
+assert api.uploads == [sorted([f"{cid}_000002500.safetensors", "dataset-metadata.json", "optimizer.pt"])], api.uploads
+assert (tmp / "library/뽀삐/kaggle/resume_data/optimizer.pt").read_text() == "opt2500"
 
 # 예전 2D로 만든 학습 이미지(화풍 표시 없음)는 없는 것으로 보고 다시 만든다. 기준 그림을 바꾸면 학습 이미지를 지운다
 d = lib.train_dir("뽀삐")
