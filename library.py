@@ -60,6 +60,14 @@ RUNPOD_GPUS = ["NVIDIA GeForce RTX 4090", "NVIDIA L40S", "NVIDIA RTX A6000"]
 RUNPOD_HOURS = 8  # 요금 상한: 노트북이 이 안에 다음 중간 저장까지 못 갈 것 같으면 멈추고, 1시간이 더 지나면 학습을 강제로 끝낸다
 RUNPOD_GRACE_SEC = 3600  # 학습이 끝났는데 결과를 받아 가지 않으면(앱이 꺼짐 등) 이만큼 기다렸다가 Pod가 스스로 지운다
 RUNPOD_DIR = "/workspace"
+# Pod가 스스로 지우는 스크립트. Pod 전용 키(PID 1의 환경 변수)는 REST API에서는 403이고 GraphQL에서는 된다 (2026-11 확인)
+RUNPOD_CLEANUP = '''import json, urllib.request
+env = dict(x.split("=", 1) for x in open("/proc/1/environ").read().split("\\0") if "=" in x)
+q = {"query": 'mutation { podTerminate(input: {podId: "%s"}) }' % env["RUNPOD_POD_ID"]}
+req = urllib.request.Request("https://api.runpod.io/graphql", json.dumps(q).encode(),
+                             {"Content-Type": "application/json", "Authorization": "Bearer " + env["RUNPOD_API_KEY"]})
+print(urllib.request.urlopen(req, timeout=60).read().decode())
+'''
 
 
 # ── 저장소 ───────────────────────────────────────────────────────
@@ -554,8 +562,11 @@ def runpod_api(method, path, **kw):
 
 
 def _sh(args):
-    """ssh·scp·ssh-keygen을 실행해 출력을 돌려준다."""
-    r = subprocess.run(args, capture_output=True, text=True, timeout=1800)
+    """ssh·scp·ssh-keygen을 실행해 출력을 돌려준다. 시간 초과도 실패(RuntimeError)로 알려 상태 확인이 다시 시도하게 한다."""
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=1800)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{args[0]}이 30분 안에 끝나지 않았습니다")
     if r.returncode:
         raise RuntimeError(f"{args[0]} 실패: {(r.stderr or r.stdout).strip()[-300:]}")
     return r.stdout
@@ -645,17 +656,17 @@ def train_runpod(name, rp=None, sh=None, sleep=time.sleep):
             for it in images(name):
                 shutil.copy(it["path"], stage / "data" / it["path"].name)
             (stage / "train.py").write_text(runpod_script(name))
+            (stage / "cleanup.py").write_text(RUNPOD_CLEANUP)
             print("학습 이미지" + (f"와 {ck[0]}스텝 중간본" if ck else "") + "을 올립니다", flush=True)
             up([stage / "data"], f"{D}/input/")
             if ck:
                 up([ck[1], *[f for f in [ck[1].parent / "optimizer.pt"] if f.exists()]], f"{D}/input/resume/")
-            up([stage / "train.py"], f"{D}/")
-            # 학습 → 종료 코드 기록 → (결과를 받아 갈 시간을 두고) Pod가 스스로 지운다. Pod 전용 키는 PID 1의 환경 변수에 있다
-            ssh(f"cd {D} && export $(tr '\\0' '\\n' < /proc/1/environ | grep -E '^RUNPOD_(POD_ID|API_KEY)=' | xargs) && "
-                f"nohup bash -c '(python -c \"import IPython\" || pip install -q ipython) > /dev/null 2>&1; "
-                f"timeout {RUNPOD_HOURS + 1}h python -u train.py > run.log 2>&1; echo $? > exit_code; sleep {RUNPOD_GRACE_SEC}; "
-                f"curl -s -X DELETE {RUNPOD_API}/pods/$RUNPOD_POD_ID -H \"Authorization: Bearer $RUNPOD_API_KEY\"' "
-                "> /dev/null 2>&1 < /dev/null &")
+            up([stage / "train.py", stage / "cleanup.py"], f"{D}/")
+            # 학습 → 종료 코드 기록 → (결과를 받아 갈 시간을 두고) Pod가 스스로 지운다.
+            # 명령은 nohup 하나만 백그라운드로: 'cd … && nohup … &'이면 & 가 줄 전체에 걸려 학습이 끝날 때까지 SSH가 돌아오지 않는다
+            ssh(f"nohup bash -c 'cd {D}; (python -c \"import IPython\" || pip install -q ipython) > /dev/null 2>&1; "
+                f"timeout {RUNPOD_HOURS + 1}h python -u train.py > run.log 2>&1; echo $? > exit_code; "
+                f"sleep {RUNPOD_GRACE_SEC}; python cleanup.py > cleanup.log 2>&1' > /dev/null 2>&1 < /dev/null &")
             save(state="running")
             print(f"학습을 시작했습니다 ({info['run']}번째 실행" + (f", {ck[0]}스텝부터" if ck else "") + ")", flush=True)
         fails, last = 0, None

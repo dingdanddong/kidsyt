@@ -429,7 +429,11 @@ assert [f.name for f in resume] == [f"{cid}_000002500.safetensors", "optimizer.p
 code = script[0].read_text()
 assert "/kaggle/" not in code and '"/workspace/input"' in code and "TIME_LIMIT_H = 8.0" in code and f'NAME = "{cid}"' in code
 start = next(c for c in rp.cmds if "nohup" in c)  # 학습이 끝나면 결과를 받아 갈 시간을 두고 Pod가 스스로 지운다
-assert "timeout 9h python -u train.py" in start and "/pods/$RUNPOD_POD_ID" in start and "/proc/1/environ" in start
+assert "timeout 9h python -u train.py" in start and "sleep 3600; python cleanup.py" in start
+# 백그라운드는 nohup 하나만 ('cd … && nohup … &'이면 & 가 줄 전체에 걸려 SSH가 학습이 끝날 때까지 안 돌아온다: 실제 Pod에서 겪음)
+assert start.startswith("nohup bash -c 'cd /workspace; ") and start.endswith("< /dev/null &") and "&&" not in start
+assert script[1].name == "cleanup.py" and "podTerminate" in script[1].read_text()
+compile(script[1].read_text(), "cleanup.py", "exec")
 info = lib.lora("뽀삐")
 assert info["state"] == "done" and info["run"] == 2 and info["resumed_from"] == 2500 and "pod" not in info and "partial" not in info, info
 assert (p.COMFY_LORAS / lib.lora_file("뽀삐")).read_text() == "rp-lora" and (tmp / "library/뽀삐/samples/s.jpg").exists()
