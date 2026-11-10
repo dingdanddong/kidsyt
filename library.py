@@ -41,7 +41,11 @@ SIM_COPY = 0.97  # 이보다 높으면 프롬프트를 무시하고 원본을 �
 KAGGLE_GPU = "NvidiaTeslaT4"
 KAGGLE_POLL_SEC = 120  # 학습 상태를 확인하는 간격
 KAGGLE_STATUS_RETRIES = 15  # 상태 조회가 이만큼 연속 실패해야(약 30분) 학습 실패로 본다
-JOB_TITLE = {"base": "== 3D 기준 그림 후보를 만듭니다", "images": "== 학습 이미지를 만듭니다", "train": "== 학습을 시작합니다"}
+# Kaggle은 한 번에 12시간까지만 돌린다. 끝내지 못하면 마지막 중간본에서 다음 실행으로 이어 학습한다 (처음 실행 포함 최대 횟수).
+# 무료 GPU는 한 주에 30시간이라 3번(약 33시간)이면 한 주 한도를 거의 다 쓴다
+KAGGLE_RUNS = 3
+JOB_TITLE = {"base": "== 3D 기준 그림 후보를 만듭니다", "images": "== 학습 이미지를 만듭니다", "train": "== 학습을 시작합니다",
+             "resume": "== 마지막 중간본에서 이어서 학습합니다"}
 
 
 # ── 저장소 ───────────────────────────────────────────────────────
@@ -289,6 +293,32 @@ def notebook(name):
     return nb
 
 
+def _wait_ready(api, ds, sleep, minutes=10):
+    """데이터셋이 준비될 때까지 기다린다. 만든 직후 잠깐은 상태 조회가 403(없는 것처럼)으로 실패한다.
+    진짜 권한 문제가 숨지 않게 시간이 지나면 마지막 에러를 함께 보여준다."""
+    last = None
+    for _ in range(minutes * 6):
+        try:
+            if api.dataset_status(ds) == "ready":
+                return ds
+        except Exception as e:
+            last = e
+        sleep(10)
+    raise RuntimeError(f"Kaggle 데이터셋이 {minutes}분 안에 준비되지 않았습니다." + (f" 마지막 에러: {last}" if last else ""))
+
+
+def _publish(api, ds, data, title, notes):
+    """폴더를 비공개 데이터셋으로 올린다 (있으면 새 버전)."""
+    p._save(data / "dataset-metadata.json", {"title": title, "id": ds, "licenses": [{"name": "CC0-1.0"}]})
+    try:
+        api.dataset_status(ds)
+        resp = api.dataset_create_version(str(data), notes, quiet=True)
+    except Exception:  # 아직 없는 데이터셋
+        resp = api.dataset_create_new(str(data), public=False, quiet=True)
+    if getattr(resp, "error", None):
+        raise RuntimeError(f"Kaggle 데이터셋 올리기 실패: {resp.error}")
+
+
 def _upload(api, name, user, work, sleep=time.sleep):
     """학습 이미지를 비공개 데이터셋으로 올리고(있으면 새 버전) 준비될 때까지 기다린다."""
     cid = meta(name)["id"]
@@ -299,29 +329,27 @@ def _upload(api, name, user, work, sleep=time.sleep):
     shutil.copy(train_dir(name) / "00.png", data / "00.png")
     for it in images(name):  # 지금 목록의 이미지만 (예전 목록에서 남은 번호 파일은 올리지 않는다)
         shutil.copy(it["path"], data / it["path"].name)
-    p._save(data / "dataset-metadata.json", {"title": f"kidsyt {cid}", "id": ds, "licenses": [{"name": "CC0-1.0"}]})
-    try:
-        api.dataset_status(ds)
-        resp = api.dataset_create_version(str(data), "학습 이미지 갱신", quiet=True)
-    except Exception:  # 아직 없는 데이터셋
-        resp = api.dataset_create_new(str(data), public=False, quiet=True)
-    if getattr(resp, "error", None):
-        raise RuntimeError(f"Kaggle 데이터셋 올리기 실패: {resp.error}")
-    # 만든 직후 잠깐은 상태 조회가 403(없는 것처럼)으로 실패한다. 준비될 때까지 기다리되,
-    # 진짜 권한 문제가 숨지 않게 10분이 지나면 마지막 에러를 함께 보여준다.
-    last = None
-    for _ in range(60):
-        try:
-            if api.dataset_status(ds) == "ready":
-                return ds
-        except Exception as e:
-            last = e
-        sleep(10)
-    raise RuntimeError("Kaggle 데이터셋이 10분 안에 준비되지 않았습니다." + (f" 마지막 에러: {last}" if last else ""))
+    _publish(api, ds, data, f"kidsyt {cid}", "학습 이미지 갱신")
+    return _wait_ready(api, ds, sleep)
 
 
-def _push(api, name, user, ds, work):
-    """학습 노트북을 비공개로 올린다. 올리면 Kaggle이 GPU에서 바로 실행한다."""
+def _upload_resume(api, name, user, work, ckpt, sleep=time.sleep):
+    """이어서 학습할 중간본(LoRA + optimizer.pt)을 따로 비공개 데이터셋으로 올린다. 노트북의 이어하기 칸이 찾아 쓴다.
+    파일이 수백 MB라 준비되는 데 더 오래 걸릴 수 있다."""
+    cid = meta(name)["id"]
+    ds = f"{user}/kidsyt-{cid}-resume"
+    data = work / "resume_data"
+    shutil.rmtree(data, ignore_errors=True)
+    data.mkdir(parents=True)
+    shutil.copy(ckpt, data / ckpt.name)
+    if (opt := ckpt.parent / "optimizer.pt").exists():
+        shutil.copy(opt, data / "optimizer.pt")
+    _publish(api, ds, data, f"kidsyt {cid} resume", ckpt.stem)
+    return _wait_ready(api, ds, sleep, minutes=30)
+
+
+def _push(api, name, user, sources, work):
+    """학습 노트북을 비공개로 올린다. 올리면 Kaggle이 GPU에서 바로 실행한다. sources: 붙일 데이터셋 (학습 이미지, 이어할 중간본)."""
     cid = meta(name)["id"]
     kernel = work / "kernel"
     shutil.rmtree(kernel, ignore_errors=True)
@@ -330,7 +358,7 @@ def _push(api, name, user, ds, work):
     p._save(kernel / "kernel-metadata.json", {
         "id": f"{user}/kidsyt-train-{cid}", "title": f"kidsyt train {cid}", "code_file": "train.ipynb",
         "language": "python", "kernel_type": "notebook", "is_private": True, "enable_gpu": True,
-        "enable_internet": True, "dataset_sources": [ds], "competition_sources": [], "kernel_sources": [],
+        "enable_internet": True, "dataset_sources": list(sources), "competition_sources": [], "kernel_sources": [],
     })
     resp = api.kernels_push(str(kernel), acc=KAGGLE_GPU)
     if getattr(resp, "error", None):
@@ -338,10 +366,41 @@ def _push(api, name, user, ds, work):
     return f"{user}/kidsyt-train-{cid}", getattr(resp, "url", "")
 
 
-def train(name, api=None, sleep=time.sleep):
+def checkpoint(api, kernel, cid, work):
+    """Kaggle 실행(마지막 버전)이 남긴 가장 늦은 중간본을 받는다 → (스텝, LoRA 파일) 또는 None.
+    노트북이 시간 제한 전에 스스로 멈췄으면 진행 기록(<id>_progress.json)에, Kaggle이 강제로 끊었으면 실행 기록의
+    'Saved checkpoint to …<id>_<스텝>.safetensors' 줄에 마지막 스텝이 있다. 같은 스텝의 optimizer.pt도 함께 받는다."""
+    dl = work / "resume"
+    shutil.rmtree(dl, ignore_errors=True)
+    dl.mkdir(parents=True)
+    api.kernels_output(kernel, str(dl), file_pattern=rf"(^|/){cid}_progress\.json$", force=True)  # 실행 기록(.log)도 함께 온다
+    step = None
+    if prog := next(dl.rglob(f"{cid}_progress.json"), None):
+        step = json.loads(prog.read_text()).get("step")
+    if not step:
+        found = [int(x) for f in dl.glob("*.log") for x in re.findall(rf"{cid}_(\d{{9}})\.safetensors", f.read_text())]
+        step = max(found, default=None)
+    if not step:
+        return None
+    name = f"{cid}_{step:09d}.safetensors"
+    api.kernels_output(kernel, str(dl), file_pattern=rf"(^|/)({re.escape(name)}|optimizer\.pt)$", force=True)
+    ckpt = next(dl.rglob(name), None)
+    return (step, ckpt) if ckpt else None
+
+
+def _progress(out, cid):
+    """학습 결과의 진행 기록 {"step", "steps", "done"}. 진행 기록을 남기기 전 노트북이면 None (끝까지 돌았으면 완료로 본다)."""
+    f = next(out.rglob(f"{cid}_progress.json"), None)
+    return json.loads(f.read_text()) if f else None
+
+
+def train(name, api=None, sleep=time.sleep, resume=False):
     """학습 이미지를 Kaggle에 올려 학습을 맡기고, 끝날 때까지 상태를 확인해 결과 LoRA를 ComfyUI에 넣는다.
-    이미 맡긴 학습이 진행 중이면(화면을 다시 띄운 경우 등) 올리지 않고 상태 확인부터 이어 한다."""
+    이미 맡긴 학습이 진행 중이면(화면을 다시 띄운 경우 등) 올리지 않고 상태 확인부터 이어 한다.
+    Kaggle은 한 번에 12시간까지만 돌려서, 노트북이 그 전에 마지막 중간 저장에서 스스로 멈춘다. 그러면 그 중간본을 받아 따로 올리고
+    다음 실행에서 이어 학습한다 (KAGGLE_RUNS번까지 자동). resume: 실패한 학습을 마지막 중간본에서 이어 한다 (화면의 이어서 학습)."""
     d, work = char_dir(name), char_dir(name) / "kaggle"
+    cid = meta(name)["id"]
     info = lora(name)
     api = api or kaggle_api()
     user = api.get_config_value(api.CONFIG_NAME_USER)
@@ -350,39 +409,58 @@ def train(name, api=None, sleep=time.sleep):
         info.update(kw, updated=time.strftime("%Y-%m-%d %H:%M"))
         p._save(d / "lora.json", info)
 
+    def launch(ck=None):
+        save(state="uploading")
+        if ck:  # 이어 할 때 학습 이미지는 그대로다 (이미 올린 데이터셋을 다시 붙인다)
+            print(f"{ck[0]}스텝 중간본을 올립니다 (수백 MB라 몇 분 걸릴 수 있다)", flush=True)
+            sources = [f"{user}/kidsyt-{cid}", _upload_resume(api, name, user, work, ck[1], sleep)]
+        else:
+            print("Kaggle에 학습 이미지를 올립니다", flush=True)
+            sources = [_upload(api, name, user, work, sleep)]
+        kernel, url = _push(api, name, user, sources, work)
+        save(state="queued", kernel=kernel, url=url)
+        print(f"학습을 맡겼습니다 ({info['run']}번째 실행" + (f", {ck[0]}스텝부터" if ck else "") + f"): {url}", flush=True)
+
     try:
         if info.get("state") not in ("queued", "running"):
+            ck = None
+            if resume:
+                if not info.get("kernel"):
+                    raise RuntimeError("이어서 할 Kaggle 학습 기록이 없습니다. 학습 시작을 누르세요.")
+                print("Kaggle에서 마지막 중간본을 찾습니다", flush=True)
+                ck = checkpoint(api, info["kernel"], cid, work)
+                if not ck:
+                    raise RuntimeError("Kaggle에 이어서 학습할 중간본이 남아 있지 않습니다 (시간 초과로 끊기면서 저장 파일이 남지 않았을 수 "
+                                       "있다). 다시 학습을 누르세요. 이제 노트북이 12시간 전에 스스로 멈춰 중간본을 남깁니다.")
+            run = info.get("run", 1) + 1 if ck else 1
             info.clear()
-            save(state="uploading", started=time.strftime("%Y-%m-%d %H:%M"), style=p.STYLE_ID)
-            print("Kaggle에 학습 이미지를 올립니다", flush=True)
-            ds = _upload(api, name, user, work, sleep)
-            kernel, url = _push(api, name, user, ds, work)
-            save(state="queued", kernel=kernel, url=url)
-            print(f"학습을 맡겼습니다: {url}", flush=True)
-        fails = 0
+            save(started=time.strftime("%Y-%m-%d %H:%M"), style=p.STYLE_ID, run=run, resumed_from=ck[0] if ck else 0)
+            launch(ck)
         while True:
-            try:
-                st = api.kernels_status(info["kernel"])
-                fails = 0
-            except Exception as e:  # Kaggle이 가끔 한동안 403을 준다. 학습은 계속 돌고 있으니 바로 실패로 보지 않는다
-                fails += 1
-                if fails >= KAGGLE_STATUS_RETRIES:
-                    raise RuntimeError(f"Kaggle 학습 상태를 {fails}번 연속 확인하지 못했습니다: {e}")
-                sleep(KAGGLE_POLL_SEC)
-                continue
-            state = st.status.name.lower()
-            if state != info["state"]:
-                print(f"Kaggle 상태: {state}", flush=True)
-            save(state=state)
+            state = _wait(api, info, save, sleep)
+            out = work / "output"
+            shutil.rmtree(out, ignore_errors=True)
             if state == "complete":
+                api.kernels_output(info["kernel"], str(out), file_pattern=rf"^{cid}\.safetensors$|samples/|{cid}_progress\.json$",
+                                   force=True)
+                prog = _progress(out, cid)
+                if not prog or prog.get("done"):
+                    break
+                print(f"Kaggle 시간 제한 전에 {prog['step']}/{prog['steps']}스텝에서 멈췄습니다", flush=True)
+            # 끝나지 못함: 시간 제한 전에 스스로 멈췄거나 Kaggle이 끊었다. 앞으로 나간 중간본이 있으면 다음 실행에서 이어 한다
+            ck = checkpoint(api, info["kernel"], cid, work)
+            if ck and ck[0] > info.get("resumed_from", 0) and info.get("run", 1) < KAGGLE_RUNS:
+                save(run=info.get("run", 1) + 1, resumed_from=ck[0])
+                launch(ck)
+                continue
+            if state == "complete" and next(out.rglob(f"{cid}.safetensors"), None):  # 횟수를 다 썼다: 마지막 중간본이라도 쓴다
+                print(f"Kaggle 실행 {info.get('run', 1)}번으로 끝내지 못해 {prog['step']}/{prog['steps']}스텝 중간본을 씁니다", flush=True)
+                info["partial"] = f"{prog['step']}/{prog['steps']}스텝"
                 break
-            if state not in ("queued", "running"):
-                raise RuntimeError(f"Kaggle 학습이 끝나지 못했습니다 ({state}). {st.failure_message or ''}")
-            sleep(KAGGLE_POLL_SEC)
-        out = work / "output"
-        shutil.rmtree(out, ignore_errors=True)
-        cid = meta(name)["id"]
-        api.kernels_output(info["kernel"], str(out), file_pattern=rf"^{cid}\.safetensors$|samples/", force=True)
+            if ck and info.get("run", 1) >= KAGGLE_RUNS:
+                raise RuntimeError(f"Kaggle 실행 {KAGGLE_RUNS}번으로도 끝나지 않았습니다 (마지막 중간본 {ck[0]}스텝). "
+                                   "이어서 학습을 누르면 한 번 더 이어 합니다.")
+            raise RuntimeError(f"Kaggle 학습이 끝나지 못했습니다 ({state}). {info.get('failure') or ''}".strip())
         found = next(out.rglob(f"{cid}.safetensors"), None)
         if not found:
             raise RuntimeError("Kaggle 결과에 LoRA 파일이 없습니다. 학습 기록을 확인하세요.")
@@ -392,7 +470,8 @@ def train(name, api=None, sleep=time.sleep):
         if (samples := out / "output" / cid / "samples").exists():
             shutil.copytree(samples, d / "samples")
         save(state="done", file=lora_file(name), trigger=trigger(name), message="")
-        print(f"== 학습 완료: {lora_file(name)} (트리거 단어 {trigger(name)})", flush=True)
+        print(f"== 학습 완료: {lora_file(name)} (트리거 단어 {trigger(name)})"
+              + (f" · {info['partial']} 중간본" if info.get("partial") else ""), flush=True)
     except Exception as e:
         if info.get("kernel"):  # 실패 원인을 볼 수 있게 Kaggle 실행 기록을 받아 둔다
             try:
@@ -401,6 +480,28 @@ def train(name, api=None, sleep=time.sleep):
                 pass
         save(state="error", message=str(e))
         raise
+
+
+def _wait(api, info, save, sleep):
+    """Kaggle 학습이 끝날 때까지 상태를 확인한다 → 마지막 상태 (complete, error 등). 조회가 잠깐 실패해도 바로 실패로 보지 않는다."""
+    fails = 0
+    while True:
+        try:
+            st = api.kernels_status(info["kernel"])
+            fails = 0
+        except Exception as e:  # Kaggle이 가끔 한동안 403을 준다. 학습은 계속 돌고 있으니 바로 실패로 보지 않는다
+            fails += 1
+            if fails >= KAGGLE_STATUS_RETRIES:
+                raise RuntimeError(f"Kaggle 학습 상태를 {fails}번 연속 확인하지 못했습니다: {e}")
+            sleep(KAGGLE_POLL_SEC)
+            continue
+        state = st.status.name.lower()
+        if state != info["state"]:
+            print(f"Kaggle 상태: {state}", flush=True)
+        save(state=state, failure=getattr(st, "failure_message", "") or "")
+        if state not in ("queued", "running"):
+            return state
+        sleep(KAGGLE_POLL_SEC)
 
 
 def log_tail(name, n=20):
@@ -437,7 +538,7 @@ def log_tail(name, n=20):
 
 
 def start(name, job):
-    """3D 기준 그림 후보(base), 학습 이미지 생성(images), Kaggle 학습(train)을 별도 프로세스로 띄운다."""
+    """3D 기준 그림 후보(base), 학습 이미지 생성(images), Kaggle 학습(train), 이어서 학습(resume)을 별도 프로세스로 띄운다."""
     d = char_dir(name)
     if p.running(d):
         return
@@ -468,4 +569,4 @@ if __name__ == "__main__":
         sys.exit("이미 실행 중입니다.")
     (d / "run.pid").write_text(str(os.getpgrp()))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("중지됨"))
-    {"base": make_base, "images": make_images, "train": train}[job](name)
+    {"base": make_base, "images": make_images, "train": train, "resume": lambda n: train(n, resume=True)}[job](name)

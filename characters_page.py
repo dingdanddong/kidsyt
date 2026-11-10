@@ -103,15 +103,23 @@ def render():
             st.rerun()
     state = info.get("state")
     if state:
-        text = f"**학습:** {LORA_STATE.get(state, state)}" + (f" · {info['updated']}" if info.get("updated") else "")
+        run = info.get("run", 1)  # Kaggle 12시간 제한으로 이어서 학습한 횟수
+        text = (f"**학습:** {LORA_STATE.get(state, state)}" + (f" · {run}번째 실행" if run > 1 else "")
+                + (f" ({info['resumed_from']}스텝부터)" if info.get("resumed_from") else "")
+                + (f" · {info['updated']}" if info.get("updated") else ""))
         right.markdown(text + (f" · [Kaggle에서 보기]({info['url']})" if info.get("url") else ""))
         if lib.lora_2d(name):
             right.warning("예전 2D 학습 이미지로 학습한 LoRA라 3D 영상에는 쓰지 않습니다. 아래에서 3D 기준 그림을 고르고 "
                           "학습 이미지를 다시 만든 뒤 다시 학습하세요.")
         elif state == "done":
-            right.success(f"이 캐릭터가 나오는 컷의 키프레임에 자동으로 적용됩니다 (`{info['file']}`, 트리거 단어 `{info['trigger']}`)")
+            right.success(f"이 캐릭터가 나오는 컷의 키프레임에 자동으로 적용됩니다 (`{info['file']}`, 트리거 단어 `{info['trigger']}`)"
+                          + (f". Kaggle 실행 횟수를 다 써서 {info['partial']}까지 학습한 중간본입니다" if info.get("partial") else ""))
         elif state == "error":
             right.error(info.get("message", ""))
+            if info.get("kernel"):  # Kaggle 12시간 제한 등으로 끊긴 학습: 마지막 중간본에서 이어 한다
+                right.button("이어서 학습", type="primary", on_click=lib.start, args=(name, "resume"), disabled=running,
+                             help="Kaggle에 남은 마지막 중간본(LoRA + optimizer.pt)을 받아 따로 올리고, 거기서부터 남은 스텝만 학습합니다. "
+                                  "중간본이 없으면 처음부터 다시 학습해야 합니다")
             if tail := lib.log_tail(name):
                 with right.expander("Kaggle 실행 기록 (실패한 곳)", expanded=True):
                     st.code(tail, language=None)
