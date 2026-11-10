@@ -21,11 +21,11 @@ LORA_STATE = {"uploading": "Kaggle에 올리는 중", "queued": "Kaggle에서 GP
 
 
 def label(name):
-    """캐릭터 이름 옆 표시: 🔴 기준 미달 이미지 있음, ⏳ 학습 중, ✅ 학습 완료, (2D 학습) 예전 2D로 학습해 쓰지 않는 LoRA."""
+    """캐릭터 이름 옆 표시: 🔴 학습 전인데 기준 미달 이미지 있음, ⏳ 학습 중, ✅ 학습 완료, (2D 학습) 예전 2D로 학습해 쓰지 않는 LoRA."""
     if name == NEW_CHAR:
         return name
     state = lib.lora(name).get("state")
-    return name + (" 🔴" if lib.low_count(name) else "") + (
+    return name + (" 🔴" if state != "done" and lib.low_count(name) else "") + (  # 학습을 마쳤으면 고칠 일이 아니다
         " (2D 학습)" if lib.lora_2d(name) else " ✅" if state == "done" else " ⏳" if state in ("uploading", "queued", "running")
         else "")
 
@@ -79,7 +79,7 @@ def render():
         if st.session_state.get("char") not in [NEW_CHAR, *names]:
             st.session_state.char = names[0] if names else NEW_CHAR
         name = st.selectbox("캐릭터", [NEW_CHAR, *names], key="char", format_func=label)
-        st.caption("🔴 기준 미달 학습 이미지 있음 · ⏳ 학습 중 · ✅ 학습 완료")
+        st.caption("🔴 학습 전, 기준 미달 학습 이미지 있음 · ⏳ 학습 중 · ✅ 학습 완료")
         st.divider()
         if name == NEW_CHAR:
             new_character_form()
@@ -151,7 +151,7 @@ def render():
         st.rerun()
     if not lib.kaggle_ready():
         st.info(KAGGLE_HELP)
-    if low:
+    if low and state != "done":
         st.error(f"🔴 유사도 {lib.SIM_MIN} 미만 이미지 {low}장. 직접 그린 이미지로 **다시 올리거나**, 그대로 학습할 수 있습니다.")
     status(name, running)
 
