@@ -6,10 +6,10 @@ library/<이름>/
   base/          3D 기준 그림 후보 c_<번호>_<모델>.png (klein·Qwen)
   base.png       사람이 고른 3D 기준 그림. 학습 이미지와 프로젝트의 캐릭터 그림이 모두 이 그림을 쓴다
   training/      학습 이미지: 00.png(3D 기준 그림), <번호>.png(고른 것), <번호>_a<시도>.png(생성 시도), picked.json
-  lora.json      Kaggle 학습 상태 {"state", "kernel", "url", "file", "trigger", "message", ...}
+  lora.json      학습 상태 {"state", "kernel"(Kaggle)·"pod"(RunPod), "url", "file", "trigger", "message", ...}
   job.log        학습 이미지 생성·학습 작업 기록 (화면에 보여준다)
 
-작업은 프로젝트 실행처럼 별도 프로세스로 돌아서 브라우저를 닫아도 계속된다: python library.py base|images|train <이름>
+작업은 프로젝트 실행처럼 별도 프로세스로 돌아서 브라우저를 닫아도 계속된다: python library.py base|images|train|resume|runpod <이름>
 """
 
 import json
@@ -46,7 +46,20 @@ KAGGLE_STATUS_RETRIES = 15  # 상태 조회가 이만큼 연속 실패해야(약
 # (한도가 끝나 실패하면 다음 주에 화면의 이어서 학습으로 잇는다)
 KAGGLE_RUNS = 4
 JOB_TITLE = {"base": "== 3D 기준 그림 후보를 만듭니다", "images": "== 학습 이미지를 만듭니다", "train": "== 학습을 시작합니다",
-             "resume": "== 마지막 중간본에서 이어서 학습합니다"}
+             "resume": "== 마지막 중간본에서 이어서 학습합니다", "runpod": "== RunPod에서 학습합니다"}
+
+# RunPod: Kaggle 무료 T4는 bf16을 흉내 내서 스텝당 약 44초다 (3000스텝 + DOP에 약 37시간, 12시간씩 끊어 두 주).
+# GPU를 시간 단위로 빌려 같은 노트북을 돌린다. Pod는 켜져 있는 동안 요금이 나가서 끝나든 실패하든 반드시 지운다:
+# 학습을 지켜보는 프로세스가 지우고(중지 포함), 그 프로세스가 죽었으면 Pod가 학습을 마치고 RUNPOD_GRACE_SEC 뒤 스스로 지운다
+RUNPOD_API = "https://rest.runpod.io/v1"
+RUNPOD_KEY = Path.home() / ".runpod/api_key"  # console.runpod.io → Settings → API Keys에서 만든 키
+RUNPOD_SSH = Path.home() / ".runpod/kidsyt_ed25519"  # Pod 접속용 SSH 키 (처음 쓸 때 만든다)
+RUNPOD_IMAGE = "runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04"  # 공식 PyTorch 템플릿 (SSH 포함). 학습 도구는 노트북이 따로 설치
+# 메모리 24GB 이상, 앞쪽부터 고른다. Blackwell(RTX 5090 등)은 노트북이 설치하는 CUDA 12.6 torch가 못 쓴다
+RUNPOD_GPUS = ["NVIDIA GeForce RTX 4090", "NVIDIA L40S", "NVIDIA RTX A6000"]
+RUNPOD_HOURS = 8  # 요금 상한: 노트북이 이 안에 다음 중간 저장까지 못 갈 것 같으면 멈추고, 1시간이 더 지나면 학습을 강제로 끝낸다
+RUNPOD_GRACE_SEC = 3600  # 학습이 끝났는데 결과를 받아 가지 않으면(앱이 꺼짐 등) 이만큼 기다렸다가 Pod가 스스로 지운다
+RUNPOD_DIR = "/workspace"
 
 
 # ── 저장소 ───────────────────────────────────────────────────────
@@ -374,7 +387,10 @@ def checkpoint(api, kernel, cid, work):
     dl = work / "resume"
     shutil.rmtree(dl, ignore_errors=True)
     dl.mkdir(parents=True)
-    api.kernels_output(kernel, str(dl), file_pattern=rf"(^|/){cid}_progress\.json$", force=True)  # 실행 기록(.log)도 함께 온다
+    try:
+        api.kernels_output(kernel, str(dl), file_pattern=rf"(^|/){cid}_progress\.json$", force=True)  # 실행 기록(.log)도 함께 온다
+    except ValueError:  # Kaggle에 노트북이 없다 (지웠다). 같은 이름으로 다시 올리면 새로 생긴다
+        return None
     step = None
     if prog := next(dl.rglob(f"{cid}_progress.json"), None):
         step = json.loads(prog.read_text()).get("step")
@@ -387,6 +403,33 @@ def checkpoint(api, kernel, cid, work):
     api.kernels_output(kernel, str(dl), file_pattern=rf"(^|/)({re.escape(name)}|optimizer\.pt)$", force=True)
     ckpt = next(dl.rglob(name), None)
     return (step, ckpt) if ckpt else None
+
+
+def _resume_ck(api, info, cid, work):
+    """끊긴 학습의 마지막 중간본 → (스텝, 파일) 또는 None. Kaggle 마지막 실행(api가 있으면)에서 찾고, 없으면(그 실행이 중간본을 남기기 전에
+    실패했거나 노트북을 지웠으면) 그 실행이 이어받으려던 중간본의 로컬 사본(올릴 때 남긴 resume_data)."""
+    ck = checkpoint(api, info["kernel"], cid, work) if api and info.get("kernel") else None
+    old = work / "resume_data" / f"{cid}_{info.get('resumed_from', 0):09d}.safetensors"
+    if not ck and info.get("resumed_from") and old.exists():
+        shutil.copytree(old.parent, work / "resume", dirs_exist_ok=True)  # resume_data는 올릴 때 지우는 폴더라 옮겨 둔다
+        ck = (info["resumed_from"], work / "resume" / old.name)
+    return ck
+
+
+def _install(name, out, info, save):
+    """받은 학습 결과(out)의 LoRA를 ComfyUI에 넣고 확인용 그림을 저장소에 둔다."""
+    cid, d = meta(name)["id"], char_dir(name)
+    found = next(out.rglob(f"{cid}.safetensors"), None)
+    if not found:
+        raise RuntimeError("학습 결과에 LoRA 파일이 없습니다. 학습 기록을 확인하세요.")
+    p.COMFY_LORAS.mkdir(parents=True, exist_ok=True)
+    shutil.copy(found, p.COMFY_LORAS / lora_file(name))
+    shutil.rmtree(d / "samples", ignore_errors=True)  # 학습 중 만든 확인용 그림
+    if (samples := out / "output" / cid / "samples").exists():
+        shutil.copytree(samples, d / "samples")
+    save(state="done", file=lora_file(name), trigger=trigger(name), message="")
+    print(f"== 학습 완료: {lora_file(name)} (트리거 단어 {trigger(name)})"
+          + (f" · {info['partial']} 중간본" if info.get("partial") else ""), flush=True)
 
 
 def _progress(out, cid):
@@ -427,18 +470,12 @@ def train(name, api=None, sleep=time.sleep, resume=False):
             ck = None
             if resume:
                 if not info.get("kernel"):
-                    raise RuntimeError("이어서 할 Kaggle 학습 기록이 없습니다. 학습 시작을 누르세요.")
+                    raise RuntimeError("이어서 할 Kaggle 학습 기록이 없습니다. Kaggle로 학습이나 RunPod로 학습을 누르세요.")
                 print("Kaggle에서 마지막 중간본을 찾습니다", flush=True)
-                ck = checkpoint(api, info["kernel"], cid, work)
-                old = work / "resume_data" / f"{cid}_{info.get('resumed_from', 0):09d}.safetensors"
-                if not ck and info.get("resumed_from") and old.exists():
-                    # 마지막 실행이 중간본을 남기기 전에 실패했다 (한 주 GPU 한도가 끝난 뒤 맡긴 실행 등): 그 실행이 이어받으려던 중간본에서 다시.
-                    # 올릴 때 지우는 폴더(resume_data)라 받은 중간본 자리로 옮겨 둔다
-                    shutil.copytree(old.parent, work / "resume", dirs_exist_ok=True)
-                    ck = (info["resumed_from"], work / "resume" / old.name)
+                ck = _resume_ck(api, info, cid, work)
                 if not ck:
                     raise RuntimeError("Kaggle에 이어서 학습할 중간본이 남아 있지 않습니다 (시간 초과로 끊기면서 저장 파일이 남지 않았을 수 "
-                                       "있다). 다시 학습을 누르세요. 이제 노트북이 12시간 전에 스스로 멈춰 중간본을 남깁니다.")
+                                       "있다). Kaggle로 학습(처음부터)이나 RunPod로 학습을 누르세요. 이제 노트북이 12시간 전에 스스로 멈춰 중간본을 남깁니다.")
             run = info.get("run", 1) + 1 if ck else 1
             info.clear()
             save(started=time.strftime("%Y-%m-%d %H:%M"), style=p.STYLE_ID, run=run, resumed_from=ck[0] if ck else 0)
@@ -468,17 +505,7 @@ def train(name, api=None, sleep=time.sleep, resume=False):
                 raise RuntimeError(f"Kaggle 실행 {KAGGLE_RUNS}번으로도 끝나지 않았습니다 (마지막 중간본 {ck[0]}스텝). "
                                    "이어서 학습을 누르면 한 번 더 이어 합니다.")
             raise RuntimeError(f"Kaggle 학습이 끝나지 못했습니다 ({state}). {info.get('failure') or ''}".strip())
-        found = next(out.rglob(f"{cid}.safetensors"), None)
-        if not found:
-            raise RuntimeError("Kaggle 결과에 LoRA 파일이 없습니다. 학습 기록을 확인하세요.")
-        p.COMFY_LORAS.mkdir(parents=True, exist_ok=True)
-        shutil.copy(found, p.COMFY_LORAS / lora_file(name))
-        shutil.rmtree(d / "samples", ignore_errors=True)  # 학습 중 만든 확인용 그림
-        if (samples := out / "output" / cid / "samples").exists():
-            shutil.copytree(samples, d / "samples")
-        save(state="done", file=lora_file(name), trigger=trigger(name), message="")
-        print(f"== 학습 완료: {lora_file(name)} (트리거 단어 {trigger(name)})"
-              + (f" · {info['partial']} 중간본" if info.get("partial") else ""), flush=True)
+        _install(name, out, info, save)
     except Exception as e:
         if info.get("kernel"):  # 실패 원인을 볼 수 있게 Kaggle 실행 기록을 받아 둔다
             try:
@@ -509,6 +536,174 @@ def _wait(api, info, save, sleep):
         if state not in ("queued", "running"):
             return state
         sleep(KAGGLE_POLL_SEC)
+
+
+def runpod_ready():
+    return RUNPOD_KEY.exists()
+
+
+def runpod_api(method, path, **kw):
+    """RunPod REST API. 실패하면 응답 내용과 함께 알린다 (빌릴 GPU가 없을 때, 잔액이 없을 때 등)."""
+    import httpx
+
+    r = httpx.request(method, RUNPOD_API + path, headers={"Authorization": f"Bearer {RUNPOD_KEY.read_text().strip()}"},
+                      timeout=60, **kw)
+    if r.is_error:
+        raise RuntimeError(f"RunPod {method} {path} 실패 ({r.status_code}): {r.text[:300]}")
+    return r.json() if r.content else {}
+
+
+def _sh(args):
+    """ssh·scp·ssh-keygen을 실행해 출력을 돌려준다."""
+    r = subprocess.run(args, capture_output=True, text=True, timeout=1800)
+    if r.returncode:
+        raise RuntimeError(f"{args[0]} 실패: {(r.stderr or r.stdout).strip()[-300:]}")
+    return r.stdout
+
+
+def runpod_script(name):
+    """학습 노트북의 코드 칸을 이어 붙인 스크립트. 경로를 Pod에 맞추고, Kaggle 12시간 제한 대신 RunPod 요금 상한까지 돈다."""
+    code = "\n\n".join("".join(c["source"]) for c in notebook(name)["cells"] if c["cell_type"] == "code")
+    code = code.replace("/kaggle/input", f"{RUNPOD_DIR}/input").replace("/kaggle/working", f"{RUNPOD_DIR}/working")
+    return re.sub(r"^TIME_LIMIT_H = [\d.]+", f"TIME_LIMIT_H = {float(RUNPOD_HOURS)}", code, flags=re.M)
+
+
+def train_runpod(name, rp=None, sh=None, sleep=time.sleep):
+    """RunPod Pod를 빌려 학습 이미지(끊긴 학습이 있으면 그 마지막 중간본도)와 학습 스크립트를 SSH로 올려 돌리고,
+    끝나면 결과 LoRA를 받아 ComfyUI에 넣는다. 끝나든 실패하든 중지하든 Pod는 지운다.
+    학습이 도는 중에 이 프로세스만 다시 뜨면(상태 다시 확인) 올리지 않고 상태 확인부터 이어 한다."""
+    d, work = char_dir(name), char_dir(name) / "runpod"
+    cid = meta(name)["id"]
+    info = lora(name)
+    rp, sh = rp or runpod_api, sh or _sh
+    D = RUNPOD_DIR
+
+    def save(**kw):
+        info.update(kw, updated=time.strftime("%Y-%m-%d %H:%M"))
+        p._save(d / "lora.json", info)
+
+    def opts():
+        return ["-i", str(RUNPOD_SSH), "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+                "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30", "-o", "BatchMode=yes"]
+
+    def ssh(cmd):
+        ip, port = info["ssh"]
+        return sh(["ssh", *opts(), "-p", str(port), f"root@{ip}", cmd])
+
+    def up(files, dst):
+        ip, port = info["ssh"]
+        sh(["scp", "-r", *opts(), "-P", str(port), *map(str, files), f"root@{ip}:{dst}"])
+
+    def down(src, dst):
+        ip, port = info["ssh"]
+        sh(["scp", "-r", *opts(), "-P", str(port), f"root@{ip}:{src}", str(dst)])
+
+    try:
+        if not (info.get("state") == "running" and info.get("pod")):  # 새로 시작
+            ck = None
+            if info.get("state") == "error":  # 끊긴 학습: 마지막 중간본부터 (Kaggle에서 찾고, 없으면 로컬 사본)
+                try:
+                    kapi = kaggle_api() if info.get("kernel") else None
+                except RuntimeError:
+                    kapi = None
+                ck = _resume_ck(kapi, info, cid, d / "kaggle")
+            run = info.get("run", 1) + 1 if ck else 1
+            if stale := info.get("pod"):  # 준비하다 끊긴 Pod가 남아 있으면 지운다
+                rp("DELETE", f"/pods/{stale}")
+            info.clear()
+            save(state="uploading", started=time.strftime("%Y-%m-%d %H:%M"), style=p.STYLE_ID, run=run,
+                 resumed_from=ck[0] if ck else 0)
+            if not RUNPOD_SSH.exists():
+                RUNPOD_SSH.parent.mkdir(parents=True, exist_ok=True)
+                sh(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "kidsyt", "-f", str(RUNPOD_SSH)])
+            pod = rp("POST", "/pods", json={
+                "name": f"kidsyt-train-{cid}", "imageName": RUNPOD_IMAGE, "gpuTypeIds": RUNPOD_GPUS, "gpuTypePriority": "custom",
+                "gpuCount": 1, "cloudType": "SECURE", "containerDiskInGb": 80, "ports": ["22/tcp"], "interruptible": False,
+                "env": {"PUBLIC_KEY": Path(f"{RUNPOD_SSH}.pub").read_text().strip()}})
+            save(pod=pod["id"], url="https://console.runpod.io/pods")
+            print(f"RunPod Pod를 빌렸습니다 (시간당 ${pod.get('costPerHr', '?')}). 준비되기를 기다립니다", flush=True)
+            for _ in range(120):  # 이미지 받기 등 최대 20분
+                st = rp("GET", f"/pods/{pod['id']}")
+                if st.get("publicIp") and (st.get("portMappings") or {}).get("22"):
+                    break
+                sleep(10)
+            else:
+                raise RuntimeError("RunPod Pod가 20분 안에 준비되지 않았습니다.")
+            save(ssh=[st["publicIp"], st["portMappings"]["22"]])
+            for i in range(30):  # SSH가 뜰 때까지
+                try:
+                    ssh(f"mkdir -p {D}/input/resume")
+                    break
+                except RuntimeError:
+                    if i == 29:
+                        raise
+                    sleep(10)
+            stage = work / "upload"
+            shutil.rmtree(stage, ignore_errors=True)
+            (stage / "data").mkdir(parents=True)
+            shutil.copy(train_dir(name) / "00.png", stage / "data/00.png")
+            for it in images(name):
+                shutil.copy(it["path"], stage / "data" / it["path"].name)
+            (stage / "train.py").write_text(runpod_script(name))
+            print("학습 이미지" + (f"와 {ck[0]}스텝 중간본" if ck else "") + "을 올립니다", flush=True)
+            up([stage / "data"], f"{D}/input/")
+            if ck:
+                up([ck[1], *[f for f in [ck[1].parent / "optimizer.pt"] if f.exists()]], f"{D}/input/resume/")
+            up([stage / "train.py"], f"{D}/")
+            # 학습 → 종료 코드 기록 → (결과를 받아 갈 시간을 두고) Pod가 스스로 지운다. Pod 전용 키는 PID 1의 환경 변수에 있다
+            ssh(f"cd {D} && export $(tr '\\0' '\\n' < /proc/1/environ | grep -E '^RUNPOD_(POD_ID|API_KEY)=' | xargs) && "
+                f"nohup bash -c '(python -c \"import IPython\" || pip install -q ipython) > /dev/null 2>&1; "
+                f"timeout {RUNPOD_HOURS + 1}h python -u train.py > run.log 2>&1; echo $? > exit_code; sleep {RUNPOD_GRACE_SEC}; "
+                f"curl -s -X DELETE {RUNPOD_API}/pods/$RUNPOD_POD_ID -H \"Authorization: Bearer $RUNPOD_API_KEY\"' "
+                "> /dev/null 2>&1 < /dev/null &")
+            save(state="running")
+            print(f"학습을 시작했습니다 ({info['run']}번째 실행" + (f", {ck[0]}스텝부터" if ck else "") + ")", flush=True)
+        fails, last = 0, None
+        while True:
+            sleep(KAGGLE_POLL_SEC)
+            try:
+                code, _, line = ssh(f"cat {D}/exit_code 2>/dev/null; echo '|'; "
+                                    f"tail -c 3000 {D}/run.log 2>/dev/null | tr '\\r' '\\n' | grep . | tail -n 1").partition("|")
+                fails = 0
+            except RuntimeError as e:  # 잠깐 끊길 수 있다. Pod가 꺼졌거나 오래 안 되면 실패
+                fails += 1
+                if rp("GET", f"/pods/{info['pod']}").get("desiredStatus") != "RUNNING" or fails >= KAGGLE_STATUS_RETRIES:
+                    raise RuntimeError(f"RunPod Pod에 접속하지 못했습니다 ({fails}번): {e}")
+                continue
+            if (line := line.strip()) and line != last:
+                print(line, flush=True)
+                last = line
+            if code := code.strip():
+                break
+        if code != "0":
+            raise RuntimeError(f"RunPod 학습이 실패했습니다 (종료 코드 {code}).\n" + ssh(f"tail -n 20 {D}/run.log"))
+        out = work / "output"
+        shutil.rmtree(out, ignore_errors=True)
+        (out / "output" / cid).mkdir(parents=True)
+        down(f"{D}/working/{cid}.safetensors", out)
+        down(f"{D}/working/{cid}_progress.json", out)
+        try:
+            down(f"{D}/working/output/{cid}/samples", out / "output" / cid)
+        except RuntimeError:  # 확인용 그림은 없어도 된다
+            pass
+        if (prog := _progress(out, cid)) and not prog.get("done"):
+            info["partial"] = f"{prog['step']}/{prog['steps']}스텝"
+            print(f"RunPod 요금 상한({RUNPOD_HOURS}시간) 안에 끝내지 못해 {info['partial']} 중간본을 씁니다", flush=True)
+        _install(name, out, info, save)
+    except BaseException as e:  # 중지(SIGTERM → SystemExit)도 실패로 남긴다
+        save(state="error", message=str(e) or type(e).__name__)
+        raise
+    finally:
+        if pod_id := info.pop("pod", None):
+            info.pop("ssh", None)
+            try:
+                rp("DELETE", f"/pods/{pod_id}")
+                print("RunPod Pod를 지웠습니다", flush=True)
+            except Exception as e:
+                info["message"] = (f"RunPod Pod({pod_id})를 지우지 못했습니다. 요금이 계속 나가니 console.runpod.io에서 직접 지우세요: {e}\n"
+                                   + info.get("message", ""))
+                print(info["message"], flush=True)
+            save()
 
 
 def log_tail(name, n=20):
@@ -550,7 +745,8 @@ def start(name, job):
     if p.running(d):
         return
     cmd = [sys.executable, __file__, job, name]
-    if job in ("base", "images") and Path("/usr/bin/caffeinate").exists():  # 생성 중 잠자기 방지 (학습은 Kaggle에서 돈다)
+    # 잠자기 방지: 생성은 이 Mac에서 돌고, RunPod 학습은 끝나면 결과를 받아 Pod를 지워야 한다 (Kaggle 학습은 Kaggle에서 돈다)
+    if job in ("base", "images", "runpod") and Path("/usr/bin/caffeinate").exists():
         cmd = ["/usr/bin/caffeinate", "-i", *cmd]
     with open(d / "job.log", "a") as log:  # 화면은 마지막 시작 줄부터만 보여준다
         log.write(JOB_TITLE[job] + "\n")
@@ -576,4 +772,5 @@ if __name__ == "__main__":
         sys.exit("이미 실행 중입니다.")
     (d / "run.pid").write_text(str(os.getpgrp()))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("중지됨"))
-    {"base": make_base, "images": make_images, "train": train, "resume": lambda n: train(n, resume=True)}[job](name)
+    {"base": make_base, "images": make_images, "train": train, "resume": lambda n: train(n, resume=True),
+     "runpod": train_runpod}[job](name)

@@ -277,6 +277,8 @@ class FakeKaggle(FakeApi):
 
     def kernels_output(self, kernel, path, file_pattern, force):
         r = self.runs[max(self.run, 0)]
+        if r.get("gone"):  # 실제 Kaggle: 지운 노트북은 이렇게 실패한다
+            raise ValueError(f"Cannot access kernel '{kernel}' (Permission 'kernels.get' was denied).")
         out = Path(path)
         out.mkdir(parents=True, exist_ok=True)
         for name, data in r.get("files", {}).items():
@@ -356,15 +358,113 @@ assert [e[2] for e in api.log if e[0] == "push"] == [[f"me/kidsyt-{cid}", f"me/k
 assert lib.JOB_TITLE["resume"]
 
 # 이어 맡긴 실행이 중간본을 남기기 전에 실패했으면 (한 주 GPU 한도가 끝난 뒤 등): 그 실행이 이어받으려던 중간본(올릴 때 남긴 사본)에서 다시
-p._save(tmp / "library/뽀삐/lora.json", {"state": "error", "kernel": f"me/kidsyt-train-{cid}", "run": 3, "resumed_from": 2500})
-api = FakeKaggle([finished])
-api.run, api.runs = 0, [{"statuses": [E]}, finished]  # 마지막 실행: 결과 파일도 저장 기록도 없다
-with contextlib.redirect_stdout(io.StringIO()):
-    lib.train("뽀삐", api=api, sleep=lambda s: None, resume=True)
+# Kaggle에서 노트북을 지웠어도 같다 (같은 이름으로 새로 올린다)
+for last in ({"statuses": [E]}, {"statuses": [E], "gone": True}):  # 마지막 실행: 결과 파일도 저장 기록도 없다 / 노트북을 지웠다
+    p._save(tmp / "library/뽀삐/lora.json", {"state": "error", "kernel": f"me/kidsyt-train-{cid}", "run": 3, "resumed_from": 2500})
+    api = FakeKaggle([finished])
+    api.run, api.runs = 0, [last, finished]
+    with contextlib.redirect_stdout(io.StringIO()):
+        lib.train("뽀삐", api=api, sleep=lambda s: None, resume=True)
+    info = lib.lora("뽀삐")
+    assert info["state"] == "done" and info["run"] == 4 and info["resumed_from"] == 2500, info
+    assert api.uploads == [sorted([f"{cid}_000002500.safetensors", "dataset-metadata.json", "optimizer.pt"])], api.uploads
+    assert (tmp / "library/뽀삐/kaggle/resume_data/optimizer.pt").read_text() == "opt2500"
+
+# RunPod 학습: Pod를 빌려 SSH로 학습 이미지·스크립트(끊긴 학습이면 중간본도)를 올려 돌리고 결과를 받는다. 끝나든 실패하든 중지하든 Pod를 지운다
+class FakeRunPod:
+    """RunPod REST API와 ssh·scp·ssh-keygen. 학습은 두 번째 상태 확인에서 exit_code로 끝난다."""
+
+    def __init__(self, exit_code="0", done=True):
+        self.exit_code, self.done = exit_code, done
+        self.calls, self.cmds, self.ups, self.gets = [], [], [], 0
+
+    def api(self, method, path, json=None):
+        self.calls.append((method, path))
+        if method == "POST":
+            self.body = json
+            return {"id": "pod1", "costPerHr": 0.69}
+        if method == "GET":
+            self.gets += 1  # 처음에는 아직 주소가 없다
+            return {"desiredStatus": "RUNNING", **({"publicIp": "1.2.3.4", "portMappings": {"22": 2222}} if self.gets > 1 else {})}
+        return {}
+
+    def sh(self, args):
+        if args[0] == "ssh-keygen":
+            Path(args[-1]).write_text("key")
+            Path(f"{args[-1]}.pub").write_text("ssh-ed25519 AAA kidsyt\n")
+        elif args[0] == "ssh":
+            assert args[args.index("-p") + 1] == "2222" and args[-2] == "root@1.2.3.4", args
+            self.cmds.append(args[-1])
+            if args[-1].startswith("cat "):  # 상태 확인
+                polls = sum(c.startswith("cat ") for c in self.cmds)
+                return "\n|모델 받는 중\n" if polls == 1 else f"{self.exit_code}\n|{cid}: 100%|██| 3000/3000 [1:40:00]\n"
+            if args[-1].startswith("tail "):
+                return "Traceback (most recent call last):\nboom\n"
+        elif args[-2].startswith("root@"):  # 받기
+            src, dst = args[-2].split(":", 1)[1], Path(args[-1])
+            f = src.rsplit("/", 1)[1]
+            if f == "samples":
+                (dst / "samples").mkdir(parents=True)
+                (dst / "samples/s.jpg").write_text("x")
+            elif f.endswith("_progress.json"):
+                (dst / f).write_text(json.dumps({"step": 3000 if self.done else 2750, "steps": 3000, "done": self.done}))
+            else:
+                (dst / f).write_text("rp-lora")
+        else:  # 올리기: scp -r <옵션> -P <포트> <파일들> root@<ip>:<경로>
+            self.ups.append(([Path(a) for a in args[args.index("-P") + 2:-1]], args[-1].split(":", 1)[1]))
+        return ""
+
+
+lib.RUNPOD_SSH = tmp / "runpod/key"
+# 끊긴 학습(Kaggle 노트북을 지운 경우 포함): 로컬 사본의 마지막 중간본부터
+p._save(tmp / "library/뽀삐/lora.json", {"state": "error", "run": 1, "resumed_from": 2500, "message": "x"})
+rp = FakeRunPod()
+with contextlib.redirect_stdout(io.StringIO()) as printed:
+    lib.train_runpod("뽀삐", rp=rp.api, sh=rp.sh, sleep=lambda s: None)
+assert rp.body["imageName"] == lib.RUNPOD_IMAGE and rp.body["gpuTypeIds"] == lib.RUNPOD_GPUS and rp.body["ports"] == ["22/tcp"]
+assert rp.body["env"] == {"PUBLIC_KEY": "ssh-ed25519 AAA kidsyt"}
+(data, to_data), (resume, to_resume), (script, to_script) = rp.ups
+assert to_data == "/workspace/input/" and {"00.png", *(i["path"].name for i in lib.images("뽀삐"))} == {f.name for f in data[0].iterdir()}
+assert [f.name for f in resume] == [f"{cid}_000002500.safetensors", "optimizer.pt"] and to_resume == "/workspace/input/resume/"
+code = script[0].read_text()
+assert "/kaggle/" not in code and '"/workspace/input"' in code and "TIME_LIMIT_H = 8.0" in code and f'NAME = "{cid}"' in code
+start = next(c for c in rp.cmds if "nohup" in c)  # 학습이 끝나면 결과를 받아 갈 시간을 두고 Pod가 스스로 지운다
+assert "timeout 9h python -u train.py" in start and "/pods/$RUNPOD_POD_ID" in start and "/proc/1/environ" in start
 info = lib.lora("뽀삐")
-assert info["state"] == "done" and info["run"] == 4 and info["resumed_from"] == 2500, info
-assert api.uploads == [sorted([f"{cid}_000002500.safetensors", "dataset-metadata.json", "optimizer.pt"])], api.uploads
-assert (tmp / "library/뽀삐/kaggle/resume_data/optimizer.pt").read_text() == "opt2500"
+assert info["state"] == "done" and info["run"] == 2 and info["resumed_from"] == 2500 and "pod" not in info and "partial" not in info, info
+assert (p.COMFY_LORAS / lib.lora_file("뽀삐")).read_text() == "rp-lora" and (tmp / "library/뽀삐/samples/s.jpg").exists()
+assert rp.calls.count(("DELETE", "/pods/pod1")) == 1 and "모델 받는 중" in printed.getvalue()
+
+# 다 끝난 캐릭터는 처음부터. Pod 안에서 학습이 실패하면 실행 기록 끝을 알리고 Pod를 지운다
+rp = FakeRunPod(exit_code="1")
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        lib.train_runpod("뽀삐", rp=rp.api, sh=rp.sh, sleep=lambda s: None)
+    raise AssertionError("실패해야 한다")
+except RuntimeError as e:
+    assert "종료 코드 1" in str(e) and "boom" in str(e), e
+assert len(rp.ups) == 2 and rp.calls.count(("DELETE", "/pods/pod1")) == 1  # 중간본 없이 이미지·스크립트만
+info = lib.lora("뽀삐")
+assert info["state"] == "error" and "boom" in info["message"] and "pod" not in info and info["resumed_from"] == 0, info
+
+# 중지(SIGTERM → SystemExit): 학습 중이어도 Pod를 지우고 실패로 남긴다
+rp = FakeRunPod()
+stop = lambda s: (_ for _ in ()).throw(SystemExit("중지됨")) if any("nohup" in c for c in rp.cmds) else None  # noqa: E731
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        lib.train_runpod("뽀삐", rp=rp.api, sh=rp.sh, sleep=stop)
+    raise AssertionError("멈춰야 한다")
+except SystemExit:
+    pass
+assert rp.calls.count(("DELETE", "/pods/pod1")) == 1 and lib.lora("뽀삐")["state"] == "error"
+assert lib.lora("뽀삐")["message"] == "중지됨"
+
+# 요금 상한 안에 끝나지 않으면 마지막 중간본을 쓰고 알린다
+p._save(tmp / "library/뽀삐/lora.json", {"state": "done"})
+rp = FakeRunPod(done=False)
+with contextlib.redirect_stdout(io.StringIO()):
+    lib.train_runpod("뽀삐", rp=rp.api, sh=rp.sh, sleep=lambda s: None)
+assert lib.lora("뽀삐")["partial"] == "2750/3000스텝" and lib.lora("뽀삐")["state"] == "done"
 
 # 예전 2D로 만든 학습 이미지(화풍 표시 없음)는 없는 것으로 보고 다시 만든다. 기준 그림을 바꾸면 학습 이미지를 지운다
 d = lib.train_dir("뽀삐")
