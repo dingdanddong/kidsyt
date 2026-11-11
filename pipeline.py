@@ -127,8 +127,9 @@ def _load(path):
     return json.loads(path.read_text()) if path.exists() else None
 
 
-RUN_START = ("== 전체 실행합니다", "== 키프레임까지 실행합니다", "== 컷별 영상까지 실행합니다")  # 화면 로그는 마지막 시작 줄부터
-RUN_UNTIL = {None: RUN_START[0], "keyframes": RUN_START[1], "clips": RUN_START[2]}
+RUN_START = ("== 전체 실행합니다", "== 키프레임까지 실행합니다", "== 컷별 영상까지 실행합니다",
+             "== 최종 영상을 만듭니다")  # 화면 로그는 마지막 시작 줄부터
+RUN_UNTIL = {None: RUN_START[0], "keyframes": RUN_START[1], "clips": RUN_START[2], "final": RUN_START[3]}
 
 
 def working(proj, scene=None, stage=None):
@@ -568,6 +569,10 @@ def plan(proj):
             _plan_story(m, chars, scenario)
             _save(proj / "manifest.json", m)
             print(f"콘티: 컷 {sum(s['shot'] for s in scenes)}개, 장소 {len(m['story']['locations'])}개", flush=True)
+        for s in scenes:  # 편집기 메모 구간: 메모를 영어 프롬프트로 (구간 씬들을 한 번에)
+            if (s.get("memo") or {}).get("id") and not s["memo"].get("planned"):
+                _plan_memo(s, m, scenario)
+                _save(proj / "manifest.json", m)
         for s in scenes:
             if not s.get("motion_prompt") or needs_anchor(s):  # 이 기능 전에 기획한 이어지는 씬은 시작 장면만 채운다
                 _plan_scene(s, m, scenario)
@@ -680,6 +685,83 @@ CAST_PROMPT = """어린이 애니메이션 한 장면의 이미지 프롬프트�
 - cast: 위 캐릭터마다 하나씩, 같은 순서로 {n}개. 그 캐릭터 혼자의 동작·표정·자세를 영어 한 문장으로, 그 캐릭터 이름으로 시작한다.
   다른 캐릭터 이름은 넣지 않는다 (예: 서로 손을 잡는다 → 옆을 보며 손을 내민다).
   색·옷 같은 생김새와 배경은 쓰지 않는다. 입을 움직이는 동작(노래·말·웃음)과 따옴표 대사는 쓰지 않는다."""
+
+
+MEMO_PROMPT = """너는 유아용 동요 3D 애니메이션 연출가다. 완성 영상을 본 사람이 아래 구간을 고쳐 달라고 메모를 남겼다.
+메모대로 이 구간의 이미지·영상 프롬프트를 다시 쓴다.
+
+시나리오
+{scenario}
+
+고칠 구간: 씬 {n}개, {dur:.1f}초
+가사: {lyrics}
+지금 장면: {description}
+지금 배경: {background}
+지금 첫 장면 프롬프트: {keyframe}
+등장 캐릭터 (화면 왼쪽부터): {cast}
+메모 방식: {mode}
+메모: {memo}
+
+필드
+- background: 메모가 장소·배경을 바꾸면 새 배경 한 문장, 영어 (장소, 빛, 색감, 늘 있는 물건). 바꾸지 않으면 빈 문자열.
+- scenes: 씬마다 하나씩 {n}개, 시간 순서대로.
+  - keyframe_prompt: 영어. 첫 씬은 {first}
+    다음 씬부터는 그 씬이 시작할 때의 모습(앞 씬 움직임이 끝난 뒤, 같은 장소·구도에서 자세·표정·위치만 달라진 모습).
+  - motion_prompt: 영어. 그 씬({each:.0f}초쯤) 동안의 캐릭터 단순한 동작과 카메라 움직임. 컷·장면 전환·새 인물 등장은 넣지 않는다.
+
+조건
+- 메모에 쓴 것을 빠짐없이 반영하고, 메모에 없는 것은 지금 장면대로 둔다.
+- 캐릭터는 위 영어 이름으로만 부르고 색·옷 같은 생김새는 쓰지 않는다. 등장 캐릭터 말고 다른 인물·동물은 넣지 않는다.
+- 대사·가사·글자를 따옴표로 넣지 않는다. 노래·말하기·웃기처럼 입을 움직이는 동작과 입·입술은 쓰지 않는다.
+- 동작은 캐릭터 몸에 있는 부위로만 한다 (팔이 없는 캐릭터에게 arms, hands를 쓰지 않는다). 아이에게 무섭거나 위험한 장면은 넣지 않는다."""
+MEMO_FIRST = {
+    "edit": "지금 화면을 메모대로 고쳐 그리는 지시 (예: Change the background to a starry night sky; the puppy now sits on a rock). "
+            "바꿀 것만 쓴다.",
+    "new": "메모대로 새로 그릴 첫 장면 (배경 속 캐릭터, 동작·표정, 구도).",
+}
+
+
+def _plan_memo(s, m, scenario):
+    """편집기 메모 구간(s부터 같은 memo_id인 씬들)의 키프레임·움직임 프롬프트를 메모로 다시 쓴다. 메모가 배경을 바꾸면
+    구간 씬의 배경 문장도 바꾼다. 입 동작이 나오면 다시 묻고, 끝내 형식이 틀리면 메모 원문을 그대로 쓴다 (한국어면 번역 단계가 옮긴다)."""
+    memo, scenes, names = s["memo"], m["scenes"], m.get("story", {}).get("characters") or []
+    group = [t for t in scenes if t.get("memo_id") == memo["id"]]
+    n, dur = len(group), group[-1]["end"] - group[0]["start"]
+    prompt = MEMO_PROMPT.format(
+        scenario=scenario, n=n, dur=dur, each=dur / n, lyrics=" / ".join(t["lyrics"] for t in group if t.get("lyrics")) or "(간주)",
+        description=memo.get("description") or "-", background=s.get("background") or "-",
+        keyframe=memo.get("keyframe") or "-", cast=", ".join(names[k - 1] for k in s.get("cast", []) if k <= len(names)) or "-",
+        mode="지금 화면 고치기" if memo["mode"] == "edit" else "새 장면 그리기", memo=memo["text"], first=MEMO_FIRST[memo["mode"]])
+    schema = {"type": "object", "properties": {
+        "background": {"type": "string"},
+        "scenes": {"type": "array", "items": {"type": "object", "properties": {
+            "keyframe_prompt": {"type": "string"}, "motion_prompt": {"type": "string"}},
+            "required": ["keyframe_prompt", "motion_prompt"]}}}, "required": ["background", "scenes"]}
+    out = None
+    for t in range(PLAN_TRIES):
+        try:
+            got = _ask(prompt, schema, 8192)
+        except ValueError:
+            continue
+        got_scenes = got.get("scenes") or []
+        if len(got_scenes) != n or not all(x.get("keyframe_prompt", "").strip() and x.get("motion_prompt", "").strip()
+                                           for x in got_scenes):
+            continue
+        out = got
+        if not any(MOUTH.search(x["keyframe_prompt"] + " " + x["motion_prompt"]) for x in got_scenes):
+            break
+    for i, t in enumerate(group):
+        if out:
+            t["keyframe_prompt"] = out["scenes"][i]["keyframe_prompt"].strip()
+            t["motion_prompt"] = out["scenes"][i]["motion_prompt"].strip()
+            if bg := out.get("background", "").strip():
+                t["background"] = bg
+        else:  # 메모 원문 그대로 (번역 단계가 영어로 옮긴다)
+            t["keyframe_prompt"], t["motion_prompt"] = memo["text"], memo["text"]
+            print(f"씬 {t['id'] + 1}: 메모를 프롬프트로 바꾸지 못해 메모 원문을 그대로 씁니다", flush=True)
+        t["description"] = f"(메모) {memo['text']}"
+    memo["planned"] = True
+    print(f"메모 반영 씬 {group[0]['id'] + 1}~{group[-1]['id'] + 1}: {memo['text']}", flush=True)
 
 
 HANGUL = re.compile(r"[\uac00-\ud7a3\u3131-\u318e]")
@@ -1338,6 +1420,8 @@ def start_image(proj, s, scenes=None):
 
 def end_image(proj, s, scenes=None):
     """씬 영상의 끝 프레임 (FLF): 같은 컷의 다음 씬이 자기 키프레임에서 시작하면 그 키프레임, 아니면 None (끝은 자유)."""
+    if s.get("end_override") and (proj / s["end_override"]).exists():  # 편집기 메모의 끝 그림
+        return proj / s["end_override"]
     scenes = scenes or _load(proj / "manifest.json")["scenes"]
     nxt = scenes[s["id"] + 1] if s["id"] + 1 < len(scenes) else None
     return start_image(proj, nxt, scenes) if nxt and anchored(proj, nxt, scenes) else None
@@ -1364,6 +1448,19 @@ def anchor_text(s):
         s.get("layout"), NO_TEXT) if x)
 
 
+def memo_text(s):
+    """편집기 메모 구간 첫 씬의 키프레임 프롬프트. 지금 장면 고치기: 원래 시작 그림(첫 참조)을 메모대로 고친다 (나머지는 그대로).
+    새 장면 그리기: 메모로 쓴 장면을 처음부터 그린다 (keyframe_text)."""
+    if (s.get("memo") or {}).get("mode") != "edit":
+        return keyframe_text(s)
+    bg = s.get("background", "").strip().rstrip(".")
+    return " ".join(x for x in (
+        "Edit the first reference image.", _clean_kf(s["keyframe_prompt"], bg) if bg else s["keyframe_prompt"],
+        "Keep everything else the same as in the first reference image.",
+        "Keep every character exactly as in its own reference image: same shape, colors, outfit and accessories.",
+        NO_TEXT) if x)
+
+
 def keyframes(proj):
     """새 컷마다 첫 장면을 만든다. ANCHORS면 컷 안 이어지는 씬도 앞 씬 키프레임을 고쳐 그려 자기 키프레임을 만든다 (FLF). 그 컷에 나오는 캐릭터 원본을 한 장씩 따로 참조로 넣는다 (한 장에 붙이면 서로 섞이기 쉽다).
     같은 장소가 앞 컷에 나왔으면 그 키프레임도 배경 참조로 넣어 장소 모습을 맞춘다 (LOCATION_REF).
@@ -1379,13 +1476,21 @@ def keyframes(proj):
             if not (shot or anchored(proj, s, scenes)):
                 continue
             out = start_image(proj, s, scenes)
+            memo = s.get("memo") or {}  # 편집기 메모로 다시 만드는 구간의 첫 씬
+            if not out.exists() and s.get("start_override") and (proj / s["start_override"]).exists():
+                out.parent.mkdir(parents=True, exist_ok=True)  # 메모의 시작 그림을 그대로 키프레임으로
+                shutil.copy(proj / s["start_override"], out)
+                _save(out.parent / "kf_qa.json", {"selected": "memo", "manual": True, "variants": {"memo": "메모의 시작 그림"}})
             if not out.exists():
                 out.parent.mkdir(parents=True, exist_ok=True)
                 prev = None if shot else start_image(proj, scenes[s["id"] - 1], scenes)
-                # 부분 클로즈업은 배경이 거의 안 보여 장소 참조를 넣지 않고, 다음 컷의 장소 참조로도 쓰지 않는다
-                bg = place.get(s.get("location")) if shot and LOCATION_REF and not detail(s) else None
+                if memo.get("mode") == "edit" and memo.get("base") and (proj / memo["base"]).exists():
+                    prev = proj / memo["base"]  # 지금 장면 고치기: 원래 시작 그림을 고쳐 그린다
+                # 부분 클로즈업은 배경이 거의 안 보여 장소 참조를 넣지 않고, 다음 컷의 장소 참조로도 쓰지 않는다.
+                # 메모 구간은 메모가 배경을 바꿀 수 있어 장소 참조를 넣지 않는다
+                bg = place.get(s.get("location")) if shot and LOCATION_REF and not detail(s) and not memo else None
                 _keyframe(proj, s, chars, names, bg, kf_lock(proj, scenes), prev=prev)
-            if shot and not detail(s):
+            if shot and not detail(s) and not memo:
                 place.setdefault(s.get("location"), out)
     finally:
         comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
@@ -1439,7 +1544,7 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
             if model == "qwen" and len(base_img) + len(refs) + bool(bg) > QWEN_REFS:  # Qwen은 3장까지: 넘치면 캐릭터를 한 장에
                 refs = [ref_image(proj, who)]
             refs = base_img + refs
-            prompt = anchor_text(s) if prev else keyframe_text(s)
+            prompt = memo_text(s) if s.get("memo") else anchor_text(s) if prev else keyframe_text(s)
             if strength is not None:
                 prompt += f" {names[lk - 1] if names else 'The character'} is {lora[1]}."
             if bg and refs:
@@ -1937,7 +2042,7 @@ def set_brand(proj, kind, data=None):
         f.unlink(missing_ok=True)
     else:
         Image.open(BytesIO(data)).convert("RGBA").save(f)
-    (proj / "final.mp4").unlink(missing_ok=True)
+    drop_videos(proj)
 
 
 def set_fx(proj, i, text=None, effect=None, transition=None):
@@ -1951,7 +2056,7 @@ def set_fx(proj, i, text=None, effect=None, transition=None):
     if transition in overlays.TRANSITIONS:
         s["transition"] = transition if is_shot(s) and i > 0 else "cut"
     _save(proj / "manifest.json", m)
-    (proj / "final.mp4").unlink(missing_ok=True)
+    drop_videos(proj)
 
 
 def title_span(proj):
@@ -1961,66 +2066,100 @@ def title_span(proj):
     return min(max(first, TITLE_SEC[0]), TITLE_SEC[1])
 
 
-def fx_area(proj, s):
-    """효과를 둘 캐릭터 자리 [x0, y0, x1, y1] (최종 화면 좌표). 검수 때 시작 그림에서 찾은 캐릭터 상자(chars.json)가 있으면
-    그것, 없으면 기획의 가로 자리로 어림한다. 부분 클로즈업이나 둘 다 없으면 None (화면 가운데)."""
-    if detail(s):
+def fx_area(proj, s, size=(OUT_W, OUT_H)):
+    """효과를 둘 캐릭터 자리 [x0, y0, x1, y1] (합성 화면 좌표). 검수 때 시작 그림에서 찾은 캐릭터 상자(chars.json)가 있으면
+    그것, 없으면 기획의 가로 자리로 어림한다. 부분 클로즈업, 바꿔 넣은 영상이거나 둘 다 없으면 None (화면 가운데)."""
+    if detail(s) or s.get("source"):
         return None
+    ow, oh = size
     boxes = list(((_load(scene_dir(proj, s["id"]) / "chars.json") or {}).get("boxes") or {}).values())
     if boxes:
-        sx, sy = OUT_W / W, OUT_H / H
+        sx, sy = ow / W, oh / H
         return [round(min(b[0] for b in boxes) * sx), round(min(b[1] for b in boxes) * sy),
                 round(max(b[2] for b in boxes) * sx), round(max(b[3] for b in boxes) * sy)]
     if s.get("positions"):
         xs = [POSITIONS[x] for x in s["positions"]]
-        return [round((min(xs) - 0.13) * OUT_W), round(0.3 * OUT_H), round((max(xs) + 0.13) * OUT_W), round(0.9 * OUT_H)]
+        return [round((min(xs) - 0.13) * ow), round(0.3 * oh), round((max(xs) + 0.13) * ow), round(0.9 * oh)]
     return None
 
 
-def fx_spec(proj, s, scenes, title_end=0.0):
+def fx_spec(proj, s, scenes, title_end=0.0, size=(OUT_W, OUT_H)):
     """씬 하나의 그래픽 (overlays.SceneLayer). 전환은 새 컷의 첫 씬으로 들어올 때(trans_in)와 다음 씬이 새 컷일 때(trans_out).
     타이틀이 떠 있는 동안 시작하는 씬은 화면 글자를 빼서 겹치지 않게 한다. 그릴 것이 없으면 None."""
     nxt = scenes[s["id"] + 1] if s["id"] + 1 < len(scenes) else None
-    spec = {"frames": scene_frames(s), "fps": FPS, "size": [OUT_W, OUT_H],
+    spec = {"frames": scene_frames(s), "fps": FPS, "size": list(size),
             "text": "" if s["start"] < title_end else s.get("overlay_text", ""), "effect": s.get("effect", "none"),
             "trans_in": s.get("transition", "cut") if is_shot(s) and s["id"] > 0 else "cut",
             "trans_out": nxt.get("transition", "cut") if nxt and is_shot(nxt) else "cut",
-            "area": fx_area(proj, s), "seed": s["id"]}
+            "area": fx_area(proj, s, size), "seed": s["id"]}
     return spec if overlays.needed(spec) else None
 
 
-def _fx_file(proj, name, spec, make):
-    """그래픽 영상을 fx/<이름>_<내용 해시>.mov로 만든다. 내용(spec)과 그리는 코드(overlays.py)가 같으면 다시 쓰지 않는다."""
+def _fx_file(fx_dir, name, spec, make):
+    """그래픽 영상을 fx/<높이>p/<이름>_<내용 해시>.mov로 만든다. 내용(spec)과 그리는 코드(overlays.py)가 같으면 다시 쓰지 않는다."""
     key = hashlib.sha1(json.dumps(spec, sort_keys=True).encode() + Path(overlays.__file__).read_bytes()).hexdigest()[:12]
-    out = proj / "fx" / f"{name}_{key}.mov"
+    out = fx_dir / f"{name}_{key}.mov"
     if not out.exists():
-        out.parent.mkdir(exist_ok=True)
+        out.parent.mkdir(parents=True, exist_ok=True)
         overlays.render(make(), out)
     return out
 
 
-def compose(proj):
+# 재생성(편집 화면 미리보기)은 휴대폰에서도 빨리 받아 보게 720p, 최종 생성은 1080p 고화질
+PREVIEW = {"size": (1280, 720), "bitrate": "4M", "file": "preview.mp4"}
+FINAL = {"size": (OUT_W, OUT_H), "bitrate": "12M", "file": "final.mp4"}
+
+
+def fresh(proj, q):
+    """미리보기(PREVIEW)·최종(FINAL) 영상이 지금 편집 상태로 합성된 것인지 (manifest보다 나중에 만들었는지)."""
+    f = proj / q["file"]
+    return f.exists() and f.stat().st_mtime >= (proj / "manifest.json").stat().st_mtime
+
+
+def drop_videos(proj):
+    """미리보기·최종 영상을 지운다 (편집·재생성으로 다시 합성해야 할 때)."""
+    for f in (PREVIEW["file"], FINAL["file"]):
+        (proj / f).unlink(missing_ok=True)
+
+
+def clip_source(proj, s):
+    """씬 자리에 들어갈 영상 (프로젝트 기준 경로, 시작 초). 편집기에서 다른 씬 영상(복사·순서 바꾸기)이나 올린 영상을 넣었으면 그것."""
+    src = s.get("source") or {}
+    if "file" in src:
+        return src["file"], float(src.get("offset", 0))
+    k = src.get("scene", s["id"])
+    return f"scenes/{k:03d}/clip.mp4", 0.0
+
+
+def compose(proj, quality=None):
     """선정 클립을 씬 길이(프레임 단위)로 잘라 잇고, 그래픽(화면 글자·효과·전환, 타이틀, 로고)을 얹고, 원곡 오디오와 자막을 합친다.
+    quality: PREVIEW(편집 화면용 720p, 기본) 또는 FINAL(최종 1080p). 씬 자리마다 편집기에서 바꿔 넣은 영상이 있으면 그 영상을
+    자리 길이에 맞춰(길면 자르고 짧으면 마지막 화면을 늘림) 넣는다. 비율이 다른 영상은 검은 여백을 붙인다.
     그래픽은 RGB에서 얹고 마지막에 한 번만 BT.709 YUV로 바꾼다 (YUV에 얹으면 그래픽 색이 BT.601로 바뀌어 조금 틀어진다)."""
-    write_ass(proj)  # 자막 모양을 바꿨을 수 있어 매번 새로 쓴다 (빠르다)
+    q = quality or PREVIEW
+    ow, oh = q["size"]
+    fx_dir = proj / "fx" / f"{oh}p"
+    write_ass(proj)  # 자막 모양을 바꿨을 수 있어 매번 새로 쓴다 (빠르다). PlayRes 1920×1080 기준이라 libass가 화면 크기에 맞춘다
     scenes = _load(proj / "manifest.json")["scenes"]
     title, logo = brand(proj, "title"), brand(proj, "logo")
     title_end = title_span(proj) if title else 0.0
     used, inputs, parts = set(), [], []
     for i, s in enumerate(scenes):
-        inputs += ["-i", f"scenes/{i:03d}/clip.mp4"]
+        path, offset = clip_source(proj, s)
+        inputs += (["-ss", f"{offset:.3f}"] if offset > 0 else []) + ["-i", path]
         n = scene_frames(s)
-        # 모델이 프레임을 덜 만들었으면 마지막 프레임을 늘려서라도 길이를 맞춘다
+        # 모델이 프레임을 덜 만들었거나 바꿔 넣은 영상이 짧으면 마지막 프레임을 늘려서라도 길이를 맞춘다
         # 색 공간: 클립마다 붙은 표시(없으면 BT.601)대로 읽어 RGB로 바꾸고, 마지막에 HD 표준 BT.709로 바꿔 결과에도 BT.709라고 적는다.
         # 표시 없이 BT.601 값을 그대로 HD로 내보내면 플레이어가 BT.709로 읽어 빨강·초록이 틀어진다
         parts.append(f"[{i}:v]fps={FPS},tpad=stop_mode=clone:stop={n},trim=end_frame={n},setpts=PTS-STARTPTS,"
-                     f"scale={OUT_W}:{OUT_H}:flags=lanczos:in_color_matrix=auto:in_range=auto,format=gbrp,setsar=1[b{i}]")
+                     f"scale={ow}:{oh}:force_original_aspect_ratio=decrease:flags=lanczos:in_color_matrix=auto:in_range=auto,"
+                     f"format=gbrp,pad={ow}:{oh}:(ow-iw)/2:(oh-ih)/2:black,setsar=1[b{i}]")
     k = len(scenes)
     for i, s in enumerate(scenes):
-        if spec := fx_spec(proj, s, scenes, title_end):
-            f = _fx_file(proj, f"{i:03d}", spec, lambda: overlays.SceneLayer(spec))
+        if spec := fx_spec(proj, s, scenes, title_end, (ow, oh)):
+            f = _fx_file(fx_dir, f"{i:03d}", spec, lambda: overlays.SceneLayer(spec))
             used.add(f.name)
-            inputs += ["-i", f"fx/{f.name}"]
+            inputs += ["-i", str(f.relative_to(proj))]
             parts.append(f"[b{i}][{k}:v]overlay=format=gbrp:eof_action=pass[v{i}]")
             k += 1
         else:
@@ -2028,44 +2167,55 @@ def compose(proj):
     chain = "".join(f"[v{i}]" for i in range(len(scenes))) + f"concat=n={len(scenes)}:v=1:a=0"
     if title:
         n = round(title_end * FPS)
-        spec = {"title": hashlib.sha1(title.read_bytes()).hexdigest(), "frames": n, "fps": FPS, "size": [OUT_W, OUT_H]}
-        f = _fx_file(proj, "title", spec, lambda: overlays.TitleLayer(title, n, FPS, (OUT_W, OUT_H)))
+        spec = {"title": hashlib.sha1(title.read_bytes()).hexdigest(), "frames": n, "fps": FPS, "size": [ow, oh]}
+        f = _fx_file(fx_dir, "title", spec, lambda: overlays.TitleLayer(title, n, FPS, (ow, oh)))
         used.add(f.name)
-        inputs += ["-i", f"fx/{f.name}"]
+        inputs += ["-i", str(f.relative_to(proj))]
         chain += f"[c0];[c0][{k}:v]overlay=format=gbrp:eof_action=pass"
         k += 1
     if logo:
-        f = proj / "fx" / f"logo_{hashlib.sha1(logo.read_bytes()).hexdigest()[:12]}_{OUT_H}.png"
+        f = fx_dir / f"logo_{hashlib.sha1(logo.read_bytes()).hexdigest()[:12]}.png"
         if not f.exists():
-            f.parent.mkdir(exist_ok=True)
+            f.parent.mkdir(parents=True, exist_ok=True)
             img = Image.open(logo).convert("RGBA")
-            h = round(OUT_H * LOGO_H)
+            h = round(oh * LOGO_H)
             img.resize((max(1, round(img.width * h / img.height)), h), Image.LANCZOS).save(f)
         used.add(f.name)
-        inputs += ["-i", f"fx/{f.name}"]  # 그림 한 장: overlay가 끝까지 마지막 프레임을 되풀이한다 (eof_action 기본 repeat)
-        chain += f"[c1];[c1][{k}:v]overlay=x={LOGO_MARGIN}:y={LOGO_MARGIN}:format=gbrp"
+        inputs += ["-i", str(f.relative_to(proj))]  # 그림 한 장: overlay가 끝까지 마지막 프레임을 되풀이한다 (eof_action 기본 repeat)
+        margin = round(LOGO_MARGIN * oh / OUT_H)
+        chain += f"[c1];[c1][{k}:v]overlay=x={margin}:y={margin}:format=gbrp"
         k += 1
-    for f in (proj / "fx").glob("*") if (proj / "fx").exists() else []:
-        if f.name not in used:  # 내용이 바뀌어 안 쓰는 예전 그래픽
+    for f in fx_dir.glob("*") if fx_dir.exists() else []:
+        if f.name not in used:  # 내용이 바뀌어 안 쓰는 예전 그래픽 (다른 화질의 그래픽은 그대로)
             f.unlink()
     fonts = os.path.relpath(FONTS, proj)
     graph = (";".join(parts) + f";{chain},ass=lyrics.ass:fontsdir={fonts},"
              f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[out]")
+    tmp = q["file"].replace(".mp4", ".tmp.mp4")
     _ffmpeg(*inputs, "-i", song(proj).name, "-filter_complex", graph, "-map", "[out]", "-map", f"{k}:a",
-            "-c:v", "h264_videotoolbox", "-b:v", "12M", "-pix_fmt", "yuv420p", "-colorspace", "bt709",
+            "-c:v", "h264_videotoolbox", "-b:v", q["bitrate"], "-pix_fmt", "yuv420p", "-colorspace", "bt709",
             "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:a", "aac", "-b:a", "192k",
-            "-shortest", "final.tmp.mp4", cwd=proj)
-    (proj / "final.tmp.mp4").rename(proj / "final.mp4")
+            "-movflags", "+faststart", "-shortest", tmp, cwd=proj)
+    (proj / tmp).rename(proj / q["file"])
 
 
 # ── 실행 ─────────────────────────────────────────────────────────
 
 
 def run(proj, until=None):
+    """until: None(전체: 미리보기 720p까지), keyframes, clips(합성 전까지), final(최종 생성: 편집한 그대로 1080p 합성만)."""
     def step(name, done, fn):
         if not done:
             print(f"== {name}", flush=True)
             fn()
+
+    if until == "final":
+        scenes = _load(proj / "manifest.json")["scenes"]
+        if missing := [s["id"] + 1 for s in scenes if not (proj / clip_source(proj, s)[0]).exists()]:
+            raise RuntimeError(f"영상이 없는 씬이 있습니다: {missing}. 재생성을 먼저 하세요.")
+        step("최종 합성 (1080p)", False, lambda: compose(proj, FINAL))
+        print("== 최종 영상 완료. 화면에서 내려받으세요.", flush=True)
+        return
 
     step("보컬 분리", (proj / "vocals.wav").exists(), lambda: separate(proj))
     step("가사 정렬", (proj / "align.json").exists(), lambda: _sub("align", proj))
@@ -2086,8 +2236,8 @@ def run(proj, until=None):
         if until == "clips":  # 컷별 영상: 합성하지 않고 멈춘다. 씬마다 확인하고 프롬프트를 고쳐 다시 만든 뒤 전체 실행(합성만)
             print("== 컷별 영상까지 완료. 씬마다 확인하고, 고칠 씬은 프롬프트를 고쳐 저장하세요. 다 되면 전체 실행(합성)", flush=True)
             return
-        step("합성", (proj / "final.mp4").exists(), lambda: compose(proj))
-        print("== 완료. 대체 처리된 씬을 확인한 뒤 업로드하세요.", flush=True)
+        step("합성 (미리보기 720p)", fresh(proj, PREVIEW), lambda: compose(proj))
+        print("== 완료. 편집 화면에서 확인·수정(메모·직접 편집 → 재생성)하고, 다 되면 최종 생성으로 내려받으세요.", flush=True)
     finally:
         working(proj)
 
@@ -2129,7 +2279,7 @@ def stop(proj):
 
 PLAN_FIELDS = ("description", "background", "keyframe_prompt", "keyframe_cast", "motion_prompt", "shot", "location", "cast",
                "layout", "camera", "positions", "overlay_text", "effect", "transition", "keyframe_prompt_ko",
-               "motion_prompt_ko", "edited",
+               "motion_prompt_ko", "edited", "memo", "memo_id", "start_override", "end_override",
                "characters", "link")  # 뒤 둘은 예전 형식
 
 
@@ -2160,6 +2310,7 @@ def reset_keyframes(proj):
     shutil.rmtree(proj / "scenes", ignore_errors=True)
     if (proj / "final.mp4").exists():
         (proj / "final.mp4").rename(proj / f"final_이전_{time.strftime('%Y%m%d_%H%M%S')}.mp4")
+    (proj / PREVIEW["file"]).unlink(missing_ok=True)
 
 
 def settings(proj):
@@ -2209,7 +2360,7 @@ def reset_scene(proj, i, keyframe=False, picked=False):
             _clear(proj, t)  # 앞 씬 영상은 이 키프레임에서 끝난다 (키프레임은 그대로)
         else:
             shutil.rmtree(scene_dir(proj, t), ignore_errors=True)
-    (proj / "final.mp4").unlink(missing_ok=True)
+    drop_videos(proj)
 
 
 def redo_targets(proj, i, keyframe=False, scenes=None):

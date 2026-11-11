@@ -16,6 +16,7 @@ import streamlit as st
 from PIL import Image, ImageOps
 
 import characters_page
+import editor_page
 import library as lib
 import pipeline as p
 
@@ -439,14 +440,10 @@ with st.expander("타이틀·채널 로고" + (f" ({', '.join(has_brand)})" if h
                 st.session_state[bkey] = bv + 1
                 st.rerun()
 
-if not final.exists() and scenes and all((p.scene_dir(proj, s["id"]) / "clip.mp4").exists() for s in scenes):
-    st.info("그래픽·타이틀·로고를 고쳐 완성 영상을 다시 합성해야 합니다. **전체 실행**을 누르면 영상은 그대로 두고 합성만 다시 합니다.")
-if final.exists():
-    st.subheader("완성 영상")
-    st.video(str(final))
-    st.download_button("다운로드", final.read_bytes, file_name=f"{project}.mp4", mime="video/mp4", on_click="ignore")
-    st.warning("아동 콘텐츠입니다. 업로드 전에 끝까지 직접 확인하세요."
-               + (f" 특히 대체 처리된 씬: {', '.join(map(str, fallbacks))}" if fallbacks else ""))
+# 편집기: 모든 씬 영상이 있으면 미리보기 + 타임라인 (메모·직접 편집 → 재생성, 최종 생성 → 다운로드)
+editor_page.render(proj, project, running, editing)
+if fallbacks and editor_page.ready(proj, scenes):
+    st.warning(f"대체 처리된 씬(정지 화면 줌): {', '.join(map(str, fallbacks))}. 메모로 다시 만들 수 있습니다.")
 
 # 콘티 없이 예전 방식(한 컷으로 끝까지 이어 붙이기)으로 기획된 프로젝트
 if m and "story" not in m and all(s.get("motion_prompt") for s in scenes):

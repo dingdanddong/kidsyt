@@ -849,20 +849,33 @@ buf = __import__("io").BytesIO()
 logo.save(buf, "PNG")
 p.set_brand(d, "logo", buf.getvalue())
 (d / "fx").mkdir(exist_ok=True)
-(d / "fx/old_123.mov").write_text("x")
+(d / "fx/1080p").mkdir(parents=True)
+(d / "fx/1080p/old_123.mov").write_text("x")
+(d / "fx/720p").mkdir()
+(d / "fx/720p/keep.mov").write_text("x")  # 다른 화질의 그래픽은 지우지 않는다
 args, real = [], p._ffmpeg
-p._ffmpeg = lambda *a, **kw: (args.append(a), (d / "final.tmp.mp4").write_text("x"))
-p.compose(d)
-p._ffmpeg = real
+p._ffmpeg = lambda *a, **kw: (args.append(a), (d / a[-1]).write_text("x"))
+p.compose(d, p.FINAL)
 a = args[0]
 graph = a[a.index("-filter_complex") + 1]
 fx_in = [x for x in a if str(x).startswith("fx/")]
-assert len(fx_in) == 4 and fx_in[-1].startswith("fx/logo_"), fx_in  # 씬 0(글자·반짝이), 1(하트·구름 나감), 2(구름 들어옴), 로고
+assert len(fx_in) == 4 and fx_in[-1].startswith("fx/1080p/logo_"), fx_in  # 씬 0(글자·반짝이), 1(하트·구름 나감), 2(구름 들어옴), 로고
 assert graph.count("overlay=format=gbrp:eof_action=pass") == 3 and f"overlay=x={p.LOGO_MARGIN}:y={p.LOGO_MARGIN}" in graph
 assert graph.index("overlay=x=") < graph.index("ass=lyrics.ass") < graph.index("out_color_matrix=bt709")
 assert a[a.index("-map", a.index("[out]")) + 1] == "7:a"  # 클립 3 + 그래픽 3 + 로고 → 노래는 8번째 입력
-assert not (d / "fx/old_123.mov").exists() and (d / "final.mp4").exists()
-assert Image.open(d / fx_in[-1]).height == round(p.OUT_H * p.LOGO_H)
+assert not (d / "fx/1080p/old_123.mov").exists() and (d / "fx/720p/keep.mov").exists() and (d / "final.mp4").exists()
+assert Image.open(d / fx_in[-1]).height == round(p.OUT_H * p.LOGO_H) and a[a.index("-b:v") + 1] == "12M"
+# 미리보기(편집 화면, 기본): 720p, 그래픽·로고도 720p에 맞춰 따로, 미리보기 파일로
+args.clear()
+p.compose(d)
+a = args[0]
+graph = a[a.index("-filter_complex") + 1]
+assert "scale=1280:720:force_original_aspect_ratio=decrease" in graph and "pad=1280:720" in graph and a[-1] == "preview.tmp.mp4"
+assert (d / "preview.mp4").exists() and (d / "final.mp4").exists() and a[a.index("-b:v") + 1] == "4M"
+assert f"overlay=x={round(p.LOGO_MARGIN * 720 / 1080)}" in graph and any(str(x).startswith("fx/720p/logo_") for x in a)
+p._ffmpeg = real
+p.drop_videos(d)
+assert not (d / "preview.mp4").exists() and not (d / "final.mp4").exists()
 
 # 3D 기준 그림 (프로젝트): 고르기 전에는 후보만 만들고 기획·키프레임으로 넘어가지 않는다. 고르면 원본은 2d/에 두고 키프레임부터 다시
 d = Path(tempfile.mkdtemp())

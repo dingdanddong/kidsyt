@@ -1,0 +1,203 @@
+"""편집기(editor.py)와 그 결과를 쓰는 파이프라인 부분 확인. 모델 없이 돈다. 실행: .venv/bin/python test_editor.py"""
+
+import contextlib
+import io
+import json
+import shutil
+import tempfile
+from pathlib import Path
+
+from PIL import Image
+
+import editor
+import pipeline as p
+
+d = Path(tempfile.mkdtemp())
+(d / "characters/2d").mkdir(parents=True)
+for k in (1, 2):
+    Image.new("RGB", (16, 16), "orange").save(d / f"characters/{k}.png")
+    shutil.copy(d / f"characters/{k}.png", d / f"characters/2d/{k}.png")
+    (d / f"characters/{k}.txt").write_text("캐릭터")
+(d / "scenario.txt").write_text("공룡 나라")
+times = [0, 3.5, 7.2, 10.8, 14.0, 17.6, 21.0]
+sc = [{"id": i, "start": times[i], "end": times[i + 1], "lyrics": f"가사 {i}", "shot": i in (0, 2, 4), "cast": [1],
+       "location": 1, "background": "a jungle", "description": f"장면 {i}", "keyframe_prompt": f"pose {i}",
+       "motion_prompt": f"move {i}", "keyframe_cast": ["x"]} for i in range(6)]
+p._save(d / "manifest.json", {"story": {"characters": ["the puppy", "the T-rex"]}, "scenes": sc})
+
+
+def fill():
+    for i in range(6):
+        sd = p.scene_dir(d, i)
+        sd.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (32, 18), (40 * i, 100, 200)).save(sd / "keyframe.png")
+        (sd / "clip.mp4").write_text("x")
+
+
+def scenes():
+    return p._load(d / "manifest.json")["scenes"]
+
+
+fill()
+# 경계 옮기기: 앞뒤 씬이 MIN_SLOT보다 짧아지지 않게, 같은 자리면 기록도 남기지 않는다
+assert editor.move_bound(d, 1, 4.0) == 4.0 and scenes()[0]["end"] == scenes()[1]["start"] == 4.0
+assert editor.move_bound(d, 1, 0.2) == editor.MIN_SLOT and editor.move_bound(d, 1, 9.0) == 7.2 - editor.MIN_SLOT
+for bad in (0, 6):
+    try:
+        editor.move_bound(d, bad, 1.0)
+        raise AssertionError("첫 씬 앞·끝에는 경계가 없다")
+    except ValueError:
+        pass
+# 되돌리기: 한 번에 하나씩
+editor.undo(d)
+editor.undo(d)
+assert scenes()[1]["start"] == 4.0
+editor.undo(d)
+assert scenes()[1]["start"] == 3.5 and not editor.can_undo(d)
+
+# 순서 바꾸기·복사해 붙이기: 자리(시간)는 그대로, 들어가는 영상만. 제자리로 돌아오면 표시가 없어진다
+editor.swap(d, 0, 2)
+assert [s.get("source") for s in scenes()][:3] == [{"scene": 2}, None, {"scene": 0}]
+editor.swap(d, 2, 0)
+assert all("source" not in s for s in scenes())
+assert editor.paste(d, (1, 2), 4) == [4, 5] and scenes()[4]["source"] == {"scene": 1} and scenes()[5]["source"] == {"scene": 2}
+assert editor.paste(d, (0, 2), 5) == [5] and scenes()[5]["source"] == {"scene": 0}  # 끝을 넘는 것은 버린다
+assert p.clip_source(d, scenes()[4]) == ("scenes/001/clip.mp4", 0.0) and p.clip_source(d, scenes()[1]) == ("scenes/001/clip.mp4", 0.0)
+# 내 영상: 구간 첫 자리부터 이어지는 시점으로
+f = editor.put_video(d, 2, 3, b"video", ".MOV")
+assert f.suffix == ".mov" and f.read_bytes() == b"video"
+assert scenes()[2]["source"] == {"file": f"edits/{f.name}", "offset": 0.0} and scenes()[3]["source"]["offset"] == 3.6
+assert p.clip_source(d, scenes()[3]) == (f"edits/{f.name}", 3.6)
+assert editor.summary(d) == (0, 4) and [x["src"] for x in editor.slots(d)] == ["", "", "내 영상", "내 영상", "씬 2 영상", "씬 1 영상"]
+editor.revert(d, 2, 5)
+assert all("source" not in s for s in scenes())
+
+# 썸네일: 그 자리에 들어가는 씬의 시작 그림, 바뀌면 새로 만든다
+th = editor.slots(d)
+assert th[0]["thumb"] and Image.open(th[0]["thumb"]).size[0] <= editor.THUMB_W
+editor.swap(d, 0, 3)
+th2 = editor.slots(d)
+assert abs(Image.open(th2[0]["thumb"]).getpixel((5, 5))[0] - 120) < 10 and th2[0]["thumb"] != th[0]["thumb"]  # 3번 씬 그림 (JPEG라 대략)
+editor.swap(d, 0, 3)
+
+# 메모: 저장(대기) → 겹치면 바꾸기 → 재생성할 때 반영
+buf = io.BytesIO()
+Image.new("RGB", (400, 400), "navy").save(buf, "PNG")
+m1 = editor.save_memo(d, 2, 3, "edit", "배경을 밤하늘로")
+assert editor.memo_at(d, 3)[0] == m1 and editor.memo_at(d, 4) is None
+m2 = editor.save_memo(d, 3, 3, "new", "강아지가 별을 본다", start=buf.getvalue(), end=buf.getvalue())
+assert set(editor.pending(d)) == {m2}  # 겹친 앞 메모는 바뀌었다
+mm = editor.pending(d)[m2]
+assert Image.open(d / mm["start"]).size == (p.W, p.H) and mm["end"]  # 시작·끝 그림은 생성 해상도 16:9로 잘라 둔다
+for bad in (("edit", "  "), ("x", "글")):
+    try:
+        editor.save_memo(d, 0, 0, *bad)
+        raise AssertionError("빈 프롬프트·틀린 방식은 안 된다")
+    except ValueError:
+        pass
+editor.delete_memo(d, m2)
+assert not editor.pending(d)
+m3 = editor.save_memo(d, 2, 3, "edit", "배경을 밤하늘로")  # 지금 장면 고치기 (2·3번 씬, 3번은 2번의 이어지는 씬)
+m4 = editor.save_memo(d, 5, 5, "new", "모두 손을 흔든다", start=buf.getvalue(), end=buf.getvalue())
+editor.paste(d, (0, 0), 3)  # 메모 구간에 넣은 영상 표시는 재생성할 때 지운다
+assert editor.summary(d) == (2, 1)
+assert editor.apply_memos(d) == 2 and editor.apply_memos(d) == 0
+s = scenes()
+assert [x["shot"] for x in s] == [True, False, True, False, True, True]
+assert s[2]["memo"]["id"] == m3 and s[2]["memo"]["mode"] == "edit" and s[2]["memo"]["keyframe"] == "pose 2"
+assert s[2]["memo"]["base"] and (d / s[2]["memo"]["base"]).exists()  # 고쳐 그릴 바탕 (지우기 전 시작 그림)
+assert s[3]["memo_id"] == m3 and "memo" not in s[3] and "source" not in s[3]
+assert not any(k in s[2] for k in ("keyframe_prompt", "motion_prompt", "keyframe_cast"))
+assert not p.scene_dir(d, 2).exists() and not p.scene_dir(d, 3).exists() and (p.scene_dir(d, 4) / "clip.mp4").exists()
+assert s[5]["start_override"] and s[5]["end_override"] and s[5]["memo"]["base"] is None  # 시작 그림이 있으면 바탕이 필요 없다
+assert {v["state"] for v in p._load(d / "manifest.json")["memos"].values()} == {"applied"} and not editor.can_undo(d)
+# 끝 그림: 구간 마지막 씬 영상이 그 그림에서 끝난다
+assert p.end_image(d, s[5], s) == d / s[5]["end_override"]
+
+# 기획: 메모를 영어 프롬프트로 (구간 씬 수만큼, 첫 씬은 고치기 지시). 배경을 바꾸면 구간 배경 문장도
+asked = []
+
+
+class Resp:
+    def __init__(self, data):
+        self.message = type("M", (), {"content": json.dumps(data)})
+
+
+def chat(model, messages, format, **kw):
+    asked.append(messages[0]["content"])
+    if "scenes" in format["properties"] and "background" in format["properties"]:
+        n = 2 if "씬 2개" in messages[0]["content"] else 1
+        if len(asked) == 1:  # 처음에는 수가 틀린 답 → 다시 묻는다
+            return Resp({"background": "", "scenes": [{"keyframe_prompt": "a", "motion_prompt": "b"}] * (n + 1)})
+        return Resp({"background": "a starry night meadow" if n == 2 else "",
+                     "scenes": [{"keyframe_prompt": f"kf{i}", "motion_prompt": f"mo{i}"} for i in range(n)]})
+    if "prompt" in format["properties"]:
+        return Resp({"prompt": "translated"})
+    return Resp({k: "x" for k in format["required"]})
+
+
+p.ollama.chat, real_unload = chat, p.unload
+p.unload = lambda model: None
+with contextlib.redirect_stdout(io.StringIO()):
+    p.plan(d)
+s = scenes()
+assert [s[i]["keyframe_prompt"] for i in (2, 3, 5)] == ["kf0", "kf1", "kf0"] and s[3]["motion_prompt"] == "mo1"
+assert s[2]["background"] == s[3]["background"] == "a starry night meadow" and s[5]["background"] == "a jungle"
+assert s[2]["memo"]["planned"] and s[2]["description"] == "(메모) 배경을 밤하늘로"
+assert "지금 화면 고치기" in asked[0] and "배경을 밤하늘로" in asked[0] and "장면 2" in asked[0]
+n_asked = len(asked)
+with contextlib.redirect_stdout(io.StringIO()):
+    p.plan(d)  # 다 반영한 메모는 다시 묻지 않는다
+assert len(asked) == n_asked
+# 키프레임 프롬프트: 고치기는 원래 시작 그림을 고치라는 지시, 새 장면은 보통 키프레임 문장
+assert p.memo_text(s[2]).startswith("Edit the first reference image. kf0") and "Keep everything else" in p.memo_text(s[2])
+assert p.memo_text(s[5]) == p.keyframe_text(s[5])
+
+# 키프레임: 메모 시작 그림은 그대로 쓰고, 고치기는 원래 시작 그림(base)을 첫 참조로 다시 그린다
+calls, real = [], (p._keyframe, p.comfy_free)
+
+
+def fake_keyframe(proj, s, chars, names, bg, lock=None, prev=None):
+    calls.append((s["id"], prev and prev.name, bg))
+    Image.new("RGB", (8, 8)).save(p.start_image(proj, s))
+
+
+p._keyframe, p.comfy_free = fake_keyframe, lambda: None
+p.keyframes(d)
+p._keyframe, p.comfy_free = real
+assert calls == [(2, Path(s[2]["memo"]["base"]).name, None), (3, "keyframe.png", None)], calls  # 5번은 시작 그림 그대로
+assert (p.scene_dir(d, 5) / "keyframe.png").read_bytes() == (d / s[5]["start_override"]).read_bytes()
+assert p._load(p.scene_dir(d, 5) / "kf_qa.json")["selected"] == "memo"
+
+# 미리보기·최종: manifest보다 나중에 만든 것만 지금 편집을 담은 것
+(d / "song.wav").write_text("x")
+p._save(d / "align.json", {"lines": []})
+(d / "preview.mp4").write_text("x")
+assert p.fresh(d, p.PREVIEW) and not p.fresh(d, p.FINAL)
+import os, time  # noqa: E401
+os.utime(d / "preview.mp4", (time.time() - 100, time.time() - 100))
+assert not p.fresh(d, p.PREVIEW)
+# 최종 생성: 영상이 없는 자리가 있으면 거절, 다 있으면 1080p 합성만
+try:
+    p.run(d, "final")
+    raise AssertionError("영상이 없는 씬이 있으면 최종 생성을 하지 않는다")
+except RuntimeError as e:
+    assert "3, 4, 6" in str(e) or "[3, 4, 6]" in str(e), e
+fill()
+got, real_compose = [], p.compose
+p.compose = lambda proj, q=None: got.append(q)
+with contextlib.redirect_stdout(io.StringIO()):
+    p.run(d, "final")
+p.compose = real_compose
+assert got == [p.FINAL]
+# 합성: 바꿔 넣은 영상은 그 시점부터(-ss), 자리 길이에 맞춘다
+editor.put_video(d, 4, 5, b"v")
+args, real_ff = [], p._ffmpeg
+p._ffmpeg = lambda *a, **kw: (args.append(a), (d / a[-1]).write_text("x"))
+p.compose(d)
+p._ffmpeg = real_ff
+a = list(args[0])
+up = [i for i, x in enumerate(a) if str(x).startswith("edits/up_")]
+assert len(up) == 2 and a[up[0] - 1] == "-i" and a[up[1] - 3:up[1]] == ["-ss", "3.600", "-i"], a[up[1] - 3:up[1] + 1]
+assert p.fresh(d, p.PREVIEW)
+print("ok")
