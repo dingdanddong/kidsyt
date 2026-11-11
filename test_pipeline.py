@@ -857,7 +857,10 @@ p._save(p.scene_dir(d, 0) / "chars.json", {"boxes": {"the pup": [100, 200, 300, 
 assert p.fx_area(d, fs[0]) == [round(100 * p.OUT_W / p.W), round(100 * p.OUT_H / p.H), round(900 * p.OUT_W / p.W),
                                round(520 * p.OUT_H / p.H)]
 fs[1]["effect"] = "none"
-assert p.fx_spec(d, {**fs[1], "id": 1}, [fs[0], fs[1]]) is None  # 그릴 것이 없으면 그래픽 영상을 만들지 않는다
+assert not p.overlays.needed(p.fx_spec(d, {**fs[1], "id": 1}, [fs[0], fs[1]]))  # 그릴 것이 없으면 그래픽 영상을 만들지 않는다
+# 겹치는 전환: 새 컷의 첫 씬만 (1번 씬 제외)
+assert p.xfade_in({**fs[2], "transition": "push_left"}) == "push_left" and p.xfade_in(fs[2]) is None
+assert p.xfade_in({**fs[1], "transition": "fade"}) is None and p.xfade_in({**fs[0], "transition": "fade"}) is None
 # 타이틀: 첫 가사 자막 전까지, TITLE_SEC 사이
 p._save(d / "align.json", {"lines": [{"start": 4.0}]})
 assert p.title_span(d) == 4.0 - p.SUB_LEAD_SEC
@@ -956,6 +959,39 @@ assert args[0][args[0].index("-c:v") + 1] == "h264_videotoolbox" and args[0][arg
 p._ffmpeg, p.measure_loudness, p._has_encoder = real, real_loud, real_enc
 p.drop_videos(d)
 assert not (d / "preview.mp4").exists() and not (d / "final.mp4").exists()
+
+# 겹치는 전환 (진짜 ffmpeg로 합성): 길이는 씬 길이 합 그대로. 밀어내기 한가운데(컷 순간)는 왼쪽이 앞 컷·오른쪽이 뒤 컷,
+# 겹쳐 바뀜은 컷 순간 두 색이 반씩. 뒤 씬 글자는 겹치는 동안이 아니라 씬 처음(앞에 붙인 프레임 뒤)부터 나온다
+import subprocess  # noqa: E402
+
+d = Path(tempfile.mkdtemp())
+xs = [{"id": i, "start": 2 * i, "end": 2 * i + 2, "shot": True, "overlay_text": "", "effect": "none", "transition": t}
+      for i, t in enumerate(("cut", "push_left", "fade"))]
+xs[1]["overlay_text"] = "짠"
+p._save(d / "manifest.json", {"scenes": xs})
+p._save(d / "align.json", {"lines": []})
+for i, c in enumerate(("red", "blue", "lime")):
+    p.scene_dir(d, i).mkdir(parents=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={c}:s=1280x704:r=24:d=2", "-pix_fmt", "yuv420p",
+                    str(p.scene_dir(d, i) / "clip.mp4")], check=True)
+subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=6", str(d / "song.wav")], check=True)
+p.compose(d, {"size": (320, 180), "file": "x.mp4", "audio": "64k", "x264": ["-preset", "ultrafast"]})
+raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(d / "x.mp4"), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                     capture_output=True, check=True).stdout
+v = np.frombuffer(raw, np.uint8).reshape(-1, 180, 320, 3).astype(int)
+assert len(v) == 6 * p.FPS, len(v)
+mid = v[2 * p.FPS].mean(0)  # 밀어내기 한가운데: 빨강이 왼쪽으로 반쯤 밀려나 있고 파랑이 오른쪽에서 반쯤 들어와 있다
+assert mid[:150, 0].min() > 200 > mid[:150, 2].max() and mid[170:, 2].min() > 200 > mid[170:, 0].max(), mid[::20]
+px = v[4 * p.FPS, 90, 160]  # 겹쳐 바뀜 한가운데: 파랑 반 + 초록(lime) 반
+assert all(abs(x - 128) < 30 for x in (px[1], px[2])) and px[0] < 30, px
+
+
+def yellow(f):  # 화면 위쪽 노란 글자 픽셀 수
+    return int(((f[:70, :, 0] > 180) & (f[:70, :, 1] > 160) & (f[:70, :, 2] < 120)).sum())
+
+
+assert yellow(v[2 * p.FPS - 2]) == yellow(v[2 * p.FPS + 5]) == 0 and yellow(v[3 * p.FPS]) > 50
+assert not list((d / "fx/180p").glob("002_*"))  # 겹치는 전환만 있는 씬은 그래픽 영상을 만들지 않는다
 
 # 3D 기준 그림 (프로젝트): 고르기 전에는 후보만 만들고 기획·키프레임으로 넘어가지 않는다. 고르면 원본은 2d/에 두고 키프레임부터 다시
 d = Path(tempfile.mkdtemp())

@@ -25,7 +25,7 @@ import sfx  # noqa: E402
 for name in sfx.NAMES:
     y = sfx.synth(name)
     assert y.dtype == np.float32 and 0.05 * sfx.SR < len(y) < sfx.SR and abs(np.abs(y).max() - 0.9) < 1e-3, name
-assert set(sfx.EFFECT_SFX.values()) | set(sfx.TRANS_SFX.values()) <= set(sfx.NAMES)
+assert set(sfx.EFFECT_SFX.values()) | set(sfx.TRANS_SFX.values()) <= set(sfx.NAMES) | {None}
 assert set(sfx.EFFECT_SFX) == set(overlays.EFFECTS) - {"none"} and set(sfx.TRANS_SFX) == set(overlays.TRANSITIONS) - {"cut"}
 try:
     sfx.synth("없는 소리")
@@ -43,6 +43,9 @@ ev = sfx.events([(0.0, overlays.timing({"frames": 96, "fps": 24, "trans_in": "ir
 assert ev[0] == (0.0, "whoosh") and (0.1, "chime") in ev and (3.85, "whoosh") in ev and (4.0 + tm["a"], "pop") in ev
 assert (4.0 + tm["a"], "pop") in ev and sum(1 for _, n in ev if n == "pop") == 4 and ev == sorted(ev)  # 하트(뿅) + 글자 3
 assert sfx.events([(1.0, overlays.timing({"frames": 24, "fps": 24}))]) == []
+# 겹치는 전환: 밀어내기는 '슝', 겹쳐 바뀜·까맣게는 조용히
+assert sfx.events([(2.0, overlays.timing({"frames": 24, "fps": 24, "trans_in": "push_up"}))]) == [(1.85, "whoosh")]
+assert all(sfx.events([(2.0, overlays.timing({"frames": 24, "fps": 24, "trans_in": t}))]) == [] for t in ("fade", "fadeblack"))
 # 트랙: 노래 길이, 스테레오 16비트. 크기 설정만큼 작게
 dd = Path(tempfile.mkdtemp())
 peaks = {}

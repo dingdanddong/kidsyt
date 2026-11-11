@@ -1092,6 +1092,10 @@ FX_PROMPT = """너는 유아용 동요 3D 애니메이션 편집자다. 콘티�
   영상 전체에서 씬의 3분의 1 이하.
 - transition: [새 컷]으로 시작하는 씬에 들어올 때의 전환. 대부분 cut(바로 바뀜). 장소가 바뀔 때 cloud(구름 펑),
   시간이 흐르거나 분위기가 바뀔 때 flash(흰 빛)나 rainbow(무지개 쓸기), 이야기가 끝날 때 iris(동그랗게 닫힘).
+  잔잔한 대목에서 부드럽게 넘어갈 때 fade(겹쳐 바뀜), 밤이 되거나 잠들 때·한 이야기가 끝나고 새 이야기가 시작될 때
+  fadeblack(까맣게 사라졌다 나타남). 옆 장소로 가거나 다음 친구·다음 차례로 넘어갈 때 push_left(왼쪽으로 밀어내기:
+  앞 장면이 왼쪽으로 밀려나고 새 장면이 오른쪽에서 들어온다)나 push_right, 하늘로 올라갈 때 push_down(새 장면이 위에서
+  내려온다), 물속·땅속으로 내려갈 때 push_up(새 장면이 아래에서 올라온다).
   [새 컷]이 아닌 씬과 1번 씬은 cut."""
 
 
@@ -2432,16 +2436,23 @@ def fx_area(proj, s, size=(OUT_W, OUT_H)):
     return None
 
 
+def xfade_in(s):
+    """씬 s로 들어올 때 두 컷을 겹쳐 바꾸는 전환(overlays.XFADE)이면 그 이름, 아니면 None (새 컷의 첫 씬만, 1번 씬 제외)."""
+    t = s.get("transition")
+    return t if t in overlays.XFADE and is_shot(s) and s["id"] > 0 else None
+
+
 def fx_spec(proj, s, scenes, title_end=0.0, size=(OUT_W, OUT_H)):
     """씬 하나의 그래픽 (overlays.SceneLayer). 전환은 새 컷의 첫 씬으로 들어올 때(trans_in)와 다음 씬이 새 컷일 때(trans_out).
-    타이틀이 떠 있는 동안 시작하는 씬은 화면 글자를 빼서 겹치지 않게 한다. 그릴 것이 없으면 None."""
+    타이틀이 떠 있는 동안 시작하는 씬은 화면 글자를 빼서 겹치지 않게 한다. 그릴 것이 없으면(overlays.needed) 그래픽 영상은
+    만들지 않지만 효과음 시간표(겹치는 전환의 소리)에 쓰려고 spec은 돌려준다."""
     nxt = scenes[s["id"] + 1] if s["id"] + 1 < len(scenes) else None
     spec = {"frames": scene_frames(s), "fps": FPS, "size": list(size),
             "text": "" if s["start"] < title_end else s.get("overlay_text", ""), "effect": s.get("effect", "none"),
             "trans_in": s.get("transition", "cut") if is_shot(s) and s["id"] > 0 else "cut",
             "trans_out": nxt.get("transition", "cut") if nxt and is_shot(nxt) else "cut",
             "area": fx_area(proj, s, size), "seed": s["id"]}
-    return spec if overlays.needed(spec) else None
+    return spec
 
 
 def _fx_file(fx_dir, name, spec, make):
@@ -2597,7 +2608,9 @@ def compose(proj, quality=None):
     """선정 클립을 씬 길이(프레임 단위)로 잘라 잇고, 그래픽(화면 글자·효과·전환, 타이틀, 로고)을 얹고, 원곡 오디오와 자막을 합친다.
     quality: PREVIEW(편집 화면용 720p, 기본) 또는 FINAL(최종 1080p). 씬 자리마다 편집기에서 바꿔 넣은 영상이 있으면 그 영상을
     자리 길이에 맞춰(길면 자르고 짧으면 마지막 화면을 늘림) 넣는다. 비율이 다른 영상은 검은 여백을 붙인다.
-    그래픽은 RGB에서 얹고 마지막에 한 번만 BT.709 YUV로 바꾼다 (YUV에 얹으면 그래픽 색이 BT.601로 바뀌어 조금 틀어진다)."""
+    그래픽은 RGB에서 얹고 마지막에 한 번만 BT.709 YUV로 바꾼다 (YUV에 얹으면 그래픽 색이 BT.601로 바뀌어 조금 틀어진다).
+    겹치는 전환(overlays.XFADE)은 컷 앞 씬을 TRANS_SEC/2만큼 늘리고(클립에 남은 프레임, 없으면 마지막 화면) 뒤 씬 앞에 그만큼
+    (첫 화면) 붙여 TRANS_SEC 동안 xfade로 겹친다. 컷 시각과 전체 길이는 그대로다."""
     q = quality or PREVIEW
     ow, oh = q["size"]
     fx_dir = proj / "fx" / f"{oh}p"
@@ -2607,10 +2620,15 @@ def compose(proj, quality=None):
     title_end = title_span(proj) if title else 0.0
     used, inputs, parts = set(), [], []
     fixes = color_fixes(proj, scenes)
+    half = round(overlays.TRANS_SEC / 2 * FPS)  # 겹치는 전환에서 컷 앞뒤로 늘리는 프레임
+    xf = [xfade_in(s) for s in scenes]
+    frames = []  # 씬마다 늘린 길이까지 (프레임)
     for i, s in enumerate(scenes):
         path, offset = clip_source(proj, s)
         inputs += (["-ss", f"{offset:.3f}"] if offset > 0 else []) + ["-i", path]
         n = scene_frames(s)
+        pre, post = half if xf[i] else 0, half if i + 1 < len(scenes) and xf[i + 1] else 0
+        frames.append(pre + n + post)
         # 모델이 프레임을 덜 만들었거나 바꿔 넣은 영상이 짧으면 마지막 프레임을 늘려서라도 길이를 맞춘다
         # 색 공간: 클립마다 붙은 표시(없으면 BT.601)대로 읽어 RGB로 바꾸고, 마지막에 HD 표준 BT.709로 바꿔 결과에도 BT.709라고 적는다.
         # 표시 없이 BT.601 값을 그대로 HD로 내보내면 플레이어가 BT.709로 읽어 빨강·초록이 틀어진다
@@ -2620,20 +2638,43 @@ def compose(proj, quality=None):
                if "file" in (s.get("source") or {}) else
                f"scale={ow}:{oh}:force_original_aspect_ratio=increase:flags=lanczos:in_color_matrix=auto:in_range=auto,"
                f"crop={ow}:{oh},format=gbrp,{_lut(fixes[i]) if i in fixes else ''}null")
-        parts.append(f"[{i}:v]fps={FPS},tpad=stop_mode=clone:stop={n},trim=end_frame={n},setpts=PTS-STARTPTS,{fit},setsar=1[b{i}]")
+        # setpts를 fps 앞에 둔다: 뒤에 두면 프레임 속도 정보가 지워져 xfade가 받지 않는다
+        parts.append(f"[{i}:v]setpts=PTS-STARTPTS,fps={FPS},tpad=start_mode=clone:start={pre}:stop_mode=clone:stop={n + post},"
+                     f"trim=end_frame={pre + n + post},{fit},setsar=1[b{i}]")
     k = len(scenes)
     specs = []
     for i, s in enumerate(scenes):
         specs.append(spec := fx_spec(proj, s, scenes, title_end, (ow, oh)))
-        if spec:
+        if overlays.needed(spec):
             f = _fx_file(fx_dir, f"{i:03d}", spec, lambda: overlays.SceneLayer(spec))
             used.add(f.name)
             inputs += ["-i", str(f.relative_to(proj))]
-            parts.append(f"[b{i}][{k}:v]overlay=format=gbrp:eof_action=pass[v{i}]")
+            g = f"[{k}:v]"
+            if xf[i]:  # 그래픽은 씬 처음부터: 앞에 붙인 프레임 동안은 투명하게 비운다
+                parts.append(f"{g}tpad=start={half}:color=black@0[g{i}]")
+                g = f"[g{i}]"
+            parts.append(f"[b{i}]{g}overlay=format=gbrp:eof_action=pass[v{i}]")
             k += 1
         else:
             parts.append(f"[b{i}]null[v{i}]")
-    chain = "".join(f"[v{i}]" for i in range(len(scenes))) + f"concat=n={len(scenes)}:v=1:a=0"
+    # 겹치는 전환이 없는 씬끼리 이어 붙인 덩어리를 xfade로 차례로 겹친다
+    runs = [[]]
+    for i in range(len(scenes)):
+        if xf[i]:
+            runs.append([])
+        runs[-1].append(i)
+    if len(runs) == 1:
+        chain = "".join(f"[v{i}]" for i in range(len(scenes))) + f"concat=n={len(scenes)}:v=1:a=0"
+    else:
+        for j, r in enumerate(runs):
+            parts.append("".join(f"[v{i}]" for i in r) + f"concat=n={len(r)}:v=1:a=0,settb=1/{FPS}[r{j}]")
+        chain, length = "[r0]", sum(frames[i] for i in runs[0])
+        for j, r in enumerate(runs[1:], 1):
+            if j > 1:
+                chain += f"[x{j}];[x{j}]"
+            chain += (f"[r{j}]xfade=transition={overlays.XFADE[xf[r[0]]]}:duration={2 * half / FPS:.6f}:"
+                      f"offset={(length - 2 * half) / FPS:.6f}")
+            length += sum(frames[i] for i in r) - 2 * half
     if title:
         n = round(title_end * FPS)
         spec = {"title": hashlib.sha1(title.read_bytes()).hexdigest(), "frames": n, "fps": FPS, "size": [ow, oh]}

@@ -15,7 +15,9 @@ ASSETS = Path(__file__).parent / "assets/sfx"
 NAMES = ("pop", "chime", "twinkle", "whoosh", "poof", "boing", "ding", "party")
 EFFECT_SFX = {"sparkles": "chime", "hearts": "pop", "stars": "twinkle", "notes": "chime", "confetti": "party",
               "question": "boing", "exclamation": "ding"}
-TRANS_SFX = {"flash": "chime", "cloud": "poof", "rainbow": "whoosh", "iris": "whoosh"}
+# 겹쳐 바뀜·까맣게는 조용히 (None), 밀어내기는 '슝'
+TRANS_SFX = {"flash": "chime", "cloud": "poof", "rainbow": "whoosh", "iris": "whoosh", "fade": None, "fadeblack": None,
+             "push_left": "whoosh", "push_right": "whoosh", "push_up": "whoosh", "push_down": "whoosh"}
 # 효과음 크기 (dB, 가장 큰 소리 0.9 기준): 기준 음량(-14 LUFS) 노래에 깔 때. 노래가 그보다 크거나 작으면 그만큼 따라간다
 # (pipeline.sfx_track). 마지막 음량 맞추기에서 노래와 함께 움직이므로 노래 대비 크기는 그대로다
 LEVELS = {"off": None, "small": -16.0, "normal": -10.0, "big": -5.0}
@@ -93,7 +95,7 @@ def events(scenes_specs, title=False):
     """(전체 시간 초, 효과음 이름) 목록. scenes_specs: [(씬 시작 초, overlays.timing 결과)]. 전환 소리는 컷보다 조금 먼저 시작한다."""
     out = [(0.1, "chime")] if title else []
     for start, tm in scenes_specs:
-        if tm["trans_in"] != "cut":
+        if TRANS_SFX.get(tm["trans_in"]):
             out.append((max(start - 0.15, 0), TRANS_SFX[tm["trans_in"]]))
         if tm["effect"] != "none":
             out.append((start + tm["a"], EFFECT_SFX[tm["effect"]]))

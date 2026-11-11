@@ -2,7 +2,9 @@
 
 이미지·영상 모델은 한글을 제대로 못 그리고(키프레임은 글자를 아예 막는다) 구름 펑 같은 모션 그래픽도 못 하므로, 합성 때 PIL로 그려 얹는다.
 씬마다 그 씬 길이만큼 투명 영상(.mov, qtrle) 하나를 만들고 pipeline.compose가 씬 클립 위에 얹는다.
-씬·오디오 길이는 그대로다: 전환은 두 클립을 겹치지 않고, 컷 순간 화면을 다 덮는 그림을 컷 앞뒤로 절반씩 얹어 바로 바뀌는 것을 가린다.
+씬·오디오 길이는 그대로다. 전환은 두 가지: 덮는 전환(흰 빛·까맣게·구름·무지개·동그랗게)은 컷 순간 화면을 다 덮는 그림을 컷 앞뒤로
+절반씩 얹어 바로 바뀌는 것을 가리고, 겹치는 전환(XFADE: 겹쳐 바뀜·밀어내기)은 여기서 그리지 않고 pipeline.compose가
+컷 앞 클립을 TRANS_SEC/2만큼 늘리고 뒤 클립을 그만큼 앞당겨 ffmpeg xfade로 겹친다 (컷 시각은 그대로).
 모델 없이 돌아서 바로 시험한다 (test_overlays.py).
 """
 
@@ -19,7 +21,13 @@ FONT = Path(__file__).parent / "assets/fonts/Pretendard-ExtraBold.otf"
 # 기획 LLM이 고르는 값 → 화면에 보이는 이름
 EFFECTS = {"none": "없음", "sparkles": "반짝이", "hearts": "하트", "stars": "별", "notes": "음표", "confetti": "색종이",
            "question": "물음표", "exclamation": "느낌표"}
-TRANSITIONS = {"cut": "바로 바뀜", "flash": "흰 빛", "cloud": "구름 펑", "rainbow": "무지개 쓸기", "iris": "동그랗게 닫힘"}
+TRANSITIONS = {"cut": "바로 바뀜", "flash": "흰 빛", "cloud": "구름 펑", "rainbow": "무지개 쓸기", "iris": "동그랗게 닫힘",
+               "fade": "겹쳐 바뀜", "fadeblack": "까맣게 사라졌다 나타남", "push_left": "왼쪽으로 밀어내기",
+               "push_right": "오른쪽으로 밀어내기", "push_up": "위로 밀어내기", "push_down": "아래로 밀어내기"}
+# 겹치는 전환 → ffmpeg xfade 이름 (slideleft: 앞 컷이 왼쪽으로 밀려나고 뒤 컷이 오른쪽에서 들어온다). 나머지(cut 빼고)는 덮는 전환.
+# 까맣게는 xfade fadeblack이 앞 컷을 0.2초 만에 꺼 버려서, 흰 빛처럼 검은 화면을 컷 앞뒤로 같은 빠르기로 덮었다 걷는다
+XFADE = {"fade": "fade", "push_left": "slideleft", "push_right": "slideright", "push_up": "slideup", "push_down": "slidedown"}
+COVER = set(TRANSITIONS) - set(XFADE) - {"cut"}
 TRANS_SEC = 0.8  # 전환 전체 길이. 컷 앞 씬 끝 0.4초 + 뒤 씬 처음 0.4초
 TEXT_MAX = 12  # 화면 글자 한 덩어리 최대 글자 수 (길면 작아져 아이가 못 읽는다)
 TEXT_Y = 0.2  # 화면 글자 가운데 높이 (화면 높이 비율). 자막(아래)·캐릭터(가운데)와 겹치지 않게 위쪽
@@ -298,11 +306,12 @@ class SceneLayer:
                 paste(canvas, it["img"], it["x"], it["y"] + bob, scale=pop(local), alpha=alpha, angle=ang)
 
     def _transition_at(self, t):
-        """(덮은 정도 0~1, 전환 종류, 씬 처음(걷히는 쪽)인지). 컷 순간 1: 들어올 때는 씬 처음, 넘어갈 때는 씬 끝."""
+        """(덮은 정도 0~1, 전환 종류, 씬 처음(걷히는 쪽)인지). 컷 순간 1: 들어올 때는 씬 처음, 넘어갈 때는 씬 끝.
+        겹치는 전환(XFADE)은 그리지 않는다 (글자·효과가 비켜 있는 것만 같다)."""
         half = TRANS_SEC / 2
-        if self.trans_in != "cut" and t < half:
+        if self.trans_in in COVER and t < half:
             return 1 - t / half, self.trans_in, True
-        if self.trans_out != "cut" and t > self.T - half:
+        if self.trans_out in COVER and t > self.T - half:
             return 1 - (self.T - t) / half, self.trans_out, False
         return 0.0, "cut", False
 
@@ -315,8 +324,9 @@ class SceneLayer:
     def _transition(self, canvas, kind, cover, entering):
         """동그랗게 닫힘은 이 씬 캐릭터 자리를 가운데로 닫히고(컷 앞) 다음 씬 캐릭터 자리에서 열린다(컷 뒤)."""
         w, h = self.size
-        if kind == "flash":
-            canvas.alpha_composite(Image.new("RGBA", (w, h), (255, 255, 255, round(255 * smoothstep(cover)))))
+        if kind in ("flash", "fadeblack"):
+            canvas.alpha_composite(Image.new("RGBA", (w, h), (*((255,) * 3 if kind == "flash" else (0,) * 3),
+                                                              round(255 * smoothstep(cover)))))
         elif kind == "cloud":
             canvas.alpha_composite(cloud_image(w, h, cover))
         elif kind == "rainbow":
@@ -447,6 +457,6 @@ def timing(spec):
 
 
 def needed(spec):
-    """그릴 것이 있는지 (없으면 그 씬은 그래픽 영상을 만들지 않는다)."""
+    """그릴 것이 있는지 (없으면 그 씬은 그래픽 영상을 만들지 않는다). 겹치는 전환만 있으면 그릴 것이 없다."""
     return bool(text_tokens(spec.get("text")) or spec.get("effect", "none") != "none"
-                or spec.get("trans_in", "cut") != "cut" or spec.get("trans_out", "cut") != "cut")
+                or spec.get("trans_in") in COVER or spec.get("trans_out") in COVER)

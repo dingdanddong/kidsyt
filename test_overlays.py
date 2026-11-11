@@ -47,10 +47,9 @@ for e in o.EFFECTS:
         assert alpha(layer(effect=e, area=[200, 100, 440, 340]).frame(20)).any(), e
 assert np.array_equal(alpha(layer(effect="confetti").frame(30)), alpha(layer(effect="confetti").frame(30)))
 
-# 전환: 컷 순간(들어오는 씬 첫 프레임)은 화면을 빈틈없이 덮고, 전환이 끝나면 아무것도 없다. 넘어가는 씬 끝도 거의 덮는다
-for tr in o.TRANSITIONS:
-    if tr == "cut":
-        continue
+# 덮는 전환: 컷 순간(들어오는 씬 첫 프레임)은 화면을 빈틈없이 덮고, 전환이 끝나면 아무것도 없다. 넘어가는 씬 끝도 거의 덮는다
+assert o.COVER == {"flash", "fadeblack", "cloud", "rainbow", "iris"} and set(o.XFADE) | o.COVER | {"cut"} == set(o.TRANSITIONS)
+for tr in o.COVER:
     a0 = alpha(layer(trans_in=tr).frame(0))
     assert a0.min() == 255, (tr, a0.min())
     assert layer(trans_in=tr).frame(round(o.TRANS_SEC / 2 * 24) + 1) is None, tr
@@ -58,6 +57,12 @@ for tr in o.TRANSITIONS:
 # 전환이 덮는 동안은 글자를 띄우지 않는다
 L = layer(text="짠", trans_in="flash")
 assert L.a >= o.TRANS_SEC / 2
+# 겹치는 전환(합성 때 xfade): 그리지 않는다. 그것만 있으면 그래픽 영상도 없고, 글자·효과는 겹치는 동안 비켜 있다
+for tr in o.XFADE:
+    assert layer(trans_in=tr).frame(0) is None and layer(trans_out=tr).frame(47) is None, tr
+    assert not o.needed({"trans_in": tr, "trans_out": tr}), tr
+L = layer(text="짠", trans_in="push_left", trans_out="fade")
+assert L.a >= o.TRANS_SEC / 2 and L.b == 2 - o.TRANS_SEC / 2 and L.frame(0) is None and L.frame(20) is not None
 
 # 타이틀: 투명 배경 그림은 위쪽 가운데에 튀어나오고, 끝에 사라진다. 꽉 찬 그림은 화면 크기로
 d = Path(tempfile.mkdtemp())
