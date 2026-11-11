@@ -104,13 +104,16 @@ def memo_at(proj, i, m=None):
 
 
 def slots(proj):
-    """타임라인에 보여 줄 씬 조각: [{"i", "start", "end", "lyrics", "shot", "src", "memo", "thumb"}]."""
+    """타임라인에 보여 줄 씬 조각: [{"i", "start", "end", "lyrics", "shot", "src", "memo", "thumb", "still"}].
+    still: 확정한 영상이 거의 안 움직임 (정지 화면 대체 포함) → 메모로 다시 만들 곳."""
     m = _manifest(proj)
     out = []
     for s in m["scenes"]:
         memo = memo_at(proj, s["id"], m)
+        mo = None if s.get("source") else p.scene_motion(proj, s)  # 바꿔 넣은 영상은 재지 않는다
         out.append({"i": s["id"], "start": s["start"], "end": s["end"], "lyrics": s.get("lyrics", ""), "shot": p.is_shot(s),
-                    "src": source_label(s), "memo": memo[1]["text"][:40] if memo else "", "thumb": thumb(proj, s)})
+                    "src": source_label(s), "memo": memo[1]["text"][:40] if memo else "", "thumb": thumb(proj, s),
+                    "still": mo is not None and mo < p.MOTION_MIN})
     return out
 
 

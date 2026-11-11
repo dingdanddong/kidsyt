@@ -66,7 +66,9 @@ raw = {"characters": ["the chick"], "locations": ["a farm", "a pond"], "scenes":
     {"scene": 7, "cut": True, "location": 2, "characters": [1], "description": "g"},
 ]}
 story, per = p.fix_story(raw, 7, 2)
-assert story == {"characters": ["the chick", "character 2"], "locations": ["a farm", "a pond"]}
+assert {k: story[k] for k in ("characters", "locations")} == {"characters": ["the chick", "character 2"], "locations": ["a farm", "a pond"]}
+# 대표 동작이 없으면 기본 동작으로 채운다 (캐릭터마다 3개 이상), 후렴 안무는 빈 문자열
+assert story["moves"] == [p.DEFAULT_MOVES[:3]] * 2 and story["chorus_dance"] == ""
 assert p.SHOT_MAX == 2
 # 3번: 2씬 이어져서. 7번: 같은 장소·캐릭터로 이어지면 LLM이 cut이라고 해도 새 컷이 아니다
 assert [x["shot"] for x in per] == [True, False, True, False, True, True, False], per
@@ -104,7 +106,7 @@ p.ollama.chat, p.unload = fake_chat, lambda model: None
 p.plan(d)
 m = p._load(d / "manifest.json")
 # 콘티 1 + 씬 7 + 둘이 나오는 컷(1·3·5번 씬)의 캐릭터별 설명 3 + 화면 그래픽 1
-assert asked[0] == ["characters", "locations", "scenes"] and len(asked) == 12 and asked.count(["cast"]) == 3
+assert asked[0] == ["characters", "chorus_dance", "locations", "moves", "scenes"] and len(asked) == 12 and asked.count(["cast"]) == 3
 assert asked[-1] == ["scenes"] and not p.needs_fx(m)
 assert [(s["overlay_text"], s["effect"], s["transition"]) for s in m["scenes"][:2]] == [("출발!", "stars", "cut"), ("", "none", "cut")]
 # 새 컷은 첫 장면, 이어지는 씬도 시작 장면(FLF)을 키프레임 프롬프트로 받는다. 기획 요청마다 둘 다 받는다
@@ -567,7 +569,47 @@ p._save(sd / "scores.json", {"c0_0.mp4": {"dino": 0.2, "flicker": 1}, "c0_1.mp4"
                              "c0_2.mp4": {"dino": 0.2, "flicker": 1}})
 p.judge(d, s)
 assert p._load(sd / "qa.json")["selected"] == "c0_1.mp4" and list(p._load(sd / "qa.json")["vlm"]) == ["c0_1.mp4"]
+# 움직임: 깨지지 않은 후보 중 움직임이 큰 것부터 VLM에 보낸다 (원본과 더 닮은 정지 후보가 뽑히지 않게)
+(sd / "clip.mp4").unlink()
+p._save(sd / "qa.json", {"attempt": 0, "vlm": {}})
+p._save(sd / "scores.json", {"c0_0.mp4": {"dino": 0.9, "flicker": 1, "motion": 2.5}, "c0_1.mp4": {"dino": 0.6, "flicker": 1, "motion": 7.0},
+                             "c0_2.mp4": {"dino": 0.95, "flicker": 1, "motion": 0.3, "problems": ["움직임 적음 (변화량 0.3 < 2.0)"]}})
+p.judge(d, s)
+assert p._load(sd / "qa.json")["selected"] == "c0_1.mp4"
+# 두 번 모두 움직임만 모자라면: 정지 화면 줌 대신 그중 가장 움직이는 후보 (VLM 통과)를 쓰고 알린다. 다른 미달이 섞인 후보는 쓰지 않는다
+(sd / "clip.mp4").unlink()
+for k in range(3):
+    (sd / f"c1_{k}.mp4").write_text(f"clip1 {k}")
+low = {"dino": 0.9, "flicker": 1, "problems": ["움직임 적음 (변화량 1.0 < 2.0)"]}
+p._save(sd / "qa.json", {"attempt": 1, "vlm": {}})
+p._save(sd / "scores.json", {"c0_0.mp4": {**low, "motion": 1.0}, "c0_1.mp4": {**low, "motion": 1.6},
+                             "c0_2.mp4": {"dino": 0.9, "flicker": 1, "motion": 1.9, "problems": ["the pup: 원본과 달라짐", "움직임 적음"]},
+                             "c1_0.mp4": {**low, "motion": 0.2}, "c1_1.mp4": {**low, "motion": 1.2}, "c1_2.mp4": {**low, "motion": 0.0}})
+p.judge(d, s)
+qa = p._load(sd / "qa.json")
+assert qa["selected"] == "c0_1.mp4" and "가장 움직이는 후보" in qa["fallback"] and (sd / "clip.mp4").read_text() == "clip 1"
 p.vlm_check = real
+# 움직임 재기: 1초에 상자 폭의 몇 % 움직이는지. 정지는 0, 단색 원이 옆으로 가면 크다 (밝기 변화량만 보면 단색은 작게 나온다)
+yy, xx = np.mgrid[0:72, 0:128]
+blob = lambda cx: np.repeat(((xx - cx) ** 2 + (yy - 36) ** 2 < 15 ** 2)[..., None] * 200.0 + 30, 3, -1)
+still = np.stack([blob(64)] * 24)
+moving = np.stack([blob(40 + 2 * t) for t in range(24)])
+assert p.motion_amount(still) == 0 and p.motion_amount(moving) > 10 * p.MOTION_MIN
+assert p.motion_amount(moving, box=[20, 10, 110, 62]) > p.motion_amount(moving)  # 캐릭터 둘레만 보면 배경에 묻히지 않는다
+assert p.motion_amount(still[:1]) == 0 and p.motion_amount(moving, box=[0, 0, 0, 0]) == 0
+# 움직임 잴 자리: 시작 그림에서 찾은 캐릭터 상자를 넓혀서, 없으면 기획의 가로 자리, 부분 클로즈업은 화면 전체
+p._save(sd / "chars.json", {"boxes": {"the pup": [400, 100, 600, 500]}})
+assert p.motion_box(d, s, 0.25) == [(400 - 50) * 0.25, (100 - 100) * 0.25, (600 + 50) * 0.25, (500 + 100) * 0.25]
+assert p.motion_box(d, {**s, "camera": "extreme close-up, eye level"}, 0.25) is None
+(sd / "chars.json").unlink()
+assert p.motion_box(d, {**s, "positions": ["center"]}, 1.0)[0] < 0.5 * p.W < p.motion_box(d, {**s, "positions": ["center"]}, 1.0)[2]
+assert p.motion_box(d, s, 1.0) is None
+# 확정한 씬 영상의 움직임 (편집 화면 '정지' 표시): 고른 후보 점수, 정지 화면 대체는 0, 영상이 없으면 None
+assert p.scene_motion(d, s) == 1.6
+p._save(sd / "qa.json", {"attempt": 1, "vlm": {}, "fallback": "줌으로 대체"})
+assert p.scene_motion(d, s) == 0.0
+(sd / "clip.mp4").unlink()
+assert p.scene_motion(d, s) is None
 
 # comfy(): 이름 붙인 파일({{REF}}), 영역 분할, 함께 받을 출력(also)
 sent, uploads = {}, []
@@ -890,7 +932,9 @@ made, real = [], (p.comfy, p.comfy_free, p.comfy_has, p.plan)
 p.comfy = lambda wf, img, out, **v: (made.append((wf, out.name)), Image.new("RGB", (8, 8), "blue").save(out))
 p.comfy_free, p.comfy_has = lambda: None, lambda *a: True
 p.plan = lambda proj: (_ for _ in ()).throw(AssertionError("기준 그림 전에 기획"))
+real_music, p.needs_music = p.needs_music, lambda m: False  # 노래 분석(librosa)은 아래 따로 시험한다
 p.run(d)
+p.needs_music = real_music
 assert [n for _, n in made] == [f"{k}_{i}_{m}.png" for k in (1, 2) for i, m in enumerate(["klein", "klein", "qwen", "qwen"])]
 assert not p.bases_ready(d) and len(p.base_candidates(d, 1)) == 4
 p.scene_dir(d, 0).mkdir(parents=True)
@@ -978,12 +1022,59 @@ for f_ in ("vocals.wav", "align.json", "lyrics.ass"):
 p.bases_ready = lambda proj: True
 p.plan, p.keyframes, p.clips, p.compose = (lambda proj: ran.append("plan"), lambda proj: ran.append("kf"),
                                            lambda proj: ran.append("clips"), lambda proj: ran.append("compose"))
+real_music, p.needs_music = p.needs_music, lambda m: False
 p.run(d, "clips")
 assert ran == ["plan", "kf", "clips"]
 p.run(d)
+p.needs_music = real_music
 assert ran[3:] == ["plan", "kf", "clips", "compose"]
 p.bases_ready, p.plan, p.keyframes, p.clips, p.compose = real
 assert p.RUN_UNTIL["clips"] in p.RUN_START and p.RUN_UNTIL[None] == p.RUN_START[0]
+
+# 노래 분석: 씬마다 박자 수, 신나는 정도(곡 안 소리 크기 상대 위치), 후렴(반복되는 가사 줄). 기획 프롬프트에 한 줄로 들어간다
+ms = [{"start": 0.0, "end": 4.0, "lyrics": "곰 세 마리가"}, {"start": 4.0, "end": 8.0, "lyrics": "아빠 곰은 뚱뚱해"},
+      {"start": 8.0, "end": 12.0, "lyrics": "곰 세 마리가 / 한 집에 있어"}]
+info = p.music_info(ms, beats=[0.5, 1.0, 1.5, 2.0, 4.5, 9.0, 9.5], rms_times=np.arange(0, 12, 0.5),
+                    rms=np.r_[np.full(8, 0.1), np.full(8, 0.5), np.full(8, 0.9)], bpm=np.float64(118.4),
+                    lines=["곰 세 마리가", "아빠 곰은 뚱뚱해", "곰 세 마리가!", "한 집에 있어"])
+assert [x["beats"] for x in info] == [4, 1, 2] and [x["energy"] for x in info] == ["조용", "보통", "신남"]
+assert [x["refrain"] for x in info] == ["곰 세 마리가", "", "곰 세 마리가"] and info[0]["bpm"] == 118 and info[2]["span"] == [8.0, 12.0]
+ms[0]["music"] = info[0]
+assert p.music_text(ms[0]) == '빠르기 118 BPM · 박자 4번 · 조용 · 후렴("곰 세 마리가")' and p.music_text(ms[1]) == ""
+assert p.needs_music({"scenes": ms}) and not p.needs_music({"scenes": [ms[0]]})
+ms[0]["end"] = 5.0  # 편집기에서 씬 시간을 바꾸면 다시 분석한다
+assert p.needs_music({"scenes": [ms[0]]})
+# 정지 동작 낱말: 움직임 프롬프트에 나오면 다시 요청한다. 움직이는 동작은 걸리지 않는다
+for still in ("The puppy stands still and looks around.", "It waits by the tree.", "the chick gazes at the sky", "remains still"):
+    assert p.STATIC.search(still), still
+for moving in ("The puppy hops twice to the beat, then spins around.", "the forest sways", "it restarts dancing"):
+    assert not p.STATIC.search(moving), moving
+# 대표 동작: 캐릭터마다 3~5개, 입 동작은 빼고 모자라면 기본 동작으로
+fm = p.fix_moves({"moves": [["wags its tail", "sings a song", "hops"], ["a", "b", "c", "d", "e", "f"]],
+                  "chorus_dance": "hops twice"}, ["the pup", "the chick", "the cat"])
+assert fm["moves"][0] == ["wags its tail", "hops", p.DEFAULT_MOVES[0]] and len(fm["moves"][1]) == 5
+assert fm["moves"][2] == p.DEFAULT_MOVES[:3] and fm["chorus_dance"] == "hops twice"
+assert p.fix_moves({"chorus_dance": "sings loudly"}, ["x"])["chorus_dance"] == ""
+assert p.moves_text({"story": {"characters": ["the pup", "the chick"], "moves": [["hops"], ["flaps"]]}}, [2]) == "the chick: flaps"
+
+# 움직임 다시 기획: 움직임 프롬프트와 이어지는 씬의 시작 장면·모든 영상을 지우고, 새 컷의 첫 장면 키프레임은 남긴다
+d = Path(tempfile.mkdtemp())
+sc = [{"id": i, "start": i * 4.0, "end": i * 4.0 + 4, "shot": i in (0, 2), "cast": [1], "keyframe_prompt": f"pose {i}",
+       "motion_prompt": f"move {i}", "motion_prompt_ko": "x"} for i in range(4)]
+sc[2]["memo"] = {"id": "m", "mode": "edit", "text": "밤", "planned": True}
+p._save(d / "manifest.json", {"story": {}, "scenes": sc})
+for i in range(4):
+    sd = p.scene_dir(d, i)
+    sd.mkdir(parents=True)
+    for f_ in ("keyframe.png", "kf0_0.png", "clip.mp4", "c0_0.mp4", "qa.json"):
+        (sd / f_).write_text("x")
+(d / "preview.mp4").write_text("x")
+p.replan_motion(d)
+got = p._load(d / "manifest.json")["scenes"]
+assert not any("motion_prompt" in x or "motion_prompt_ko" in x for x in got)
+assert [("keyframe_prompt" in x) for x in got] == [True, False, True, False] and got[2]["memo"]["planned"] is False
+assert sorted(f.name for f in (d / "scenes/000").iterdir()) == ["keyframe.png", "kf0_0.png"] and not (d / "scenes/001").exists()
+assert not (d / "preview.mp4").exists()
 
 # 실행 잠금: 누가 쥐고 있으면 실행 중이고 두 번째 잠금은 실패, 놓으면 실행 중 아님
 d = Path(tempfile.mkdtemp())

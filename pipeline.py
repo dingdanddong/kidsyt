@@ -114,6 +114,10 @@ CHAR_LIMITS = {
 # 검수 기준값. 샘플 몇 곡을 돌려 화면에 나오는 점수를 보고 정한다.
 DINO_MIN = 0.45  # 캐릭터 원본과 프레임 유사도(가장 낮은 프레임 기준) 이상
 FLICKER_MAX = 4.0  # 프레임 간 변화량 최대치 / 중앙값 이하 (깜빡임·급변)
+# 움직임: 캐릭터 자리(시작 그림에서 찾은 상자)가 1초에 상자 폭의 몇 %만큼 움직이는지 (motion_amount). 이보다 작으면 거의 안 움직인
+# 후보로 미달. 원본과 닮은 순으로 고르면 안 움직인 후보가 뽑혀(안 움직일수록 원본과 닮다) 4초 내내 가만히 있는 씬이 생겼다.
+# 합성 시험(단색 캐릭터): 정지 0, 숨쉬듯 들썩 1.3, 걷기 4.9, 좌우 흔들기 6.5, 깡충 7.6. 값은 임시라 실측 후 조정
+MOTION_MIN = 2.0
 VLM_TOP = 2  # 수치 통과 후보 중 VLM에 보낼 개수
 VLM_FRAMES = 6  # 클립에서 VLM에 보여 줄 프레임 수 (같은 간격, 첫·마지막 포함)
 VLM_TRIES = 3  # VLM 답이 비거나 형식이 틀리면 다시 묻는 횟수. 끝내 못 읽으면 미달로 본다
@@ -315,6 +319,79 @@ def split_scenes(proj):
     _save(proj / "manifest.json", {"scenes": scenes})
 
 
+# ── 3b. 노래 분석 (동작을 박자·분위기에 맞추려고) ────────────────
+# 기획 LLM은 가사 글자만으로는 노래가 빠른지·신나는지 몰라 '단순한 동작'을 썼고, 영상에서 캐릭터가 4초 내내 가만히 있는 씬이 생겼다.
+# 씬마다 빠르기·박자 수·신나는 정도·후렴(같은 가사 반복)을 붙여 기획에 넘긴다
+
+ENERGY = ("조용", "보통", "신남")
+
+
+def _norm_line(text):
+    return re.sub(r"[\s\W_]+", "", text)
+
+
+def refrains(lines):
+    """두 번 이상 나오는 가사 줄 (공백·문장부호 빼고 비교) → {정규화한 줄: 처음 나온 원문}."""
+    seen, out = {}, {}
+    for text in lines:
+        key = _norm_line(text)
+        if not key:
+            continue
+        if key in seen:
+            out.setdefault(key, seen[key])
+        seen.setdefault(key, text.strip())
+    return out
+
+
+def music_info(scenes, beats, rms_times, rms, bpm, lines):
+    """씬마다 노래 정보 {"bpm", "beats", "energy", "refrain", "span"}. 신나는 정도는 씬 소리 크기(RMS 평균)의 곡 안 상대 위치:
+    하위 3분의 1 조용, 상위 3분의 1 신남. 후렴은 그 씬에서 부르는 가사 줄 중 곡에서 반복되는 줄 (같은 줄이면 같은 안무를 한다)."""
+    beats, rms_times, rms = np.asarray(beats), np.asarray(rms_times), np.asarray(rms)
+    level = []
+    for s in scenes:
+        sel = (rms_times >= s["start"]) & (rms_times < s["end"])
+        level.append(float(rms[sel].mean()) if sel.any() else 0.0)
+    lo, hi = (np.percentile(level, 33), np.percentile(level, 67)) if level else (0, 0)
+    rep = refrains(lines)
+    out = []
+    for s, lv in zip(scenes, level):
+        sung = [_norm_line(x) for x in (s.get("lyrics") or "").split(" / ")]
+        refrain = next((rep[k] for k in sung if k in rep), "")
+        out.append({"bpm": round(float(bpm)), "beats": int(((beats >= s["start"]) & (beats < s["end"])).sum()),
+                    "energy": ENERGY[0] if lv < lo else ENERGY[2] if lv > hi else ENERGY[1], "refrain": refrain,
+                    "span": [s["start"], s["end"]]})
+    return out
+
+
+def music_text(s):
+    """기획 프롬프트에 넣는 씬 노래 정보 한 줄 (노래 분석 전 씬은 빈 문자열)."""
+    mu = s.get("music")
+    if not mu:
+        return ""
+    return (f"빠르기 {mu['bpm']} BPM · 박자 {mu['beats']}번 · {mu['energy']}" + (f" · 후렴(\"{mu['refrain']}\")" if mu["refrain"] else ""))
+
+
+def needs_music(m):
+    return any((s.get("music") or {}).get("span") != [s["start"], s["end"]] for s in m["scenes"])
+
+
+def analyze_music(proj):
+    """씬마다 노래 정보를 manifest에 넣는다 (씬 시간이 바뀐 씬도 다시). 박자는 씬을 나눌 때와 같은 librosa 비트."""
+    import librosa
+
+    m = _load(proj / "manifest.json")
+    y, sr = librosa.load(song(proj), sr=22050)
+    tempo, beats = librosa.beat.beat_track(y=y, sr=sr, units="time")
+    rms = librosa.feature.rms(y=y)[0]
+    lines = [x["text"] for x in (_load(proj / "align.json") or {}).get("lines", [])]
+    info = music_info(m["scenes"], beats, librosa.times_like(rms, sr=sr), rms, np.atleast_1d(tempo)[0], lines)
+    for s, mu in zip(m["scenes"], info):
+        s["music"] = mu
+    _save(proj / "manifest.json", m)
+    print(f"노래: {info[0]['bpm'] if info else '-'} BPM, 신남 {sum(x['energy'] == '신남' for x in info)}씬, "
+          f"후렴 {sum(bool(x['refrain']) for x in info)}씬", flush=True)
+
+
 # ── 4. 기획 (LLM) ────────────────────────────────────────────────
 # 두 번에 나눠 쓴다.
 # ① 콘티 (곡 전체를 한 번에): 캐릭터 영어 이름, 장소 목록, 씬마다 장소·등장 캐릭터·장면 설명. 컷은 코드가 나눈다 (fix_story).
@@ -334,6 +411,9 @@ STORY_SCHEMA = {
     "type": "object",
     "properties": {
         "characters": {"type": "array", "items": {"type": "string"}},
+        # 캐릭터마다 대표 동작과 후렴 안무: 영상 내내 같은 캐릭터다운 움직임이 이어지고, 후렴마다 같은 안무를 되풀이한다
+        "moves": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+        "chorus_dance": {"type": "string"},
         # 씬 그래프: 장소마다 장소·빛·색감을 따로 받아 한 문장으로 고정한다 (같은 장소는 영상 내내 글자 그대로 같은 문장)
         "locations": {"type": "array", "items": {
             "type": "object",
@@ -358,7 +438,7 @@ STORY_SCHEMA = {
             },
         },
     },
-    "required": ["characters", "locations", "scenes"],
+    "required": ["characters", "locations", "scenes", "moves", "chorus_dance"],
 }
 
 STORY_PROMPT = """너는 유아용 동요 3D 애니메이션 연출가다. 노래 한 곡을 {total}개의 짧은 씬(3~5초)으로 나눴다. 곡 전체의 콘티를 짠다.
@@ -374,6 +454,10 @@ STORY_PROMPT = """너는 유아용 동요 3D 애니메이션 연출가다. 노�
 
 필드
 - characters: 캐릭터마다 짧은 영어 이름 (예: the chick, the rabbit). 위 번호 순서대로 {n_chars}개. 생김새·색은 넣지 않는다.
+- moves: 캐릭터마다(같은 순서로 {n_chars}개) 대표 동작 3~5개, 영어 짧은 구절. 그 캐릭터 몸에 있는 부위로, 아이가 따라 하기 쉽고 신나는
+  동작 (예: wags its tail, hops on both feet, spins around once, flaps its wings). 영상 내내 이 동작들을 섞어 쓴다.
+- chorus_dance: 후렴 안무, 영어 한 문장. 대표 동작 2~3개를 박자에 맞춰 잇는 순서 (예: hops twice, spins around, then wags its tail
+  to the beat). 후렴(같은 가사가 반복되는 곳)마다 이 안무를 되풀이한다. 후렴이 없으면 빈 문자열.
 - locations: 영상에 나오는 장소마다 하나씩, 줄거리에 꼭 필요한 만큼만 (보통 1~4개). 같은 장소는 영상 내내 이 값을 그대로 쓴다.
   - place: 장소의 배경 설명, 영어. 구체적인 장소·풍경 (예: a prehistoric valley with volcanoes, palm trees and a blue sky).
     흰 배경, 단색 배경, 배경 없음은 안 된다.
@@ -412,6 +496,9 @@ SCENE_PROMPT = """너는 유아용 동요 3D 애니메이션 연출가다. 곡 �
 배경: {background}
 등장 캐릭터 (화면 왼쪽부터): {cast}
 카메라: {camera}
+노래: {music}
+캐릭터 대표 동작: {moves}
+후렴 안무: {chorus}
 앞 씬 움직임: {prev}
 
 필드
@@ -428,13 +515,20 @@ SCENE_PROMPT = """너는 유아용 동요 3D 애니메이션 연출가다. 곡 �
   영상 모델이 사람 팔을 새로 그려 캐릭터가 바뀐다. 날개를 파닥이기, 깡충 뛰기, 고개 끄덕이기처럼 쓴다."""
 
 KEYFRAME_FIELD = f"""- keyframe_prompt: 이 컷 첫 장면 이미지 프롬프트, 영어. 등장 캐릭터가 배경 속에 함께 있는 모습,
-  캐릭터의 동작·표정, 구도. {STYLE}"""
+  캐릭터의 동작·표정, 구도. 가만히 선 모습보다 동작 중의 생기 있는 자세로. {STYLE}"""
 DETAIL_FIELD = """  카메라가 extreme close-up이다: {name}의 어느 부위(예: 이빨, 발톱, 등판, 꼬리)를 화면 가득 크게 보여 주는지
   첫 문장에 쓴다 (예: An extreme close-up of {name}'s big round teeth). 몸 전체나 다른 캐릭터는 그리지 않는다."""
 ANCHOR_FIELD = """- keyframe_prompt: 이 씬이 시작할 때의 장면 이미지 프롬프트, 영어. 앞 씬 움직임이 끝난 뒤의 모습이다
-  (같은 장소·같은 캐릭터·같은 구도에서 자세·표정·위치만 달라진다). 앞 씬 시작 모습에서 무엇이 어떻게 바뀌었는지 구체적으로 쓴다."""
+  (같은 장소·같은 캐릭터·같은 구도에서 자세·표정·위치만 달라진다). 앞 씬 시작 모습과 자세·위치가 한눈에 다르게 쓴다
+  (예: 앉아 있었다면 이제 공중으로 뛰어오른 모습, 왼쪽에 있었다면 가운데로 온 모습). 동작 중간의 역동적인 자세가 좋다.
+  비슷한 자세면 영상이 두 그림 사이를 거의 움직이지 않고 잇는다."""
 MOTION_FIELD = """- motion_prompt: 이 씬 {dur:.0f}초 동안의 움직임 프롬프트, 영어. {start}
-  캐릭터의 단순한 동작과 카메라 움직임. 컷·장면 전환·새 인물 등장은 넣지 않는다."""
+  씬 처음부터 끝까지 캐릭터가 쉬지 않고 움직인다 (아이는 캐릭터가 멈추면 집중하지 못한다). 이어지는 동작 2개 이상을 순서대로 쓴다
+  (예: hops twice to the beat, then spins around and flaps its wings).
+  동작 크기는 노래에 맞춘다: 신남이면 점프·빙글 돌기·춤처럼 크게, 보통이면 걷기·몸 흔들기·날개나 손 흔들기,
+  조용이면 몸을 천천히 좌우로 흔들거나 고개를 끄덕이는 정도라도 멈추지 않게. 박자 수만큼 같은 동작을 박자마다 되풀이해도 좋다.
+  캐릭터 대표 동작을 섞어 쓰고, 후렴이면 후렴 안무를 한다. 카메라 움직임도 하나 넣는다 (slow push in, gentle pan, small orbit 등).
+  가만히 서 있기·바라보기·둘러보기·기다리기·멈추기·쉬기 같은 정지 동작은 쓰지 않는다. 컷·장면 전환·새 인물 등장은 넣지 않는다."""
 # 입을 움직이는 동작. 영상 모델이 납작한 만화 입을 움직이면 이빨·혀를 지어 그려 얼굴이 무섭게 바뀐다.
 # 기획 LLM이 조건을 어기고 쓰는 일이 있어(arms 금지를 어긴 것처럼) 코드에서 확인하고 다시 요청한다 (_plan_scene)
 MOUTH = re.compile(r"\b(?:sing|sings|singing|sang|hum|hums|humming|talk|talks|talking|speak|speaks|speaking|chant|chants|"
@@ -552,7 +646,22 @@ def fix_story(raw, n_scenes, n_chars):
         out.append({"shot": bool(shot), "location": loc, "cast": who, "description": s.get("description", "").strip(),
                     "camera": f"{cam_shot}, {cam_angle}",
                     "positions": fix_positions(s.get("characters"), s.get("positions"), who)})
-    return {"characters": names, "locations": locs}, out
+    return {"characters": names, "locations": locs, **fix_moves(raw, names)}, out
+
+
+DEFAULT_MOVES = ["hops happily in place", "sways side to side to the beat", "spins around once", "nods its head to the beat"]
+
+
+def fix_moves(raw, names):
+    """대표 동작(캐릭터마다 3~5개)과 후렴 안무를 정리한다. 모자라면 기본 동작으로 채운다 (입 동작은 뺀다)."""
+    got = raw.get("moves") if isinstance(raw.get("moves"), list) else []
+    moves = []
+    for k in range(len(names)):
+        mv = [str(x).strip().rstrip(".") for x in (got[k] if k < len(got) and isinstance(got[k], list) else [])
+              if str(x).strip() and not MOUTH.search(str(x))][:5]
+        moves.append(mv + [x for x in DEFAULT_MOVES if x not in mv][:max(0, 3 - len(mv))])
+    chorus = str(raw.get("chorus_dance") or "").strip()
+    return {"moves": moves, "chorus_dance": "" if MOUTH.search(chorus) else chorus}
 
 
 def plan(proj):
@@ -569,6 +678,9 @@ def plan(proj):
             _plan_story(m, chars, scenario)
             _save(proj / "manifest.json", m)
             print(f"콘티: 컷 {sum(s['shot'] for s in scenes)}개, 장소 {len(m['story']['locations'])}개", flush=True)
+        if "moves" not in m["story"] and any(not s.get("motion_prompt") for s in scenes):
+            _plan_moves(m, chars, scenario)  # 대표 동작·후렴 안무 전에 짠 콘티 (움직임을 다시 쓸 때만)
+            _save(proj / "manifest.json", m)
         for s in scenes:  # 편집기 메모 구간: 메모를 영어 프롬프트로 (구간 씬들을 한 번에)
             if (s.get("memo") or {}).get("id") and not s["memo"].get("planned"):
                 _plan_memo(s, m, scenario)
@@ -604,6 +716,56 @@ def _ask(prompt, schema, num_ctx):
     return json.loads(resp.message.content)
 
 
+MOVES_PROMPT = """너는 유아용 동요 3D 애니메이션 안무가다. 캐릭터마다 대표 동작과 후렴 안무를 정한다.
+
+시나리오
+{scenario}
+
+캐릭터 (영어 이름: 설명)
+{characters}
+
+반복되는 가사(후렴): {refrains}
+
+- moves: 캐릭터마다(같은 순서로 {n}개) 대표 동작 3~5개, 영어 짧은 구절. 그 캐릭터 몸에 있는 부위로, 아이가 따라 하기 쉽고 신나는 동작.
+  팔이 없는 캐릭터에게 arms, hands를 쓰지 않는다. 노래·말하기처럼 입을 움직이는 동작은 쓰지 않는다.
+- chorus_dance: 후렴 안무, 영어 한 문장. 대표 동작 2~3개를 박자에 맞춰 잇는 순서. 후렴이 없으면 빈 문자열."""
+
+
+def _plan_moves(m, chars, scenario):
+    """대표 동작·후렴 안무가 없는 콘티(이 기능 전에 짠 것)에 채운다."""
+    names = m["story"]["characters"]
+    refr = sorted({s["music"]["refrain"] for s in m["scenes"] if (s.get("music") or {}).get("refrain")})
+    prompt = MOVES_PROMPT.format(scenario=scenario, n=len(names), refrains=", ".join(refr) or "없음",
+                                 characters="\n".join(f"{n}: {d}" for n, (_, d) in zip(names, chars)))
+    schema = {"type": "object", "properties": {"moves": STORY_SCHEMA["properties"]["moves"], "chorus_dance": {"type": "string"}},
+              "required": ["moves", "chorus_dance"]}
+    try:
+        raw = _ask(prompt, schema, 4096)
+    except ValueError:
+        raw = {}
+    m["story"].update(fix_moves(raw, names))
+
+
+def replan_motion(proj):
+    """움직임만 다시 기획한다 (노래 정보·대표 동작·정지 금지 규칙으로). 새 컷의 첫 장면 키프레임은 그대로 두고, 움직임 프롬프트와
+    이어지는 씬의 시작 장면(키프레임)·모든 영상을 지운다. 메모로 다시 만든 구간도 메모로 다시 쓴다. 다음 실행이 기획부터 이어 한다."""
+    m = _load(proj / "manifest.json")
+    for s in m["scenes"]:
+        for k in ("motion_prompt", "motion_prompt_ko"):
+            s.pop(k, None)
+        if (s.get("memo") or {}).get("planned"):
+            s["memo"]["planned"] = False
+        if is_shot(s):
+            if scene_dir(proj, s["id"]).exists():
+                _clear(proj, s["id"])  # 키프레임과 그 후보 기록은 남긴다
+        else:
+            for k in ("keyframe_prompt", "keyframe_prompt_ko"):
+                s.pop(k, None)
+            shutil.rmtree(scene_dir(proj, s["id"]), ignore_errors=True)
+    _save(proj / "manifest.json", m)
+    drop_videos(proj)
+
+
 def _plan_story(m, chars, scenario):
     """곡 전체 콘티를 받아 m["story"]와 씬마다 새 컷 여부·장소·등장 캐릭터·장면 설명·배경·배치를 넣는다."""
     scenes = m["scenes"]
@@ -612,7 +774,8 @@ def _plan_story(m, chars, scenario):
         total=len(scenes),
         n_chars=len(chars),
         characters="\n".join(f"{k}. {desc}" for k, (_, desc) in enumerate(chars, 1)),
-        scene_list="\n".join(f"{s['id'] + 1}. {s['end'] - s['start']:.1f}초: {s['lyrics'] or '(간주)'}" for s in scenes),
+        scene_list="\n".join(f"{s['id'] + 1}. {s['end'] - s['start']:.1f}초" + (f" · {music_text(s)}" if music_text(s) else "")
+                             + f": {s['lyrics'] or '(간주)'}" for s in scenes),
     )
     for _ in range(3):
         try:
@@ -663,6 +826,9 @@ def _plan_scene(s, m, scenario):
         cast=", ".join(names[k - 1] + (f" ({pos})" if pos else "") for k, pos in
                        zip(s["cast"], s.get("positions") or [None] * len(s["cast"]))),
         camera=s.get("camera") or "-",
+        music=music_text(s) or "-",
+        moves=moves_text(m, s["cast"]) or "-",
+        chorus=(m["story"].get("chorus_dance") or "-") if (s.get("music") or {}).get("refrain") else "- (후렴 아님)",
         prev="없음 (새 컷)" if shot else scenes[s["id"] - 1].get("motion_prompt", "-"),
         fields="\n".join(fields),
     )
@@ -670,11 +836,26 @@ def _plan_scene(s, m, scenario):
     for t in range(PLAN_TRIES):
         out = _ask(prompt, schema, 8192)
         found = sorted({w.lower() for k in keys for w in MOUTH.findall(out.get(k, ""))})
-        if not found:
+        still = sorted({w.lower() for w in STATIC.findall(out.get("motion_prompt", ""))})
+        if not found and not still:
             break
-        print(f"씬 {s['id'] + 1} 프롬프트에 입 동작({', '.join(found)})이 있어 "
+        why = ", ".join(([f"입 동작({', '.join(found)})"] if found else []) + ([f"정지 동작({', '.join(still)})"] if still else []))
+        print(f"씬 {s['id'] + 1} 프롬프트에 {why}이 있어 "
               + ("다시 요청합니다" if t + 1 < PLAN_TRIES else f"{PLAN_TRIES}번 모두 같아 그대로 씁니다. 확인하세요"), flush=True)
     s.update(out)
+
+
+# 정지 동작: 움직임 프롬프트에 이것만 쓰면 영상에서 캐릭터가 4초 내내 가만히 있다. 나오면 다시 요청한다 (_plan_scene, _plan_memo)
+STATIC = re.compile(r"\b(?:stands?\s+still|standing\s+still|stays?\s+still|remains?\s+still|sits?\s+still|motionless|stationary|"
+                    r"freez(?:e|es|ing)|frozen|paus(?:e|es|ing)|wait(?:s|ing)?|idl(?:e|es|ing)|rest(?:s|ing)?|"
+                    r"star(?:e|es|ing)|gaz(?:e|es|ing)|look(?:s|ing)?\s+around|watch(?:es|ing)?|observ(?:e|es|ing))\b", re.I)
+
+
+def moves_text(m, cast):
+    """씬에 나오는 캐릭터들의 대표 동작 (기획 프롬프트용)."""
+    story = m.get("story", {})
+    names, moves = story.get("characters") or [], story.get("moves") or []
+    return "; ".join(f"{names[k - 1]}: {', '.join(moves[k - 1])}" for k in cast if k <= len(names) and k <= len(moves))
 
 
 CAST_PROMPT = """어린이 애니메이션 한 장면의 이미지 프롬프트를, 화면을 캐릭터마다 세로로 나눠 따로 그리려고 캐릭터별로 나눈다.
@@ -701,13 +882,17 @@ MEMO_PROMPT = """너는 유아용 동요 3D 애니메이션 연출가다. 완성
 등장 캐릭터 (화면 왼쪽부터): {cast}
 메모 방식: {mode}
 메모: {memo}
+노래 (씬마다): {music}
+캐릭터 대표 동작: {moves}
 
 필드
 - background: 메모가 장소·배경을 바꾸면 새 배경 한 문장, 영어 (장소, 빛, 색감, 늘 있는 물건). 바꾸지 않으면 빈 문자열.
 - scenes: 씬마다 하나씩 {n}개, 시간 순서대로.
   - keyframe_prompt: 영어. 첫 씬은 {first}
-    다음 씬부터는 그 씬이 시작할 때의 모습(앞 씬 움직임이 끝난 뒤, 같은 장소·구도에서 자세·표정·위치만 달라진 모습).
-  - motion_prompt: 영어. 그 씬({each:.0f}초쯤) 동안의 캐릭터 단순한 동작과 카메라 움직임. 컷·장면 전환·새 인물 등장은 넣지 않는다.
+    다음 씬부터는 그 씬이 시작할 때의 모습(앞 씬 움직임이 끝난 뒤, 같은 장소·구도에서 자세·위치가 한눈에 다르게, 동작 중의 자세).
+  - motion_prompt: 영어. 그 씬({each:.0f}초쯤) 내내 쉬지 않고 이어지는 캐릭터 동작 2개 이상과 카메라 움직임 하나.
+    동작 크기는 그 씬 노래에 맞춘다 (신남: 점프·빙글·춤, 보통: 걷기·흔들기, 조용: 천천히 흔들기·끄덕이기라도 멈추지 않게).
+    가만히 서 있기·바라보기·둘러보기·기다리기 같은 정지 동작은 쓰지 않는다. 컷·장면 전환·새 인물 등장은 넣지 않는다.
 
 조건
 - 메모에 쓴 것을 빠짐없이 반영하고, 메모에 없는 것은 지금 장면대로 둔다.
@@ -731,7 +916,8 @@ def _plan_memo(s, m, scenario):
         scenario=scenario, n=n, dur=dur, each=dur / n, lyrics=" / ".join(t["lyrics"] for t in group if t.get("lyrics")) or "(간주)",
         description=memo.get("description") or "-", background=s.get("background") or "-",
         keyframe=memo.get("keyframe") or "-", cast=", ".join(names[k - 1] for k in s.get("cast", []) if k <= len(names)) or "-",
-        mode="지금 화면 고치기" if memo["mode"] == "edit" else "새 장면 그리기", memo=memo["text"], first=MEMO_FIRST[memo["mode"]])
+        mode="지금 화면 고치기" if memo["mode"] == "edit" else "새 장면 그리기", memo=memo["text"], first=MEMO_FIRST[memo["mode"]],
+        music=" / ".join(music_text(t) or "-" for t in group), moves=moves_text(m, s.get("cast", [])) or "-")
     schema = {"type": "object", "properties": {
         "background": {"type": "string"},
         "scenes": {"type": "array", "items": {"type": "object", "properties": {
@@ -748,7 +934,8 @@ def _plan_memo(s, m, scenario):
                                            for x in got_scenes):
             continue
         out = got
-        if not any(MOUTH.search(x["keyframe_prompt"] + " " + x["motion_prompt"]) for x in got_scenes):
+        if not any(MOUTH.search(x["keyframe_prompt"] + " " + x["motion_prompt"]) or STATIC.search(x["motion_prompt"])
+                   for x in got_scenes):
             break
     for i, t in enumerate(group):
         if out:
@@ -1729,7 +1916,70 @@ def score(proj):
                 small = _frames(c, W // 2, H // 2)
                 pick = [small[i] for i in np.linspace(0, len(small) - 1, SAM_FRAMES).astype(int)]
                 scores[c.name].update(checker.track(pick, char_refs(proj, who), found, scale=0.5, sim_min=CHAR_SIM_MIN))
+            mo = motion_amount(frames, motion_box(proj, s, frames.shape[2] / W))
+            scores[c.name]["motion"] = mo
+            if mo < MOTION_MIN:
+                scores[c.name].setdefault("problems", []).append(f"{MOTION_LOW} (변화량 {mo} < {MOTION_MIN})")
         _save(path, scores)
+
+
+MOTION_LOW = "움직임 적음"
+
+
+def motion_amount(frames, box=None, step=FPS // 4):
+    """클립이 얼마나 움직이는지: 1초에 box 폭의 몇 %만큼 움직이는지 (box가 없으면 화면 폭 대비).
+    step 프레임(0.25초) 간격 밝기 변화를 밝기 기울기로 나눠 움직인 픽셀 수를 어림한다 (|∂I/∂t| ≈ |∇I|·속도). 그냥 밝기 변화량을 쓰면
+    단색 캐릭터는 가장자리만 바뀌어 크게 뛰어도 작게 나온다. 장면이 서서히 바뀌는 순간에 흔들리지 않게 프레임 쌍의 가운뎃값을 쓴다.
+    box(x0, y0, x1, y1, frames 좌표)가 있으면 그 안만 (캐릭터가 움직였는지를 보려고 나머지 배경은 뺀다)."""
+    g = np.asarray(frames, np.float32).mean(-1)
+    if box:
+        x0, y0, x1, y1 = (int(round(v)) for v in box)
+        g = g[:, max(y0, 0):max(y1, 0), max(x0, 0):max(x1, 0)]
+    if len(g) < 2 or g.shape[1] < 2 or g.shape[2] < 2:
+        return 0.0
+    step = min(step, len(g) - 1)
+    a, b = g[:-step], g[step:]
+    gy, gx = np.gradient(a, axis=(1, 2))
+    px = np.abs(b - a).sum((1, 2)) / (np.hypot(gx, gy).sum((1, 2)) + 1e-6)
+    return round(float(np.median(px) / g.shape[2] * 100 * FPS / step), 2)
+
+
+def motion_box(proj, s, scale):
+    """움직임을 잴 자리: 시작 그림에서 찾은 캐릭터 상자(chars.json)를 모두 감싸고 둘레를 넓힌 것 (뛰어오르거나 옆으로 가도 들어오게),
+    프레임 크기 배율(scale)로. 부분 클로즈업(부위가 화면 가득)이거나 자리를 모르면 None (화면 전체)."""
+    if detail(s):
+        return None
+    boxes = list(((_load(scene_dir(proj, s["id"]) / "chars.json") or {}).get("boxes") or {}).values())
+    if not boxes and s.get("positions"):  # 캐릭터별 검수를 끈 경우: 기획의 가로 자리로 어림
+        boxes = [[(POSITIONS[x] - 0.12) * W, 0.3 * H, (POSITIONS[x] + 0.12) * W, 0.95 * H] for x in s["positions"]]
+    if not boxes:
+        return None
+    x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    x1, y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
+    px, py = (x1 - x0) * 0.25, (y1 - y0) * 0.25
+    return [(x0 - px) * scale, (y0 - py) * scale, (x1 + px) * scale, (y1 + py) * scale]
+
+
+def scene_motion(proj, s):
+    """확정한 씬 영상의 움직임 (편집 화면 '정지' 표시용). 정지 화면으로 대체한 씬은 0, 영상이 없으면 None.
+    검수 점수에 없으면(이 기능 전 영상) 영상에서 재서 motion.json에 둔다."""
+    d = scene_dir(proj, s["id"])
+    clip, qa = d / "clip.mp4", _load(d / "qa.json") or {}
+    if not clip.exists():
+        return None
+    if qa.get("fallback") and not qa.get("selected"):
+        return 0.0
+    if (mo := (_load(d / "scores.json") or {}).get(qa.get("selected"), {}).get("motion")) is not None:
+        return mo
+    cache = _load(d / "motion.json") or {}
+    if cache.get("mtime") != clip.stat().st_mtime:
+        try:
+            frames = _frames(clip)
+        except (subprocess.CalledProcessError, ValueError):  # 읽지 못하는 영상: 표시하지 않는다
+            return None
+        cache = {"mtime": clip.stat().st_mtime, "motion": motion_amount(frames, motion_box(proj, s, frames.shape[2] / W))}
+        _save(d / "motion.json", cache)
+    return cache["motion"]
 
 
 def _start_chars(proj, s, who, checker):
@@ -1864,21 +2114,42 @@ def judge(proj, s):
              if (detail(s) or scores[c.name].get("chars") or scores[c.name]["dino"] >= DINO_MIN)
              and scores[c.name]["flicker"] <= FLICKER_MAX
              and not scores[c.name].get("problems")]  # 캐릭터별 검수(SAM2)에 걸린 후보는 VLM에 보내지 않고 버린다
-    cands.sort(key=lambda c: (-scores[c.name]["dino"], c.name))
+    # 깨지지 않은 후보 중 움직임이 큰 것부터 (원본과 닮은 순으로 고르면 안 움직인 후보가 뽑힌다)
+    cands.sort(key=lambda c: (-scores[c.name].get("motion", 0), c.name))
+
+    def pick(c):
+        # 다음 씬의 시작 이미지: 생성할 때 디코드한 프레임을 그대로 저장한 무손실 PNG (없으면 clips가 mp4에서 뽑는다)
+        if (last := c.with_name(c.stem + "_last.png")).exists():
+            shutil.copy(last, d / "last.png")
+        shutil.copy(c, d / "clip.part")
+        (d / "clip.part").rename(d / "clip.mp4")
+        qa["selected"] = c.name
+
     for c in cands[:VLM_TOP]:
         qa["vlm"][c.name] = vlm_check(proj, s, c)
         if qa["vlm"][c.name]["ok"]:
-            # 다음 씬의 시작 이미지: 생성할 때 디코드한 프레임을 그대로 저장한 무손실 PNG (없으면 clips가 mp4에서 뽑는다)
-            if (last := c.with_name(c.stem + "_last.png")).exists():
-                shutil.copy(last, d / "last.png")
-            shutil.copy(c, d / "clip.part")
-            (d / "clip.part").rename(d / "clip.mp4")
-            qa["selected"] = c.name
+            pick(c)
             break
     else:
         if qa["attempt"] == 0:
             qa["attempt"] = 1
             print(f"씬 {s['id'] + 1}: 후보 {SEEDS}개 모두 미달, 시드를 바꿔 다시 생성", flush=True)
+            _save(d / "qa.json", qa)
+            return
+        # 움직임만 모자란 후보(다른 검수는 통과)가 있으면 정지 화면 줌보다 낫다: 움직임이 큰 순으로 VLM에 보낸다
+        weak = [c for c in sorted(d.glob("c*_*.mp4")) if c.name in scores and c.name not in qa["vlm"]
+                and (detail(s) or scores[c.name].get("chars") or scores[c.name]["dino"] >= DINO_MIN)
+                and scores[c.name]["flicker"] <= FLICKER_MAX and scores[c.name].get("problems")
+                and all(x.startswith(MOTION_LOW) for x in scores[c.name]["problems"])]
+        weak.sort(key=lambda c: (-scores[c.name].get("motion", 0), c.name))
+        for c in weak[:VLM_TOP]:
+            qa["vlm"][c.name] = vlm_check(proj, s, c)
+            if qa["vlm"][c.name]["ok"]:
+                pick(c)
+                qa["fallback"] = (f"후보 {SEEDS * 2}개 모두 움직임이 기준보다 적어 그중 가장 움직이는 후보를 썼습니다 "
+                                  f"(변화량 {scores[c.name].get('motion')}). 편집 화면에서 메모로 다시 만들 수 있습니다.")
+                print(f"씬 {s['id'] + 1}: {qa['fallback']}", flush=True)
+                break
         else:
             end = end_image(proj, s)
             shutil.copy(end or start_image(proj, s), d / "last.png")  # 줌인·줌아웃은 시작 그림, 끝이 있으면 끝 그림으로 끝난다
@@ -2221,6 +2492,7 @@ def run(proj, until=None):
     step("가사 정렬", (proj / "align.json").exists(), lambda: _sub("align", proj))
     step("자막", (proj / "lyrics.ass").exists(), lambda: write_ass(proj))
     step("씬 분할", (proj / "manifest.json").exists(), lambda: split_scenes(proj))
+    step("노래 분석", not needs_music(_load(proj / "manifest.json")), lambda: analyze_music(proj))
     try:
         step("캐릭터 3D 기준 그림", bases_ready(proj), lambda: char_bases(proj))
         if not bases_ready(proj):

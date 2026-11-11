@@ -1,6 +1,7 @@
 """편집 화면의 타임라인 (Streamlit components v2, 빌드 없이 HTML·CSS·JS).
 
 씬 조각을 가로로 길이만큼 늘어놓고 썸네일·번호·가사·메모/바꿔 넣은 영상 표시를 보여 준다. 휴대폰에서 손가락으로 쓰게 만들었다.
+- '정지' 표시: 캐릭터가 거의 안 움직이는 씬 (메모로 다시 만들 곳).
 - 조각 누르기: 고르기 + 영상을 그 시점으로 옮기기. '범위' 켜고 두 번째 조각을 누르면 그 사이를 모두 고른다.
 - 경계 손잡이 끌기: 컷 경계 옮기기 (놓으면 저장).
 - '순서' 켜고 조각을 다른 조각 위로 끌어 놓기: 두 자리 영상 맞바꾸기.
@@ -38,6 +39,7 @@ CSS = """
 .blk .badge i { font-style: normal; font-size: 11px; color: #fff; border-radius: 6px; padding: 1px 5px; }
 .blk .badge .memo { background: #ff8a00; }
 .blk .badge .src { background: #3b82f6; }
+.blk .badge .still { background: #7c3aed; }
 .lyr { position: absolute; top: 92px; height: 18px; font-size: 11px; line-height: 18px; overflow: hidden; white-space: nowrap;
   text-overflow: ellipsis; opacity: .75; box-sizing: border-box; padding: 0 3px; }
 .hdl { position: absolute; top: 16px; width: 28px; height: 72px; margin-left: -14px; z-index: 3; touch-action: none;
@@ -104,7 +106,7 @@ export default function (component) {
       el.style.left = `${x}px`; el.style.width = `${w}px`;
       if (s.thumb) el.style.backgroundImage = `url(${s.thumb})`;
       el.dataset.k = k;
-      el.innerHTML = `<span class="no">${s.i + 1}</span><span class="badge">${s.memo ? '<i class="memo">메모</i>' : ""}${s.src ? '<i class="src">바꿈</i>' : ""}</span>`;
+      el.innerHTML = `<span class="no">${s.i + 1}</span><span class="badge">${s.still ? '<i class="still">정지</i>' : ""}${s.memo ? '<i class="memo">메모</i>' : ""}${s.src ? '<i class="src">바꿈</i>' : ""}</span>`;
       el.title = `${s.i + 1}. ${fmt(s.start)}–${fmt(s.end)} ${s.lyrics || ""}`;
       track.appendChild(el);
       const ly = document.createElement("div");

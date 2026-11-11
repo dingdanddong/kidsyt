@@ -62,6 +62,12 @@ KEEP = "이 프로젝트 사진 그대로 (저장소에 없음)"
 PHOTO = "＋ 사진으로 추가 (이 프로젝트만)"  # 학습 없이 이 프로젝트에서만 쓰는 캐릭터
 
 
+def m_has_plan(proj):
+    """콘티로 기획을 마친 프로젝트인지 (움직임 다시 기획을 할 수 있는지)."""
+    m = p._load(proj / "manifest.json")
+    return bool(m and "story" in m and any(s.get("motion_prompt") for s in m["scenes"]))
+
+
 def trained():
     return [n for n in lib.names() if lib.lora(n).get("state") == "done"]
 
@@ -353,7 +359,7 @@ kf_choice = st.radio(
          "보고 직접 바꿀 수도 있다. 바꾸면 키프레임이 없는 컷부터 적용된다 (모두 새로 하려면 키프레임 재생성).")
 if KF_CHOICES[kf_choice] != cur_models:
     p.set_kf_models(proj, KF_CHOICES[kf_choice])
-left, regen, cut, mid, right, _ = st.columns([1, 1, 1, 1, 1, 1])
+left, regen, cut, mid, right, more = st.columns([1, 1, 1, 1, 1, 1])
 if left.button("키프레임까지 실행", disabled=running or editing, width="stretch"):
     p.start(proj, "keyframes")
     st.rerun()
@@ -363,6 +369,15 @@ with regen.popover("키프레임 재생성", disabled=running or editing or not 
     if st.button("지우고 다시 만들기", type="primary"):
         p.reset_keyframes(proj)
         p.start(proj, "keyframes")
+        st.rerun()
+with more.popover("움직임 다시 기획", disabled=running or editing or not m_has_plan(proj), width="stretch"):
+    st.write("캐릭터가 가만히 있는 씬이 많을 때. 노래 정보(빠르기·박자·신나는 정도·후렴), 캐릭터 대표 동작·후렴 안무, "
+             "정지 동작 금지 규칙으로 **움직임 프롬프트를 모두 다시 쓰고** 영상을 다시 만듭니다 (컷별 영상 생성으로 바로 시작). "
+             "새 컷의 첫 장면 키프레임은 그대로 쓰고, 컷 안 이어지는 씬의 시작 장면은 새 움직임에 맞춰 다시 그립니다. "
+             "모든 씬 영상을 다시 만들어 오래 걸립니다.")
+    if st.button("움직임 다시 기획하고 만들기", type="primary"):
+        p.replan_motion(proj)
+        p.start(proj, "clips")
         st.rerun()
 if cut.button("컷별 영상 생성", disabled=running or editing, width="stretch",
               help="씬마다 영상을 만들고 합성 전에 멈춥니다. 씬 카드에서 영상을 보고 프롬프트를 고쳐 저장하면 그 씬만 다시 만듭니다. "
@@ -568,7 +583,8 @@ for s in scenes:
                     v = qa.get("vlm", {}).get(c)
                     vlm = f" · VLM {'통과' if v['ok'] else '미달'}: {v['reason']}" if v else ""
                     sims = ", ".join(f"{n} {x}" for n, x in sc.get("chars", {}).items())
-                    st.text(f"{c}: 유사도 {sc['dino']} · 깜빡임 {sc['flicker']}" + (f" · 캐릭터별 {sims}" if sims else "")
+                    st.text(f"{c}: 유사도 {sc['dino']} · 깜빡임 {sc['flicker']}" + (f" · 움직임 {sc['motion']}" if "motion" in sc else "")
+                            + (f" · 캐릭터별 {sims}" if sims else "")
                             + vlm + "".join(f"\n   ✗ {x}" for x in sc.get("problems", [])))
         if "effect" in s:  # 화면 그래픽 (기획 LLM이 제안, 여기서 고친다). 바꾸면 완성 영상만 다시 합성한다
             fx_on = [x for x in (s.get("overlay_text"), p.overlays.EFFECTS[s["effect"]] if s["effect"] != "none" else "",

@@ -144,7 +144,9 @@ s = scenes()
 assert [s[i]["keyframe_prompt"] for i in (2, 3, 5)] == ["kf0", "kf1", "kf0"] and s[3]["motion_prompt"] == "mo1"
 assert s[2]["background"] == s[3]["background"] == "a starry night meadow" and s[5]["background"] == "a jungle"
 assert s[2]["memo"]["planned"] and s[2]["description"] == "(메모) 배경을 밤하늘로"
-assert "지금 화면 고치기" in asked[0] and "배경을 밤하늘로" in asked[0] and "장면 2" in asked[0]
+memo_q = next(q for q in asked if "메모 방식" in q)  # 그 전에 대표 동작이 없는 콘티라 대표 동작을 먼저 정한다
+assert "지금 화면 고치기" in memo_q and "배경을 밤하늘로" in memo_q and "장면 2" in memo_q
+assert "안무가" in asked[0] and p._load(d / "manifest.json")["story"]["moves"]
 n_asked = len(asked)
 with contextlib.redirect_stdout(io.StringIO()):
     p.plan(d)  # 다 반영한 메모는 다시 묻지 않는다
