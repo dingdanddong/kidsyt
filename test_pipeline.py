@@ -582,7 +582,18 @@ p._save(sd / "scores.json", {"c0_0.mp4": {"dino": 0.9, "flicker": 1, "motion": 2
                              "c0_2.mp4": {"dino": 0.95, "flicker": 1, "motion": 0.3, "problems": ["움직임 적음 (변화량 0.3 < 2.0)"]}})
 p.judge(d, s)
 assert p._load(sd / "qa.json")["selected"] == "c0_1.mp4"
-# 두 번 모두 움직임만 모자라면: 정지 화면 줌 대신 그중 가장 움직이는 후보 (VLM 통과)를 쓰고 알린다. 다른 미달이 섞인 후보는 쓰지 않는다
+# 시도는 한 번(CLIP_TRIES): 모두 미달이어도 다시 만들지 않고 바로 대체 화면 (후보 3개)
+(sd / "clip.mp4").unlink()
+p._save(sd / "qa.json", {"attempt": 0, "vlm": {}})
+p._save(sd / "scores.json", {f"c0_{k}.mp4": {"dino": 0.1, "flicker": 1} for k in range(3)})
+stills, real_still = [], p.still_clip
+p.still_clip = lambda kf, out, frames, end=None: (stills.append(out.name), out.write_text("still"))
+p.judge(d, s)
+qa = p._load(sd / "qa.json")
+assert p.CLIP_TRIES == 1 and qa["attempt"] == 0 and stills == ["clip.mp4"] and qa["fallback"].startswith("후보 3개 모두 기준 미달"), qa
+p.still_clip = real_still
+# 두 번 모두 움직임만 모자라면(예전 설정으로 두 번 만든 씬): 정지 화면 줌 대신 그중 가장 움직이는 후보 (VLM 통과)를 쓰고 알린다.
+# 다른 미달이 섞인 후보는 쓰지 않는다
 (sd / "clip.mp4").unlink()
 for k in range(3):
     (sd / f"c1_{k}.mp4").write_text(f"clip1 {k}")
@@ -780,6 +791,12 @@ rounds = []
 p.judge = lambda proj, s: (rounds.append(s["id"]), (p.scene_dir(proj, s["id"]) / "clip.mp4").write_text("x"))
 p.clips(d)
 assert rounds == [0, 1, 2, 3, 4] and ends == {0: "001", 1: "002", 2: None, 3: "004", 4: None}
+# 시도를 다 쓴 씬(시도 횟수를 줄이기 전에 다시 만들기로 했던 씬)은 더 만들지 않고 바로 검수(구제·대체)로
+(d / "scenes/002/clip.mp4").unlink()
+p._save(d / "scenes/002/qa.json", {"attempt": 1, "vlm": {}})
+ends.clear(), rounds.clear()
+p.clips(d)
+assert rounds == [2] and ends == {} and not list((d / "scenes/002").glob("c1_*"))
 p._clip, p.comfy_free, p._sub, p.judge, p.unload = real
 # 다시 만들기: 영상만이면 그 씬만 (뒤 씬은 자기 키프레임에서 시작). 키프레임을 다시 하면 그 키프레임을 고쳐 그린 뒤 씬과
 # 그 키프레임에서 끝나는 앞 씬 영상도

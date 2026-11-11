@@ -80,6 +80,9 @@ STYLE = ("3D animated movie style, soft rounded shapes, smooth detailed material
          "children's animation.")
 STYLE_ID = "3d"
 SEEDS = 3  # 씬당 후보 수
+# 씬당 영상 생성 시도 횟수 (시도마다 후보 SEEDS개). 다 쓰고도 통과한 후보가 없으면 움직임만 모자란 후보(구제), 그것도 없으면
+# 대체 화면(줌·서서히 바뀜)으로 간다. 예전에는 2 (미달이면 시드를 바꿔 한 번 더). 고칠 씬은 편집기 메모로
+CLIP_TRIES = 1
 # 한 컷에서 앞 씬의 마지막 프레임으로 이어 붙이는 최대 씬 수. 넘으면 새 키프레임으로 다시 시작해 변형이 쌓이지 않게 한다.
 # 3이었을 때 입·눈이 뭉개진 마지막 프레임을 다음 씬이 물려받아 얼굴이 점점 무섭게 바뀌어서 2로 줄였다. 그래도 쌓이면 1(씬마다 새 키프레임)
 SHOT_MAX = 2
@@ -2186,7 +2189,8 @@ def still_clip(keyframe, out, frames, end=None):
 
 def judge(proj, s):
     """수치 기준 통과 후보 중 상위 VLM_TOP개를 VLM에 보내 처음 통과한 것을 고른다.
-    모두 미달이면 시드를 바꿔 한 번 더, 그래도 미달이면 정지 이미지 + 줌으로 대체하고 기록한다."""
+    모두 미달이면 시도가 남았으면(CLIP_TRIES) 시드를 바꿔 다시 만들고, 다 썼으면 움직임만 모자란 후보 중 VLM을 통과한 것,
+    그것도 없으면 정지 이미지 + 줌으로 대체하고 기록한다."""
     d = scene_dir(proj, s["id"])
     qa = _load(d / "qa.json") or {"attempt": 0, "vlm": {}}
     scores = _load(d / "scores.json")
@@ -2212,11 +2216,12 @@ def judge(proj, s):
             pick(c)
             break
     else:
-        if qa["attempt"] == 0:
-            qa["attempt"] = 1
+        if qa["attempt"] + 1 < CLIP_TRIES:
+            qa["attempt"] += 1
             print(f"씬 {s['id'] + 1}: 후보 {SEEDS}개 모두 미달, 시드를 바꿔 다시 생성", flush=True)
             _save(d / "qa.json", qa)
             return
+        made = len(list(d.glob("c*_*.mp4")))
         # 움직임만 모자란 후보(다른 검수는 통과)가 있으면 정지 화면 줌보다 낫다: 움직임이 큰 순으로 VLM에 보낸다
         weak = [c for c in sorted(d.glob("c*_*.mp4")) if c.name in scores and c.name not in qa["vlm"]
                 and (detail(s) or scores[c.name].get("chars") or scores[c.name]["dino"] >= DINO_MIN)
@@ -2227,7 +2232,7 @@ def judge(proj, s):
             qa["vlm"][c.name] = vlm_check(proj, s, c)
             if qa["vlm"][c.name]["ok"]:
                 pick(c)
-                qa["fallback"] = (f"후보 {SEEDS * 2}개 모두 움직임이 기준보다 적어 그중 가장 움직이는 후보를 썼습니다 "
+                qa["fallback"] = (f"후보 {made}개 모두 움직임이 기준보다 적어 그중 가장 움직이는 후보를 썼습니다 "
                                   f"(변화량 {scores[c.name].get('motion')}). 편집 화면에서 메모로 다시 만들 수 있습니다.")
                 print(f"씬 {s['id'] + 1}: {qa['fallback']}", flush=True)
                 break
@@ -2235,7 +2240,7 @@ def judge(proj, s):
             end = end_image(proj, s)
             shutil.copy(end or start_image(proj, s), d / "last.png")  # 줌인·줌아웃은 시작 그림, 끝이 있으면 끝 그림으로 끝난다
             still_clip(start_image(proj, s), d / "clip.mp4", gen_frames(scene_frames(s)), end)
-            qa["fallback"] = (f"후보 {SEEDS * 2}개 모두 기준 미달 → "
+            qa["fallback"] = (f"후보 {made}개 모두 기준 미달 → "
                               + ("시작 키프레임에서 다음 씬 키프레임으로 서서히 바뀌는 화면으로 대체" if end
                                  else "시작 프레임 줌인·줌아웃으로 대체"))
             print(f"씬 {s['id'] + 1}: {qa['fallback']}", flush=True)
@@ -2350,6 +2355,8 @@ def clips(proj):
             for s in ready:
                 d = scene_dir(proj, s["id"])
                 attempt = (_load(d / "qa.json") or {"attempt": 0})["attempt"]
+                if attempt >= CLIP_TRIES:  # 시도를 다 쓴 씬(시도 횟수를 줄이기 전에 다시 만들기로 했던 씬): 더 만들지 않고 검수(구제·대체)로
+                    continue
                 drive = drive_video(proj, s["id"])
                 if drive and not (comfy_has("WanAnimate2ToVideo") and comfy_has("KidsytUnetLoaderGGUFType")):
                     print(f"씬 {s['id'] + 1}: ComfyUI에 Wan Animate 2 노드가 없어 뼈대 영상 없이 만듭니다 "
