@@ -76,6 +76,12 @@ def clear_history(proj):
     shutil.rmtree(proj / "edits" / "history", ignore_errors=True)
 
 
+def set_fx(proj, i, **kw):
+    """씬 i의 화면 글자·효과·전환 (pipeline.set_fx). 되돌릴 수 있게 남긴다."""
+    _snapshot(proj)
+    p.set_fx(proj, i, **kw)
+
+
 # ── 타임라인 ─────────────────────────────────────────────────────
 
 

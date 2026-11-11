@@ -92,9 +92,11 @@ def render(proj, project, running, editing):
     for line in notes:
         st.caption(line)
 
-    t_memo, t_copy, t_up, t_sub, t_back = st.tabs(["메모", "복사·붙여넣기", "내 영상", "자막", "원래대로"])
+    t_memo, t_fx, t_copy, t_up, t_sub, t_back = st.tabs(["메모", "화면 그래픽", "복사·붙여넣기", "내 영상", "자막", "원래대로"])
     with t_memo:
         _memo_form(proj, project, a, b, memo, dis)
+    with t_fx:
+        _fx_tab(proj, project, scenes[a:b + 1], dis)
     with t_copy:
         clip = st.session_state.get(f"ed_clip_{project}")
         if st.button("이 구간 복사", key=f"copy_{project}", width="stretch", disabled=dis):
@@ -194,6 +196,29 @@ def _memo_form(proj, project, a, b, memo, dis):
     st.caption("노래·말하기·웃기처럼 입을 움직이는 동작은 쓰지 마세요 (얼굴이 무섭게 바뀐다). 메모 구간은 새 컷이 됩니다.")
 
 
+def _fx_tab(proj, project, scenes, dis):
+    """고른 구간 씬마다 화면 글자·효과·들어올 때 전환 (기획 LLM이 제안한 값을 고친다). 씬 영상은 그대로, 재생성하면 합성만 다시 한다."""
+    fx = p.overlays
+    for s in scenes:
+        i, eff, trans = s["id"], s.get("effect", "none"), s.get("transition", "cut")
+        st.markdown(f"**씬 {i + 1}**" + (" · 새 컷" if p.is_shot(s) else ""))
+        k_t = f"fxt_{project}_{i}_{s.get('overlay_text', '')}"  # 저장된 값이 바뀌면(되돌리기 포함) 칸을 새로 만든다
+        st.text_input("화면 글자", s.get("overlay_text", ""), key=k_t, disabled=dis, placeholder="없음",
+                      on_change=lambda i=i, k=k_t: editor.set_fx(proj, i, text=st.session_state[k]))
+        c1, c2 = st.columns(2)
+        k_e = f"fxe_{project}_{i}_{eff}"
+        c1.selectbox("효과", list(fx.EFFECTS), index=list(fx.EFFECTS).index(eff), key=k_e, format_func=fx.EFFECTS.get,
+                     disabled=dis, on_change=lambda i=i, k=k_e: editor.set_fx(proj, i, effect=st.session_state[k]))
+        if p.is_shot(s) and i > 0:
+            k_r = f"fxr_{project}_{i}_{trans}"
+            c2.selectbox("들어올 때 전환", list(fx.TRANSITIONS), index=list(fx.TRANSITIONS).index(trans), key=k_r,
+                         format_func=fx.TRANSITIONS.get, disabled=dis,
+                         on_change=lambda i=i, k=k_r: editor.set_fx(proj, i, transition=st.session_state[k]))
+        else:
+            c2.caption("전환은 새 컷의 첫 씬에만 넣습니다.")
+    st.caption("화면 위쪽 큰 글자는 /로 나누면 차례로 바뀝니다 (예: 3/2/1/출발!). 바꾸면 영상은 그대로 두고 재생성 때 합성만 다시 합니다.")
+
+
 def _subtitle_tab(proj, project, m, t0, t1, dis):
     """고른 구간에 걸친 자막 줄의 시간을 0.05초 단위로 고친다 (타임라인 아래 자막 막대를 끌어도 된다)."""
     lines = [x for x in p.subtitle_lines(proj, m) if x["end"] > t0 and x["start"] < t1]
@@ -219,8 +244,8 @@ def calibration_panel(dis):
     sug = calibrate.suggestions()
     over = calibrate.overrides()
     with st.expander("검수 기준 자동 보정 (모든 프로젝트)" + (" · 보정값 적용 중" if over else "")):
-        st.caption("메모에 '캐릭터 깨짐'·'움직임 적음' 이유를 고르고 재생성한 씬은 '고친 씬', 최종 생성 때 남아 있는 씬과 직접 고른 "
-                   "키프레임은 '받아들인 씬'으로 기록됩니다. 둘을 가장 잘 가르는 값을 제안합니다. 적용하면 다음 실행부터 씁니다.")
+        st.caption("메모에 '캐릭터 깨짐'·'움직임 적음' 이유를 고르고 재생성한 씬은 '고친 씬', 최종 생성 때 남아 있는 씬은 "
+                   "'받아들인 씬'으로 기록됩니다. 둘을 가장 잘 가르는 값을 제안합니다. 적용하면 다음 실행부터 씁니다.")
         for r in sug:
             val = "-" if r["value"] is None else r["value"]
             st.markdown(f"**{r['label']}** (`{r['name']}`): 지금 {r['current']} → 제안 {val}  \n"

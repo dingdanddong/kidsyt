@@ -869,14 +869,22 @@ assert p.title_span(d) == p.TITLE_SEC[0]
 p._save(d / "align.json", {"lines": [{"start": 30.0}]})
 assert p.title_span(d) == p.TITLE_SEC[1]
 
-# 사람이 고치기: 그래픽·타이틀·로고를 바꾸면 영상은 그대로 두고 완성 영상만 지운다 (다시 합성). 새 컷이 아닌 씬의 전환은 바뀌지 않는다
+# 사람이 고치기 (편집기): 그래픽을 바꾸면 영상은 그대로, 미리보기·최종 영상도 지우지 않고 오래된 것으로 남는다 (재생성 때 합성만).
+# 새 컷이 아닌 씬의 전환은 바뀌지 않는다. 되돌리기로 돌릴 수 있다. 타이틀·로고는 완성 영상을 지운다
+import editor  # noqa: E402
+
 p._save(d / "manifest.json", {"scenes": fs})
 (d / "final.mp4").write_text("x")
-p.set_fx(d, 1, text="짠!/ ", effect="hearts", transition="iris")
+os.utime(d / "final.mp4", (0, 0))
+editor.set_fx(d, 1, text="짠!/ ", effect="hearts", transition="iris")
 got = p._load(d / "manifest.json")["scenes"][1]
-assert (got["overlay_text"], got["effect"], got["transition"]) == ("짠!", "hearts", "cut") and not (d / "final.mp4").exists()
-p.set_fx(d, 2, transition="flash", effect="boom")
+assert (got["overlay_text"], got["effect"], got["transition"]) == ("짠!", "hearts", "cut")
+assert (d / "final.mp4").exists() and not p.fresh(d, p.FINAL)
+editor.set_fx(d, 2, transition="flash", effect="boom")
 assert p._load(d / "manifest.json")["scenes"][2]["transition"] == "flash" and p._load(d / "manifest.json")["scenes"][2]["effect"] == "none"
+editor.undo(d)
+assert p._load(d / "manifest.json")["scenes"][2]["transition"] == "cloud" and p._load(d / "manifest.json")["scenes"][1]["effect"] == "hearts"
+editor.clear_history(d)
 buf = __import__("io").BytesIO()
 Image.new("RGB", (40, 20), "red").save(buf, "JPEG")
 (d / "final.mp4").write_text("x")

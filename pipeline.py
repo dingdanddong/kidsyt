@@ -2398,7 +2398,8 @@ def set_brand(proj, kind, data=None):
 
 
 def set_fx(proj, i, text=None, effect=None, transition=None):
-    """씬 i의 화면 글자·효과·전환을 사람이 고친다. 영상은 그대로, 완성 영상만 다시 합성한다."""
+    """씬 i의 화면 글자·효과·전환을 사람이 고친다 (편집기). 씬 영상은 그대로, 미리보기·최종 영상은 지우지 않고 manifest보다
+    오래된 것으로 남아(fresh가 아님) 재생성·최종 생성이 합성만 다시 한다."""
     m = _load(proj / "manifest.json")
     s = m["scenes"][i]
     if text is not None:
@@ -2408,7 +2409,6 @@ def set_fx(proj, i, text=None, effect=None, transition=None):
     if transition in overlays.TRANSITIONS:
         s["transition"] = transition if is_shot(s) and i > 0 else "cut"
     _save(proj / "manifest.json", m)
-    drop_videos(proj)
 
 
 def title_span(proj):
@@ -2755,8 +2755,8 @@ def run(proj, until=None):
             return
         step("영상 생성·검수", False, lambda: clips(proj))
         working(proj)
-        if until == "clips":  # 컷별 영상: 합성하지 않고 멈춘다. 씬마다 확인하고 프롬프트를 고쳐 다시 만든 뒤 전체 실행(합성만)
-            print("== 컷별 영상까지 완료. 씬마다 확인하고, 고칠 씬은 프롬프트를 고쳐 저장하세요. 다 되면 전체 실행(합성)", flush=True)
+        if until == "clips":  # 컷별 영상: 합성하지 않고 멈춘다. 씬마다 확인하고 영상 다시를 누른 뒤 전체 실행(합성만)
+            print("== 컷별 영상까지 완료. 씬마다 확인하고, 고칠 씬은 영상 다시를 누르세요. 다 되면 전체 실행(합성)", flush=True)
             return
         step("합성 (미리보기 720p)", fresh(proj, PREVIEW), lambda: compose(proj))
         print("== 완료. 편집 화면에서 확인·수정(메모·직접 편집 → 재생성)하고, 다 되면 최종 생성으로 내려받으세요.", flush=True)
