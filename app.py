@@ -36,10 +36,14 @@ try:
 except Exception:
     st.error("Ollama에 연결할 수 없습니다. Ollama 앱을 실행하세요.")
     st.stop()
-for m in (p.PLAN_MODEL, p.VLM_MODEL):
-    if m not in models:
-        st.error(f"Ollama 모델이 없습니다. `ollama pull {m}`로 받으세요.")
-        st.stop()
+if p.PLAN_MODEL not in models:
+    st.error(f"Ollama 모델이 없습니다. `ollama pull {p.PLAN_MODEL}`로 받으세요.")
+    st.stop()
+if p.VLM_MODEL not in models and p.VLM_FALLBACK not in models:
+    st.error(f"Ollama 검수 모델이 없습니다. `ollama pull {p.VLM_MODEL}`로 받으세요 (약 20GB).")
+    st.stop()
+if p.VLM_MODEL not in models:
+    st.info(f"검수는 지금 작은 모델({p.VLM_FALLBACK})로 합니다. `ollama pull {p.VLM_MODEL}`(약 20GB)로 받으면 더 정확해집니다.")
 try:
     httpx.get(f"{p.COMFY}/system_stats", timeout=2)
 except httpx.HTTPError:
@@ -434,7 +438,16 @@ if proj_chars:
                 characters_page.base_upload(f"upbase_{project}_{k}", partial(p.pick_base, proj, k, None), dis)
 
 has_brand = [n for k, n in (("title", "타이틀"), ("logo", "로고")) if p.brand(proj, k)]
-with st.expander("타이틀·채널 로고" + (f" ({', '.join(has_brand)})" if has_brand else "")):
+SFX_LEVELS = {"off": "끄기", "small": "작게", "normal": "보통", "big": "크게"}
+with st.expander("타이틀·채널 로고·효과음" + (f" ({', '.join(has_brand)})" if has_brand else "")):
+    cur_sfx = p.settings(proj).get("sfx", "normal")
+    new_sfx = st.segmented_control("효과음", list(SFX_LEVELS), format_func=SFX_LEVELS.get, default=cur_sfx,
+                                   key=f"sfx_{project}", disabled=running or editing,
+                                   help="화면 글자·효과·전환·타이틀이 나올 때 '뿅'·'반짝'·'슝' 소리를 노래 밑에 깝니다. "
+                                        "assets/sfx/<이름>.wav를 넣으면 그 소리를 씁니다 (README). 바꾸면 재생성(합성만)")
+    if new_sfx and new_sfx != cur_sfx:
+        p.set_setting(proj, "sfx", new_sfx)
+        st.rerun()
     st.caption("타이틀: 영상 처음, 첫 가사 자막 전까지(2.5~6초) 얹는 그림. 투명 배경 PNG(글자 로고)는 위쪽 가운데에 튀어나오고, "
                "꽉 찬 그림은 화면 전체를 덮는다. 로고: 영상 내내 왼쪽 위에 작게. 넣거나 바꾸면 완성 영상만 다시 합성한다 (전체 실행).")
     for col, kind, label in zip(st.columns(2), ("title", "logo"), ("타이틀", "채널 로고")):

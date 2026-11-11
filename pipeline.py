@@ -59,12 +59,17 @@ QWEN_REFS = 3  # Qwen 편집 모델이 한 번에 받는 참조 이미지 수 (T
 COMFY = "http://127.0.0.1:8188"
 COMFY_TIMEOUT_SEC = 3600  # 작업 하나가 이보다 오래 걸리면 멈춘 것으로 본다
 PLAN_MODEL = "qwen3:14b"
-# 생각 모드가 없는 판. 기본 qwen3-vl:8b는 think=False를 줘도 생각을 수천 자 써서, 답이 비어 실행이 멈추거나 한 번에 20분 넘게 걸렸다
-VLM_MODEL = "qwen3-vl:8b-instruct"
+# 생각 모드가 없는 판. 기본 qwen3-vl:8b는 think=False를 줘도 생각을 수천 자 써서, 답이 비어 실행이 멈추거나 한 번에 20분 넘게 걸렸다.
+# 검수는 30B-A3B(전문가 혼합, 한 번에 3B만 계산해 8B와 속도가 비슷하다, 4비트 약 20GB)를 쓴다. 8B는 눈코입송 실측에서 6개 중 4개만
+# 맞혔다 (소품 바뀜·글자를 놓침). 큰 모델을 아직 받지 않았으면 8B로 한다 (vlm_model). 검수 때는 ComfyUI를 내려서 메모리가 남는다
+VLM_MODEL = "qwen3-vl:30b-a3b-instruct"
+VLM_FALLBACK = "qwen3-vl:8b-instruct"
 LLM_KEEP_ALIVE = "30s"  # 실행이 강제로 끊겨 unload를 못 해도 Ollama가 이 시간 뒤에 모델을 내린다
 DINO_MODEL = "facebook/dinov2-base"
 
-W, H = 1024, 576  # 생성 해상도: 16:9, 32의 배수. Wan 2.2 5B 기본은 1280×704인데, 생성 시간을 줄이려고 낮췄다
+# 생성 해상도: Wan 2.2 5B 기본 1280×704 (32의 배수라 720이 아니라 704). 1024×576에서 올렸다: 1080p로 키울 때 덜 흐리다.
+# 화면비가 16:9보다 조금 넓어(1.82) 합성 때 1080p를 채우고 양옆을 조금(약 2%) 자른다
+W, H = 1280, 704
 OUT_W, OUT_H = 1920, 1080  # 최종 영상
 FPS = 24
 FRAME_STEP = 4  # 영상 모델의 프레임 수 규칙: Wan 4n+1 (LTX로 바꾸면 8n+1)
@@ -84,7 +89,7 @@ LOCATION_REF = True  # 같은 장소가 앞 컷에 나왔으면 그 키프레임
 # 뭉개진 프레임을 물려받아 컷 안에서 변형이 쌓였다. 끝을 고정하면 움직임이 그 사이를 채우게 돼 관절이 꺾이는 일도 줄 것으로 본다
 # (Wan 2.2 5B는 끝 프레임 조건으로 학습되지 않아 효과는 샘플 곡으로 확인한다). False면 예전처럼 마지막 프레임에서 잇는다
 ANCHORS = True
-CLIP_SEC = 85  # 클립 하나 생성 시간 실측 (M5 Max, FastWan 4스텝, 1024×576). 화면의 예상 시간 안내용
+CLIP_SEC = 170  # 클립 하나 생성 시간 (M5 Max, FastWan 4스텝). 1024×576 실측 85초 → 1280×704(+참조 패널)는 토큰이 약 1.5배라 약 2배로 어림
 # 키프레임 영역 분할: 캐릭터가 둘 이상인 컷은 화면을 캐릭터마다 세로 띠로 나눠, 띠마다 그 캐릭터의 프롬프트·참조·LoRA만 보게 한다
 # (두 캐릭터가 한 몸으로 섞이는 것을 막는다). 배경은 화면 전체에 약하게(KF_GLOBAL_W) 깐다. 띠 경계는 KF_REGION_FEATHER px씩 섞는다
 REGIONS = True
@@ -118,6 +123,24 @@ FLICKER_MAX = 4.0  # 프레임 간 변화량 최대치 / 중앙값 이하 (깜�
 # 후보로 미달. 원본과 닮은 순으로 고르면 안 움직인 후보가 뽑혀(안 움직일수록 원본과 닮다) 4초 내내 가만히 있는 씬이 생겼다.
 # 합성 시험(단색 캐릭터): 정지 0, 숨쉬듯 들썩 1.3, 걷기 4.9, 좌우 흔들기 6.5, 깡충 7.6. 값은 임시라 실측 후 조정
 MOTION_MIN = 2.0
+# 화면의 '검수 기준 자동 보정'이 적용한 기준값 (calibrate.py). 있으면 위 값 대신 쓴다 (다음 실행부터)
+THRESHOLDS = ROOT / "thresholds.json"
+TUNABLE = ("MOTION_MIN", "CHAR_SIM_MIN", "DINO_MIN", "CUT_CHAR_SIM_MIN", "KF_SIM_MIN")
+DEFAULTS = {k: globals()[k] for k in TUNABLE}  # 보정 전 기본값 (화면 표시·기본값으로 되돌리기)
+
+
+def load_thresholds(path=None):
+    """보정한 기준값을 이 모듈 값에 얹는다 (가져올 때 한 번, 실행은 프로세스마다 새로 가져온다). → 바꾼 값"""
+    try:
+        got = {k: float(v) for k, v in json.loads(Path(path or THRESHOLDS).read_text()).items() if k in TUNABLE}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+    globals().update(got)
+    return got
+
+
+load_thresholds()
+CALIB_LOG = ROOT / "calibration.jsonl"  # 보정 기록: 사람이 고친 씬(나쁨)·받아들인 씬(좋음)의 검수 점수
 VLM_TOP = 2  # 수치 통과 후보 중 VLM에 보낼 개수
 VLM_FRAMES = 6  # 클립에서 VLM에 보여 줄 프레임 수 (같은 간격, 첫·마지막 포함)
 VLM_TRIES = 3  # VLM 답이 비거나 형식이 틀리면 다시 묻는 횟수. 끝내 못 읽으면 미달로 본다
@@ -272,8 +295,31 @@ def karaoke(line, shown):
     return out
 
 
+def subtitle_lines(proj, m=None):
+    """자막 줄 [{"k", "text", "start", "end", "edited"}]: 가사 정렬 시간에 편집기에서 고친 시간(manifest의 lyric_times)을 얹는다."""
+    lines = (_load(proj / "align.json") or {}).get("lines", [])
+    fix = ((m if m is not None else _load(proj / "manifest.json")) or {}).get("lyric_times", {})
+    out = []
+    for k, line in enumerate(lines):
+        st, en = fix.get(str(k), (line["start"], line["end"]))
+        out.append({"k": k, "text": line["text"], "start": st, "end": en, "edited": str(k) in fix})
+    return out
+
+
+def _retime(line, start, end):
+    """줄 시간을 바꾸면 글자 시간(노래방 효과용)도 같은 비율로 옮긴다."""
+    if (start, end) == (line["start"], line["end"]):
+        return line
+    span = (line["end"] - line["start"]) or 1e-6
+    f = lambda t: start + (t - line["start"]) * (end - start) / span  # noqa: E731
+    chars = [{**c, "start": f(c["start"]), "end": f(c["end"])} if "start" in c else c for c in line.get("chars", [])]
+    return {**line, "start": start, "end": end, "chars": chars}
+
+
 def write_ass(proj):
-    lines = _load(proj / "align.json")["lines"]
+    """자막 파일. 편집기에서 고친 줄 시간이 있으면 그 시간으로."""
+    fixed = {x["k"]: x for x in subtitle_lines(proj)}
+    lines = [_retime(line, fixed[k]["start"], fixed[k]["end"]) for k, line in enumerate(_load(proj / "align.json")["lines"])]
     events, hidden = [], 0.0
     for i, line in enumerate(lines):
         nxt = lines[i + 1]["start"] if i + 1 < len(lines) else math.inf
@@ -372,7 +418,7 @@ def music_text(s):
 
 
 def needs_music(m):
-    return any((s.get("music") or {}).get("span") != [s["start"], s["end"]] for s in m["scenes"])
+    return "beats" not in m or any((s.get("music") or {}).get("span") != [s["start"], s["end"]] for s in m["scenes"])
 
 
 def analyze_music(proj):
@@ -387,6 +433,7 @@ def analyze_music(proj):
     info = music_info(m["scenes"], beats, librosa.times_like(rms, sr=sr), rms, np.atleast_1d(tempo)[0], lines)
     for s, mu in zip(m["scenes"], info):
         s["music"] = mu
+    m["beats"] = [round(float(b), 3) for b in beats]  # 편집 화면 타임라인의 박자 눈금·박자에 붙이기
     _save(proj / "manifest.json", m)
     print(f"노래: {info[0]['bpm'] if info else '-'} BPM, 신남 {sum(x['energy'] == '신남' for x in info)}씬, "
           f"후렴 {sum(bool(x['refrain']) for x in info)}씬", flush=True)
@@ -1081,6 +1128,20 @@ def _plan_fx(m, scenario):
         s.update(fx)
 
 
+_vlm_cache = []
+
+
+def vlm_model():
+    """검수에 쓸 VLM: 큰 모델(VLM_MODEL)을 받아 두었으면 그것, 아니면 8B(VLM_FALLBACK). Ollama에 물어 한 번만 정한다."""
+    if not _vlm_cache:
+        try:
+            have = {m.model for m in ollama.list().models}
+        except Exception:
+            have = set()
+        _vlm_cache.append(VLM_MODEL if VLM_MODEL in have or VLM_FALLBACK not in have else VLM_FALLBACK)
+    return _vlm_cache[0]
+
+
 @contextmanager
 def llm(model):
     """LLM을 쓰는 구간. 정상 종료든 에러든 중지(SIGTERM)든 빠져나가면 반드시 모델을 내린다."""
@@ -1757,7 +1818,7 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
             if (detail(s) or scores[c.name] >= KF_SIM_MIN) and not problems.get(c.name) and count.get(m, 0) < VLM_TOP:
                 count[m] = count.get(m, 0) + 1
                 top.append(c)
-        with llm(VLM_MODEL):
+        with llm(vlm_model()):
             for c in top:
                 qa["vlm"][c.name] = vlm_keyframe(proj, s, c)
                 if qa["vlm"][c.name]["ok"]:
@@ -1915,8 +1976,10 @@ def score(proj):
                 found = _start_chars(proj, s, who, checker)
                 small = _frames(c, W // 2, H // 2)
                 pick = [small[i] for i in np.linspace(0, len(small) - 1, SAM_FRAMES).astype(int)]
-                scores[c.name].update(checker.track(pick, char_refs(proj, who), found, scale=0.5, sim_min=CHAR_SIM_MIN))
-            mo = motion_amount(frames, motion_box(proj, s, frames.shape[2] / W))
+                # 캐릭터 자리는 시작 그림 좌표다. 해상도를 올리기 전에 만든 시작 그림(1024×576)이면 배율이 다르다
+                scores[c.name].update(checker.track(pick, char_refs(proj, who), found, scale=(W // 2) / start_size(proj, s)[0],
+                                                    sim_min=CHAR_SIM_MIN))
+            mo = motion_amount(frames, motion_box(proj, s, frames.shape[2] / start_size(proj, s)[0]))
             scores[c.name]["motion"] = mo
             if mo < MOTION_MIN:
                 scores[c.name].setdefault("problems", []).append(f"{MOTION_LOW} (변화량 {mo} < {MOTION_MIN})")
@@ -1942,6 +2005,15 @@ def motion_amount(frames, box=None, step=FPS // 4):
     gy, gx = np.gradient(a, axis=(1, 2))
     px = np.abs(b - a).sum((1, 2)) / (np.hypot(gx, gy).sum((1, 2)) + 1e-6)
     return round(float(np.median(px) / g.shape[2] * 100 * FPS / step), 2)
+
+
+def start_size(proj, s):
+    """씬 시작 그림의 크기 (캐릭터 자리 chars.json이 이 좌표다). 없으면 생성 해상도."""
+    f = start_image(proj, s)
+    if f.exists():
+        with Image.open(f) as im:
+            return im.size
+    return W, H
 
 
 def motion_box(proj, s, scale):
@@ -1977,7 +2049,8 @@ def scene_motion(proj, s):
             frames = _frames(clip)
         except (subprocess.CalledProcessError, ValueError):  # 읽지 못하는 영상: 표시하지 않는다
             return None
-        cache = {"mtime": clip.stat().st_mtime, "motion": motion_amount(frames, motion_box(proj, s, frames.shape[2] / W))}
+        cache = {"mtime": clip.stat().st_mtime,
+                 "motion": motion_amount(frames, motion_box(proj, s, frames.shape[2] / start_size(proj, s)[0]))}
         _save(d / "motion.json", cache)
     return cache["motion"]
 
@@ -2009,6 +2082,8 @@ VLM_PROMPT = f"""첫 번째 이미지는 캐릭터 원본이고(여러 명이면
 - 원본에 있는 옷·소품이 사라지거나 다른 것으로 바뀜 (예: 목도리가 조끼로, 들고 있던 물건이 다른 모양으로), 원본에 없는 옷·소품이 생김
 - 몸 비율·색·무늬가 원본과 달라짐, 원본과 다른 캐릭터로 바뀜
 - 원본에 없는 인물·동물이 나옴, 화면에 글자·말풍선이 있음
+- 아이가 무서워할 모습: 이빨·혀가 드러나게 입을 크게 벌림, 찡그리거나 화난 험한 얼굴, 눈이 이상하게 크거나 비어 보임·핏발,
+  몸이 비틀리거나 뒤틀림
 - original: 원본 캐릭터의 옷·소품·특징 목록 (원본 이미지만 보고)
 - reason: 판정 이유 한국어 한 줄 (달라진 것이 있으면 무엇이 어떻게 바뀌었는지)
 - ok: 미달 항목이 하나도 없으면 true"""
@@ -2024,7 +2099,8 @@ KF_VLM_PROMPT = """첫 번째 이미지는 캐릭터 원본이고(여러 명이�
 장면 속 캐릭터가 깨졌는지 판정하라.
 먼저 원본 이미지만 보고 캐릭터의 옷·소품·특징을 색까지 빠짐없이 적은 뒤, 장면 속 캐릭터와 하나하나 비교한다.
 깨짐: 얼굴이나 몸이 녹거나 뭉개짐, 눈·팔다리 개수 이상, 원본과 다른 캐릭터로 바뀜, 원본에 있는 부위나 옷·소품이 사라짐,
-두 캐릭터가 섞이거나 합쳐짐, 같은 캐릭터가 두 번 나옴, 원본에 없는 캐릭터가 더 있음, 화면에 글자·말풍선이 있음.
+두 캐릭터가 섞이거나 합쳐짐, 같은 캐릭터가 두 번 나옴, 원본에 없는 캐릭터가 더 있음, 화면에 글자·말풍선이 있음,
+아이가 무서워할 모습 (이빨·혀가 드러나게 입을 크게 벌림, 찡그리거나 화난 험한 얼굴, 눈이 이상하게 크거나 비어 보임, 몸이 뒤틀림).
 - original: 원본 캐릭터의 옷·소품·특징 목록 (원본 이미지만 보고)
 - reason: 판정 이유 한국어 한 줄
 - ok: 깨지지 않았으면 true"""
@@ -2034,7 +2110,8 @@ KF_VLM_PROMPT = """첫 번째 이미지는 캐릭터 원본이고(여러 명이�
 DETAIL_RULE = """이 장면은 캐릭터 몸의 한 부분(이빨·발톱·등판·꼬리 등)을 화면 가득 크게 보여 주는 클로즈업이다.
 몸 전체가 안 보이고 일부만 크게 보이는 것은 정상이니 깨짐으로 보지 않는다. 보이는 부위가 원본의 같은 부위와 색·무늬·모양이 맞는지 본다.
 깨짐: 보이는 부위의 색·무늬가 원본과 다름, 녹거나 뭉개짐, 원본에 없는 부위(사람 손 등)가 생김, 다른 캐릭터·동물이 나옴,
-화면에 글자·말풍선이 있음."""
+화면에 글자·말풍선이 있음, 아이가 무서워할 모습 (험하게 노려보는 눈, 피, 뒤틀린 모양. 보여 주려는 부위가 이빨이면 이빨이
+보이는 것은 정상이고, 침·혀가 드러나 사납게 보이면 깨짐)."""
 KF_VLM_DETAIL = """첫 번째 이미지는 캐릭터 원본이고, 두 번째 이미지는 그 캐릭터가 나오는 어린이 애니메이션 장면이다.
 장면 속 캐릭터가 깨졌는지 판정하라.
 """ + DETAIL_RULE + """
@@ -2066,7 +2143,7 @@ def _vlm(prompt, images):
     끝내 못 읽으면 미달로 본다. 판정 하나 때문에 밤새 돌던 실행이 멈추지 않게 한다."""
     for t in range(VLM_TRIES):
         resp = ollama.chat(
-            model=VLM_MODEL,
+            model=vlm_model(),
             messages=[{"role": "user", "content": prompt, "images": images}],
             format=VLM_SCHEMA,
             options={"temperature": 0 if t == 0 else 0.5, "num_predict": 512},  # 길게 늘어지는 답을 끊는다
@@ -2285,7 +2362,7 @@ def clips(proj):
         finally:
             comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
         _sub("score", proj)
-        with llm(VLM_MODEL):
+        with llm(vlm_model()):
             for s in ready:
                 working(proj, s["id"], "검수 중")
                 judge(proj, s)
@@ -2345,7 +2422,8 @@ def fx_area(proj, s, size=(OUT_W, OUT_H)):
     ow, oh = size
     boxes = list(((_load(scene_dir(proj, s["id"]) / "chars.json") or {}).get("boxes") or {}).values())
     if boxes:
-        sx, sy = ow / W, oh / H
+        iw, ih = start_size(proj, s)
+        sx, sy = ow / iw, oh / ih
         return [round(min(b[0] for b in boxes) * sx), round(min(b[1] for b in boxes) * sy),
                 round(max(b[2] for b in boxes) * sx), round(max(b[3] for b in boxes) * sy)]
     if s.get("positions"):
@@ -2377,8 +2455,121 @@ def _fx_file(fx_dir, name, spec, make):
 
 
 # 재생성(편집 화면 미리보기)은 휴대폰에서도 빨리 받아 보게 720p, 최종 생성은 1080p 고화질
-PREVIEW = {"size": (1280, 720), "bitrate": "4M", "file": "preview.mp4"}
-FINAL = {"size": (OUT_W, OUT_H), "bitrate": "12M", "file": "final.mp4"}
+PREVIEW = {"size": (1280, 720), "bitrate": "4M", "file": "preview.mp4", "audio": "192k"}
+# 최종: Mac 하드웨어 인코더(고정 비트레이트)보다 x264 slow·CRF 16이 같은 크기에서 훨씬 깨끗하다 (유튜브가 다시 압축해도 차이가 남는다).
+# x264가 없는 ffmpeg면 하드웨어 인코더를 높은 비트레이트로
+FINAL = {"size": (OUT_W, OUT_H), "bitrate": "30M", "file": "final.mp4", "audio": "320k",
+         "x264": ["-preset", "slow", "-crf", "16", "-profile:v", "high"]}
+LOUD = "I=-14:TP=-1.5:LRA=11"  # 유튜브 기준 음량 (EBU R128 loudnorm, 2패스)
+# 같은 배경 컷끼리 색·밝기 맞추기: 그 배경 컷들의 가운뎃값 쪽으로 STRENGTH만큼 (의도한 차이까지 지우지 않게 범위를 묶는다)
+COLOR_STRENGTH = 0.7
+COLOR_GAIN = (0.85, 1.15)
+COLOR_SHIFT = 12  # 0~255 밝기에서 채널마다 최대 이동
+SFX_FOLLOW = (-12.0, 6.0)  # 효과음 크기를 노래 음량에 따라 옮기는 범위 (dB)
+
+
+def _has_encoder(name, _cache={}):
+    if name not in _cache:
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+        _cache[name] = f" {name} " in out
+    return _cache[name]
+
+
+def clip_color(proj, s):
+    """씬 확정 영상의 색 통계 [R·G·B 평균, R·G·B 표준편차] (작게 줄인 8프레임). 영상이 바뀌지 않으면 color.json의 값을 쓴다."""
+    d = scene_dir(proj, s["id"])
+    clip = d / "clip.mp4"
+    if not clip.exists():
+        return None
+    cache = _load(d / "color.json") or {}
+    if cache.get("mtime") != clip.stat().st_mtime:
+        try:
+            frames = _frames(clip, 128, 72)
+        except (subprocess.CalledProcessError, ValueError):
+            return None
+        px = frames[np.linspace(0, len(frames) - 1, 8).astype(int)].reshape(-1, 3).astype(np.float32)
+        cache = {"mtime": clip.stat().st_mtime, "stats": [*px.mean(0).round(2).tolist(), *px.std(0).round(2).tolist()]}
+        _save(d / "color.json", cache)
+    return cache["stats"]
+
+
+def color_fixes(proj, scenes):
+    """같은 배경 문장의 씬끼리 색·밝기를 맞추는 채널별 (곱, 더하기) {씬 번호: [(g, o)×3]}. 컷이 바뀔 때 같은 장소인데 색감이
+    튀는 것을 줄인다. 그 배경 씬들 통계의 가운뎃값 쪽으로 COLOR_STRENGTH만큼만, 곱은 COLOR_GAIN, 이동은 COLOR_SHIFT 안으로.
+    바꿔 넣은 영상, 배경 문장이 없는 씬, 그 배경에 혼자인 씬은 그대로 둔다."""
+    groups = {}
+    for s in scenes:
+        if s.get("source") or not s.get("background") or not (st := clip_color(proj, s)):
+            continue
+        groups.setdefault(s["background"], []).append((s["id"], np.asarray(st)))
+    out = {}
+    for items in groups.values():
+        if len(items) < 2:
+            continue
+        med = np.median([st for _, st in items], axis=0)
+        for i, st in items:
+            ms, ss, mt, stt = st[:3], np.maximum(st[3:], 1.0), med[:3], med[3:]
+            gain = 1 + (np.clip(stt / ss, *COLOR_GAIN) - 1) * COLOR_STRENGTH
+            target = ms + np.clip((mt - ms) * COLOR_STRENGTH, -COLOR_SHIFT, COLOR_SHIFT)
+            offset = target - gain * ms
+            if np.all(np.abs(gain - 1) < 0.01) and np.all(np.abs(target - ms) < 1):
+                continue
+            out[i] = [(round(float(g), 4), round(float(o), 2)) for g, o in zip(gain, offset)]
+    return out
+
+
+def _lut(fix):
+    return "lutrgb=" + ":".join(f"{c}='clip(val*{g}+{o},0,255)'" for c, (g, o) in zip("rgb", fix)) + ","
+
+
+def sfx_track(proj, scenes, specs, title, fx_dir):
+    """효과음 트랙 (fx/<높이>p/sfx_<해시>.wav) 또는 None (끈 프로젝트·그래픽이 없음)."""
+    import sfx
+
+    gain = sfx.LEVELS.get(settings(proj).get("sfx", "normal"))
+    if gain is None:
+        return None
+    timed = [(s["start"], overlays.timing(spec)) for s, spec in zip(scenes, specs) if spec]
+    evts = sfx.events(timed, title=bool(title))
+    if not evts:
+        return None
+    # 크기는 노래 대비: 노래가 기준 음량(-14 LUFS)보다 크거나 작으면 효과음도 그만큼 (마지막 음량 맞추기에서 함께 움직인다)
+    got = measure_loudness(proj, ["-i", song(proj).name], "[0:a]anull")
+    try:
+        lufs = float(got["input_i"]) if got else math.nan  # 무음이면 -inf → 가장 작게
+    except ValueError:
+        lufs = math.nan
+    if not math.isnan(lufs):
+        gain += float(np.clip(lufs + 14, *SFX_FOLLOW))
+    dur = scenes[-1]["end"]
+    key = hashlib.sha1(json.dumps([evts, dur, gain]).encode() + Path(sfx.__file__).read_bytes()).hexdigest()[:12]
+    out = fx_dir / f"sfx_{key}.wav"
+    if not out.exists():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        sfx.render(evts, dur, out, gain)
+    return out
+
+
+def measure_loudness(proj, audio_inputs, chain):
+    """음량 맞추기 1패스: 섞은 소리의 음량을 잰다 (loudnorm 측정값). 못 재면 None (그러면 1패스로 맞춘다)."""
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", *audio_inputs, "-filter_complex",
+                        f"{chain},loudnorm={LOUD}:print_format=json[a]", "-map", "[a]", "-f", "null", "-"],
+                       capture_output=True, text=True, cwd=proj)
+    m = re.findall(r"\{[^{}]*\}", r.stderr)
+    try:
+        got = json.loads(m[-1]) if m else None
+    except ValueError:
+        return None
+    return got if got and all(k in got for k in ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")) else None
+
+
+def _audio(song_i, sfx_i):
+    """노래(+효과음) 섞기: 스테레오로 맞추고, 효과음은 노래 밑에 그대로 더한다 (amix가 소리를 줄이지 않게 normalize=0)."""
+    st = f"[{song_i}:a]aformat=channel_layouts=stereo"
+    return f"{st}[song];[song][{sfx_i}:a]amix=inputs=2:normalize=0:duration=first" if sfx_i is not None else st
+
+
+
 
 
 def fresh(proj, q):
@@ -2415,6 +2606,7 @@ def compose(proj, quality=None):
     title, logo = brand(proj, "title"), brand(proj, "logo")
     title_end = title_span(proj) if title else 0.0
     used, inputs, parts = set(), [], []
+    fixes = color_fixes(proj, scenes)
     for i, s in enumerate(scenes):
         path, offset = clip_source(proj, s)
         inputs += (["-ss", f"{offset:.3f}"] if offset > 0 else []) + ["-i", path]
@@ -2422,12 +2614,18 @@ def compose(proj, quality=None):
         # 모델이 프레임을 덜 만들었거나 바꿔 넣은 영상이 짧으면 마지막 프레임을 늘려서라도 길이를 맞춘다
         # 색 공간: 클립마다 붙은 표시(없으면 BT.601)대로 읽어 RGB로 바꾸고, 마지막에 HD 표준 BT.709로 바꿔 결과에도 BT.709라고 적는다.
         # 표시 없이 BT.601 값을 그대로 HD로 내보내면 플레이어가 BT.709로 읽어 빨강·초록이 틀어진다
-        parts.append(f"[{i}:v]fps={FPS},tpad=stop_mode=clone:stop={n},trim=end_frame={n},setpts=PTS-STARTPTS,"
-                     f"scale={ow}:{oh}:force_original_aspect_ratio=decrease:flags=lanczos:in_color_matrix=auto:in_range=auto,"
-                     f"format=gbrp,pad={ow}:{oh}:(ow-iw)/2:(oh-ih)/2:black,setsar=1[b{i}]")
+        # 만든 영상(1280×704, 16:9보다 조금 넓다)은 화면을 채우고 양옆을 조금 자른다. 올린 영상은 잘리지 않게 검은 여백을 붙인다
+        fit = (f"scale={ow}:{oh}:force_original_aspect_ratio=decrease:flags=lanczos:in_color_matrix=auto:in_range=auto,"
+               f"format=gbrp,{_lut(fixes[i]) if i in fixes else ''}pad={ow}:{oh}:(ow-iw)/2:(oh-ih)/2:black"
+               if "file" in (s.get("source") or {}) else
+               f"scale={ow}:{oh}:force_original_aspect_ratio=increase:flags=lanczos:in_color_matrix=auto:in_range=auto,"
+               f"crop={ow}:{oh},format=gbrp,{_lut(fixes[i]) if i in fixes else ''}null")
+        parts.append(f"[{i}:v]fps={FPS},tpad=stop_mode=clone:stop={n},trim=end_frame={n},setpts=PTS-STARTPTS,{fit},setsar=1[b{i}]")
     k = len(scenes)
+    specs = []
     for i, s in enumerate(scenes):
-        if spec := fx_spec(proj, s, scenes, title_end, (ow, oh)):
+        specs.append(spec := fx_spec(proj, s, scenes, title_end, (ow, oh)))
+        if spec:
             f = _fx_file(fx_dir, f"{i:03d}", spec, lambda: overlays.SceneLayer(spec))
             used.add(f.name)
             inputs += ["-i", str(f.relative_to(proj))]
@@ -2456,16 +2654,27 @@ def compose(proj, quality=None):
         margin = round(LOGO_MARGIN * oh / OUT_H)
         chain += f"[c1];[c1][{k}:v]overlay=x={margin}:y={margin}:format=gbrp"
         k += 1
+    track = sfx_track(proj, scenes, specs, title, fx_dir)  # 효과음 (그래픽에 맞춘 시각)
+    if track:
+        used.add(track.name)
     for f in fx_dir.glob("*") if fx_dir.exists() else []:
-        if f.name not in used:  # 내용이 바뀌어 안 쓰는 예전 그래픽 (다른 화질의 그래픽은 그대로)
+        if f.name not in used:  # 내용이 바뀌어 안 쓰는 예전 그래픽·효과음 (다른 화질의 것은 그대로)
             f.unlink()
     fonts = os.path.relpath(FONTS, proj)
+    # 소리: 노래 + 효과음 → 유튜브 기준 음량(-14 LUFS)으로 2패스 맞추기 (먼저 재고, 그 값으로 한 번에 고르게)
+    audio_in = ["-i", song(proj).name] + (["-i", str(track.relative_to(proj))] if track else [])
+    got = measure_loudness(proj, audio_in, _audio(0, 1 if track else None))
+    norm = (f"loudnorm={LOUD}:measured_I={got['input_i']}:measured_TP={got['input_tp']}:measured_LRA={got['input_lra']}:"
+            f"measured_thresh={got['input_thresh']}:offset={got['target_offset']}:linear=true" if got else f"loudnorm={LOUD}")
+    audio = f"{_audio(k, k + 1 if track else None)},{norm},aresample=48000[aout]"
     graph = (";".join(parts) + f";{chain},ass=lyrics.ass:fontsdir={fonts},"
-             f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[out]")
+             f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[out];{audio}")
+    video = (["-c:v", "libx264", *q["x264"]] if q.get("x264") and _has_encoder("libx264")
+             else ["-c:v", "h264_videotoolbox", "-b:v", q["bitrate"]])
     tmp = q["file"].replace(".mp4", ".tmp.mp4")
-    _ffmpeg(*inputs, "-i", song(proj).name, "-filter_complex", graph, "-map", "[out]", "-map", f"{k}:a",
-            "-c:v", "h264_videotoolbox", "-b:v", q["bitrate"], "-pix_fmt", "yuv420p", "-colorspace", "bt709",
-            "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:a", "aac", "-b:a", "192k",
+    _ffmpeg(*inputs, *audio_in, "-filter_complex", graph, "-map", "[out]", "-map", "[aout]",
+            *video, "-pix_fmt", "yuv420p", "-colorspace", "bt709",
+            "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:a", "aac", "-b:a", q["audio"],
             "-movflags", "+faststart", "-shortest", tmp, cwd=proj)
     (proj / tmp).rename(proj / q["file"])
 
@@ -2595,9 +2804,37 @@ def kf_models(proj):
     return [m for m in settings(proj).get("keyframe_models", ["klein"]) if m in KF_WORKFLOWS] or ["klein"]
 
 
+def set_setting(proj, key, value):
+    """프로젝트 설정 하나를 바꾼다 (효과음 크기 등). 합성에 쓰는 값이면 미리보기·최종 영상을 다시 합성해야 한다."""
+    _save(proj / "settings.json", {**settings(proj), key: value})
+    if (proj / "manifest.json").exists():
+        (proj / "manifest.json").touch()  # 미리보기·최종이 지금 설정을 담지 않은 것으로 보이게 (fresh)
+
+
 def set_kf_models(proj, models):
     """키프레임 모델을 바꾼다. 이미 있는 키프레임은 그대로 두고, 새로 만드는 컷부터 쓴다 (모두 바꾸려면 reset_keyframes)."""
     _save(proj / "settings.json", {**settings(proj), "keyframe_models": [m for m in models if m in KF_WORKFLOWS]})
+
+
+def scene_metrics(proj, s):
+    """씬의 확정 영상·키프레임 검수 점수 (보정 기록용). 확정 영상이 없거나 정지 화면으로 대체한 씬은 None."""
+    d = scene_dir(proj, s["id"])
+    sel = (_load(d / "qa.json") or {}).get("selected")
+    if not sel or not (d / "clip.mp4").exists():
+        return None
+    sc = (_load(d / "scores.json") or {}).get(sel) or {}
+    ks = (_load(d / "kf_scores.json") or {}).get((_load(d / "kf_qa.json") or {}).get("selected"))
+    chars = sc.get("chars") or {}
+    return {"motion": sc.get("motion"), "dino": sc.get("dino"), "char_min": min(chars.values()) if chars else None,
+            "kf_sim": ks if isinstance(ks, (int, float)) else None, "clip": sel, "mtime": (d / "clip.mp4").stat().st_mtime}
+
+
+def log_samples(rows):
+    """보정 기록에 덧붙인다 (프로젝트를 지워도 남는다). rows: [{"label": "good"|"bad", ...점수}]"""
+    if rows:
+        with open(CALIB_LOG, "a") as f:
+            for r in rows:
+                f.write(json.dumps({**r, "time": time.strftime("%Y-%m-%d %H:%M")}, ensure_ascii=False) + "\n")
 
 
 def pick_keyframe(proj, i, name):
@@ -2605,6 +2842,8 @@ def pick_keyframe(proj, i, name):
     d = scene_dir(proj, i)
     shutil.copy(d / name, d / "keyframe.part.png")
     (d / "keyframe.part.png").rename(d / "keyframe.png")
+    if isinstance(sc := (_load(d / "kf_scores.json") or {}).get(name), (int, float)):  # 사람이 고른 키프레임: 좋음
+        log_samples([{"label": "good", "kind": "keyframe", "project": proj.name, "scene": i, "kf_sim": sc, "clip": name}])
     qa = _load(d / "kf_qa.json") or {}
     qa.pop("fallback", None)
     _save(d / "kf_qa.json", {**qa, "selected": name, "manual": True})

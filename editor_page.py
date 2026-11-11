@@ -7,6 +7,7 @@ from pathlib import Path
 
 import streamlit as st
 
+import calibrate
 import editor
 import pipeline as p
 import timeline
@@ -44,6 +45,9 @@ def _act(proj, project, act):
     elif kind == "swap":
         editor.swap(proj, int(act["i"]), int(act["j"]))
         _flash(project, f"씬 {act['i'] + 1}과 씬 {act['j'] + 1} 자리의 영상을 맞바꿨습니다. 재생성하면 영상에 반영됩니다.")
+    elif kind == "lyric":
+        st_, en = editor.set_lyric_time(proj, int(act["k"]), float(act["start"]), float(act["end"]))
+        _flash(project, f"자막 {int(act['k']) + 1}번째 줄을 {mmss(st_)}–{mmss(en)}로 옮겼습니다. 재생성하면 영상에 반영됩니다.")
 
 
 def render(proj, project, running, editing):
@@ -72,7 +76,8 @@ def render(proj, project, running, editing):
     key = f"ed_sel_{project}"
     a, b = st.session_state.get(key, (0, 0))
     a, b = min(a, len(scenes) - 1), min(b, len(scenes) - 1)
-    act = timeline.timeline(editor.slots(proj), (a, b), editor.MIN_SLOT, disabled=dis, key=f"tl_{project}")
+    act = timeline.timeline(editor.slots(proj), (a, b), editor.MIN_SLOT, beats=m.get("beats", []),
+                            lyrics=p.subtitle_lines(proj, m), disabled=dis, key=f"tl_{project}", project=project)
     if act and not dis:
         _act(proj, project, act)
         st.rerun()
@@ -87,7 +92,7 @@ def render(proj, project, running, editing):
     for line in notes:
         st.caption(line)
 
-    t_memo, t_copy, t_up, t_back = st.tabs(["메모", "복사·붙여넣기", "내 영상", "원래대로"])
+    t_memo, t_copy, t_up, t_sub, t_back = st.tabs(["메모", "복사·붙여넣기", "내 영상", "자막", "원래대로"])
     with t_memo:
         _memo_form(proj, project, a, b, memo, dis)
     with t_copy:
@@ -106,11 +111,19 @@ def render(proj, project, running, editing):
         v = st.session_state.setdefault(f"upv_{project}", 0)
         up = st.file_uploader("영상 (이 구간 길이에 맞춰 넣는다)", type=VID, key=f"up_{project}_{v}", disabled=dis)
         if up and st.button("이 구간에 넣기", key=f"put_{project}", type="primary", width="stretch", disabled=dis):
-            editor.put_video(proj, a, b, up.getvalue(), Path(up.name).suffix or ".mp4")
-            st.session_state[f"upv_{project}"] = v + 1
-            _flash(project, f"씬 {a + 1}" + (f"–{b + 1}" if b > a else "") + " 자리에 내 영상을 넣었습니다. 재생성하면 영상에 반영됩니다.")
-            st.rerun()
-        st.caption("영상 소리는 쓰지 않습니다 (노래만). 비율이 다르면 검은 여백을 붙이고, 짧으면 마지막 화면을 늘립니다.")
+            try:
+                with st.spinner("영상을 확인하고 바꾸는 중 (24fps, HDR이면 SDR로)…"):
+                    editor.put_video(proj, a, b, up.getvalue(), Path(up.name).suffix or ".mp4")
+            except ValueError as e:
+                st.error(str(e))
+            else:
+                st.session_state[f"upv_{project}"] = v + 1
+                _flash(project, f"씬 {a + 1}" + (f"–{b + 1}" if b > a else "") + " 자리에 내 영상을 넣었습니다. 재생성하면 영상에 반영됩니다.")
+                st.rerun()
+        st.caption("영상 소리는 쓰지 않습니다 (노래만). 비율이 다르면 검은 여백을 붙이고, 짧으면 마지막 화면을 늘립니다. "
+                   "아이폰 HDR 영상은 색이 바래지 않게 SDR로 바꿔 넣습니다.")
+    with t_sub:
+        _subtitle_tab(proj, project, m, s_a["start"], s_b["end"], dis)
     with t_back:
         st.button("이 구간 편집 지우기 (바꿔 넣은 영상·대기 중 메모)", key=f"revert_{project}", width="stretch", disabled=dis,
                   on_click=lambda: (editor.revert(proj, a, b), _flash(project, "원래대로 돌렸습니다.")))
@@ -137,6 +150,7 @@ def render(proj, project, running, editing):
     if f.button("최종 생성", width="stretch", disabled=dis or bool(n_memo) or bool(lack),
                 help="지금 편집 그대로 1080p 고화질로 합성합니다. 끝나면 아래에서 내려받습니다"
                      + (" (대기 중 메모가 있거나 영상이 없는 씬이 있으면 재생성 먼저)" if n_memo or lack else "")):
+        calibrate.record_final(proj)  # 지금 남아 있는 씬은 받아들인 것: 기준값 보정 기록
         p.start(proj, "final")
         _flash(project, "최종 영상(1080p)을 만들기 시작했습니다. 끝나면 아래에 다운로드 버튼이 나옵니다.")
         st.rerun()
@@ -151,6 +165,7 @@ def render(proj, project, running, editing):
         st.warning("아동 콘텐츠입니다. 업로드 전에 끝까지 직접 확인하세요.")
     elif final.exists():
         st.caption("최종 영상 이후에 편집이 바뀌었습니다. 내려받으려면 **최종 생성**을 다시 누르세요.")
+    calibration_panel(dis)
 
 
 def _memo_form(proj, project, a, b, memo, dis):
@@ -164,12 +179,57 @@ def _memo_form(proj, project, a, b, memo, dis):
                             placeholder="예: 배경을 별이 빛나는 밤하늘로 바꾸고, 강아지가 바위에 앉아 하늘을 올려다본다")
         start = st.file_uploader("시작 이미지 (선택)", type=IMG, help="넣으면 이 그림에서 시작합니다 (16:9로 가운데를 자름)")
         end = st.file_uploader("끝 이미지 (선택)", type=IMG, help="넣으면 구간 마지막 씬 영상이 이 그림에서 끝납니다")
+        reasons = st.multiselect("고치는 이유 (선택)", list(editor.REASONS), default=(cur or {}).get("reasons", []),
+                                 format_func=editor.REASONS.get,
+                                 help="'캐릭터 깨짐'·'움직임 적음'을 고르면 이 구간 원래 영상의 점수가 검수 기준값 자동 보정에 쓰입니다")
         saved = st.form_submit_button("메모 저장", type="primary", disabled=dis, width="stretch")
     if saved:
         if not text.strip():
             st.error("프롬프트를 쓰세요.")
             return
-        editor.save_memo(proj, a, b, mode, text, start.getvalue() if start else None, end.getvalue() if end else None)
+        editor.save_memo(proj, a, b, mode, text, start.getvalue() if start else None, end.getvalue() if end else None,
+                         reasons=reasons)
         _flash(project, f"씬 {a + 1}" + (f"–{b + 1}" if b > a else "") + " 메모를 저장했습니다. 재생성하면 이 구간을 다시 만듭니다.")
         st.rerun()
     st.caption("노래·말하기·웃기처럼 입을 움직이는 동작은 쓰지 마세요 (얼굴이 무섭게 바뀐다). 메모 구간은 새 컷이 됩니다.")
+
+
+def _subtitle_tab(proj, project, m, t0, t1, dis):
+    """고른 구간에 걸친 자막 줄의 시간을 0.05초 단위로 고친다 (타임라인 아래 자막 막대를 끌어도 된다)."""
+    lines = [x for x in p.subtitle_lines(proj, m) if x["end"] > t0 and x["start"] < t1]
+    if not lines:
+        st.caption("이 구간에는 자막이 없습니다 (간주).")
+        return
+    for x in lines:
+        st.markdown(f"**{x['k'] + 1}.** {x['text']}" + (" · :orange[고침]" if x["edited"] else ""))
+        c1, c2, c3 = st.columns([2, 2, 1])
+        sig = f"{project}_{x['k']}_{x['start']}_{x['end']}"  # 저장된 값이 바뀌면 칸을 새로 만든다
+        st_ = c1.number_input("시작 (초)", value=float(x["start"]), step=0.05, format="%.2f", key=f"ls_{sig}", disabled=dis)
+        en = c2.number_input("끝 (초)", value=float(x["end"]), step=0.05, format="%.2f", key=f"le_{sig}", disabled=dis)
+        if (round(st_, 3), round(en, 3)) != (round(x["start"], 3), round(x["end"], 3)):
+            editor.set_lyric_time(proj, x["k"], st_, en)
+            st.rerun()
+        if x["edited"]:
+            c3.button("원래대로", key=f"lr_{sig}", on_click=editor.reset_lyric_time, args=(proj, x["k"]), disabled=dis)
+    st.caption("자막은 부르기 0.3초 전에 뜨고 다 부른 뒤 1초 남습니다. 타임라인 아래 자막 막대를 끌어도 고칠 수 있습니다 (박자에 붙음).")
+
+
+def calibration_panel(dis):
+    """모든 프로젝트 공통: 사람이 고친 씬·받아들인 씬으로 검수 기준값을 제안하고 적용한다 (calibrate.py)."""
+    sug = calibrate.suggestions()
+    over = calibrate.overrides()
+    with st.expander("검수 기준 자동 보정 (모든 프로젝트)" + (" · 보정값 적용 중" if over else "")):
+        st.caption("메모에 '캐릭터 깨짐'·'움직임 적음' 이유를 고르고 재생성한 씬은 '고친 씬', 최종 생성 때 남아 있는 씬과 직접 고른 "
+                   "키프레임은 '받아들인 씬'으로 기록됩니다. 둘을 가장 잘 가르는 값을 제안합니다. 적용하면 다음 실행부터 씁니다.")
+        for r in sug:
+            val = "-" if r["value"] is None else r["value"]
+            st.markdown(f"**{r['label']}** (`{r['name']}`): 지금 {r['current']} → 제안 {val}  \n"
+                        f"고친 씬 {r['n_bad']} · 받아들인 씬 {r['n_good']} · {r['note']}")
+        ready_ = {r["name"]: r["value"] for r in sug if r["value"] is not None}
+        c1, c2 = st.columns(2)
+        if c1.button("제안값 적용", disabled=dis or not ready_, width="stretch"):
+            calibrate.apply(ready_)
+            st.rerun()
+        if c2.button("기본값으로", disabled=dis or not over, width="stretch"):
+            calibrate.reset()
+            st.rerun()

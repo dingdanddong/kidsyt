@@ -10,6 +10,9 @@ from PIL import Image
 
 import pipeline as p
 
+p.CALIB_LOG = Path(tempfile.mkdtemp()) / "calibration.jsonl"  # 보정 기록·기준값은 시험용 폴더에 (진짜 기록을 더럽히지 않게)
+p.THRESHOLDS = p.CALIB_LOG.with_name("thresholds.json")
+
 # 씬 경계: 줄 시작을 우선하고, 모든 씬이 SCENE_MIN~SCENE_MAX 안 (끝의 5~6초 나머지는 반으로)
 cuts = p.cut_points([4.3, 6.9, 9.2, 13.4], [x * 0.5 for x in range(60)], 30.0)
 assert cuts[0] == 0 and cuts[-1] == 30.0
@@ -496,6 +499,9 @@ assert {m[1] for m in q1} == {"keyframe_qwen.json"} and len(q1) == 3 and all([(l
 p.pick_keyframe(d, 0, "kf0_1.png")
 qa = p._load(d / "scenes/000/kf_qa.json")
 assert qa["selected"] == "kf0_1.png" and qa["manual"] and not (d / "scenes/000/clip.mp4").exists()
+# 사람이 고른 키프레임 점수는 '좋음'으로 보정 기록에 남는다 (기준값 자동 보정)
+got = [__import__("json").loads(x) for x in p.CALIB_LOG.read_text().splitlines()]
+assert got[-1]["label"] == "good" and got[-1]["kind"] == "keyframe" and got[-1]["kf_sim"] == p._load(d / "scenes/000/kf_scores.json")["kf0_1.png"]
 assert (d / "scenes/000/keyframe.png").read_bytes() == (d / "scenes/000/kf0_1.png").read_bytes()
 p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
 
@@ -895,27 +901,59 @@ p.set_brand(d, "logo", buf.getvalue())
 (d / "fx/1080p/old_123.mov").write_text("x")
 (d / "fx/720p").mkdir()
 (d / "fx/720p/keep.mov").write_text("x")  # 다른 화질의 그래픽은 지우지 않는다
-args, real = [], p._ffmpeg
+args, real, real_loud, real_enc = [], p._ffmpeg, p.measure_loudness, p._has_encoder
 p._ffmpeg = lambda *a, **kw: (args.append(a), (d / a[-1]).write_text("x"))
+loud = []
+p.measure_loudness = lambda proj, ins, chain: (loud.append((ins, chain)), {
+    "input_i": "-20.1", "input_tp": "-3.2", "input_lra": "6.0", "input_thresh": "-30.4", "target_offset": "0.3"})[1]
+p._has_encoder = lambda name: name == "libx264"
 p.compose(d, p.FINAL)
 a = args[0]
 graph = a[a.index("-filter_complex") + 1]
 fx_in = [x for x in a if str(x).startswith("fx/")]
-assert len(fx_in) == 4 and fx_in[-1].startswith("fx/1080p/logo_"), fx_in  # 씬 0(글자·반짝이), 1(하트·구름 나감), 2(구름 들어옴), 로고
+# 씬 0(글자·반짝이), 1(하트·구름 나감), 2(구름 들어옴), 로고, 효과음 (그래픽 시각에 맞춘 소리)
+assert len(fx_in) == 5 and fx_in[3].startswith("fx/1080p/logo_") and fx_in[4].startswith("fx/1080p/sfx_"), fx_in
 assert graph.count("overlay=format=gbrp:eof_action=pass") == 3 and f"overlay=x={p.LOGO_MARGIN}:y={p.LOGO_MARGIN}" in graph
 assert graph.index("overlay=x=") < graph.index("ass=lyrics.ass") < graph.index("out_color_matrix=bt709")
-assert a[a.index("-map", a.index("[out]")) + 1] == "7:a"  # 클립 3 + 그래픽 3 + 로고 → 노래는 8번째 입력
+# 소리: 클립 3 + 그래픽 3 + 로고 → 노래는 8번째(7), 효과음 9번째(8) 입력. 섞고 재 둔 음량으로 -14 LUFS 맞추기 (2패스)
+assert a[a.index("-map", a.index("[out]")) + 1] == "[aout]" and a[a.index("-i", a.index(fx_in[3])) + 1] == "song.wav"
+assert ("[7:a]aformat=channel_layouts=stereo[song];[song][8:a]amix=inputs=2:normalize=0:duration=first,"
+        "loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=-20.1") in graph
+assert "offset=0.3:linear=true,aresample=48000[aout]" in graph
+# 효과음 크기는 노래 음량을 따라간다 (먼저 노래만 잰다), 그다음 섞은 소리를 잰다
+assert loud[0] == (["-i", "song.wav"], "[0:a]anull") and loud[1][0] == ["-i", "song.wav", "-i", fx_in[4]]
+assert loud[1][1].startswith("[0:a]aformat=channel_layouts=stereo[song];[song][1:a]amix") and len(loud) == 2
 assert not (d / "fx/1080p/old_123.mov").exists() and (d / "fx/720p/keep.mov").exists() and (d / "final.mp4").exists()
-assert Image.open(d / fx_in[-1]).height == round(p.OUT_H * p.LOGO_H) and a[a.index("-b:v") + 1] == "12M"
-# 미리보기(편집 화면, 기본): 720p, 그래픽·로고도 720p에 맞춰 따로, 미리보기 파일로
+assert (d / fx_in[4]).exists()  # 효과음은 쓰는 파일이라 정리할 때 지우지 않는다
+# 최종: x264 고화질 (느리지만 같은 크기에서 더 깨끗). 만든 영상은 화면을 채우고(양옆 조금 자름) 여백을 붙이지 않는다
+assert Image.open(d / fx_in[3]).height == round(p.OUT_H * p.LOGO_H) and "-b:v" not in a
+assert a[a.index("-c:v") + 1] == "libx264" and a[a.index("-crf") + 1] == "16" and a[a.index("-b:a") + 1] == "320k"
+assert "force_original_aspect_ratio=increase" in graph and "crop=1920:1080" in graph and "pad=1920" not in graph
+# 효과음 끄기: 효과음 입력 없이 노래만. 음량을 못 재면 1패스로 맞춘다
+p.set_setting(d, "sfx", "off")
+p.measure_loudness = lambda *a: None
+args.clear()
+p.compose(d, p.FINAL)
+a = args[0]
+graph = a[a.index("-filter_complex") + 1]
+assert not any(str(x).startswith("fx/1080p/sfx_") for x in a) and "[7:a]aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11,aresample" in graph
+assert not list((d / "fx/1080p").glob("sfx_*"))
+p.set_setting(d, "sfx", "normal")
+# 미리보기(편집 화면, 기본): 720p, 그래픽·로고도 720p에 맞춰 따로, 미리보기 파일로. 빠른 하드웨어 인코더
 args.clear()
 p.compose(d)
 a = args[0]
 graph = a[a.index("-filter_complex") + 1]
-assert "scale=1280:720:force_original_aspect_ratio=decrease" in graph and "pad=1280:720" in graph and a[-1] == "preview.tmp.mp4"
+assert "scale=1280:720:force_original_aspect_ratio=increase" in graph and "crop=1280:720" in graph and a[-1] == "preview.tmp.mp4"
 assert (d / "preview.mp4").exists() and (d / "final.mp4").exists() and a[a.index("-b:v") + 1] == "4M"
+assert a[a.index("-c:v") + 1] == "h264_videotoolbox"
 assert f"overlay=x={round(p.LOGO_MARGIN * 720 / 1080)}" in graph and any(str(x).startswith("fx/720p/logo_") for x in a)
-p._ffmpeg = real
+# x264가 없는 ffmpeg면 최종도 하드웨어 인코더 (높은 비트레이트)
+p._has_encoder = lambda name: False
+args.clear()
+p.compose(d, p.FINAL)
+assert args[0][args[0].index("-c:v") + 1] == "h264_videotoolbox" and args[0][args[0].index("-b:v") + 1] == "30M"
+p._ffmpeg, p.measure_loudness, p._has_encoder = real, real_loud, real_enc
 p.drop_videos(d)
 assert not (d / "preview.mp4").exists() and not (d / "final.mp4").exists()
 
@@ -1041,9 +1079,10 @@ assert [x["beats"] for x in info] == [4, 1, 2] and [x["energy"] for x in info] =
 assert [x["refrain"] for x in info] == ["곰 세 마리가", "", "곰 세 마리가"] and info[0]["bpm"] == 118 and info[2]["span"] == [8.0, 12.0]
 ms[0]["music"] = info[0]
 assert p.music_text(ms[0]) == '빠르기 118 BPM · 박자 4번 · 조용 · 후렴("곰 세 마리가")' and p.music_text(ms[1]) == ""
-assert p.needs_music({"scenes": ms}) and not p.needs_music({"scenes": [ms[0]]})
+assert p.needs_music({"scenes": ms, "beats": []}) and not p.needs_music({"scenes": [ms[0]], "beats": []})
+assert p.needs_music({"scenes": [ms[0]]})  # 박자 시각(편집 화면 박자 눈금)이 없는 예전 프로젝트도 다시 분석한다
 ms[0]["end"] = 5.0  # 편집기에서 씬 시간을 바꾸면 다시 분석한다
-assert p.needs_music({"scenes": [ms[0]]})
+assert p.needs_music({"scenes": [ms[0]], "beats": []})
 # 정지 동작 낱말: 움직임 프롬프트에 나오면 다시 요청한다. 움직이는 동작은 걸리지 않는다
 for still in ("The puppy stands still and looks around.", "It waits by the tree.", "the chick gazes at the sky", "remains still"):
     assert p.STATIC.search(still), still

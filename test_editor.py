@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -11,6 +12,9 @@ from PIL import Image
 
 import editor
 import pipeline as p
+
+p.CALIB_LOG = Path(tempfile.mkdtemp()) / "calibration.jsonl"  # 보정 기록·기준값은 시험용 폴더에 (진짜 기록을 더럽히지 않게)
+p.THRESHOLDS = p.CALIB_LOG.with_name("thresholds.json")
 
 d = Path(tempfile.mkdtemp())
 (d / "characters/2d").mkdir(parents=True)
@@ -36,6 +40,21 @@ def fill():
 
 def scenes():
     return p._load(d / "manifest.json")["scenes"]
+
+
+def tiny(suffix=".mov", hdr=False, fps=30):
+    """올릴 영상 (작은 테스트 영상, 소리 포함). hdr: 아이폰 HDR처럼 BT.2020 PQ 표시"""
+    out = Path(tempfile.mkdtemp()) / f"v{suffix}"
+    tags = ["-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc"] if hdr else []
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc=size=66x40:rate={fps}:duration=1",
+                    "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", *tags, "-shortest",
+                    str(out)], check=True)
+    return out.read_bytes()
+
+
+def probe(f):
+    return json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(f)],
+                                     capture_output=True, text=True, check=True).stdout)["streams"]
 
 
 fill()
@@ -64,8 +83,28 @@ assert editor.paste(d, (1, 2), 4) == [4, 5] and scenes()[4]["source"] == {"scene
 assert editor.paste(d, (0, 2), 5) == [5] and scenes()[5]["source"] == {"scene": 0}  # 끝을 넘는 것은 버린다
 assert p.clip_source(d, scenes()[4]) == ("scenes/001/clip.mp4", 0.0) and p.clip_source(d, scenes()[1]) == ("scenes/001/clip.mp4", 0.0)
 # 내 영상: 구간 첫 자리부터 이어지는 시점으로
-f = editor.put_video(d, 2, 3, b"video", ".MOV")
-assert f.suffix == ".mov" and f.read_bytes() == b"video"
+# 올릴 때 확인·바꾸기: 영상이 아니면 막고(편집 상태 그대로), 영상이면 24fps H.264 BT.709, 소리 없이, 짝수 크기로
+before = p._load(d / "manifest.json")
+try:
+    editor.put_video(d, 2, 3, b"video", ".MOV")
+    raise AssertionError("영상이 아닌 파일은 막는다")
+except ValueError as e:
+    assert "영상을 읽을 수 없습니다" in str(e)
+assert p._load(d / "manifest.json") == before and not list(editor.edits_dir(d).glob("up_*"))
+f = editor.put_video(d, 2, 3, tiny(".mov"), ".MOV")
+assert f.suffix == ".mp4" and [x.name for x in editor.edits_dir(d).glob("up_*")] == [f.name]  # 원본은 지운다
+st = probe(f)
+assert [x["codec_type"] for x in st] == ["video"] and st[0]["codec_name"] == "h264" and st[0]["r_frame_rate"] == f"{p.FPS}/1"
+assert (st[0]["width"], st[0]["height"], st[0]["pix_fmt"], st[0]["color_space"]) == (66, 40, "yuv420p", "bt709")
+# 아이폰 HDR(PQ·BT.2020) 영상은 SDR(BT.709)로 톤 매핑한다
+hdr_in = Path(tempfile.mkdtemp()) / "hdr.mov"
+hdr_in.write_bytes(tiny(".mov", hdr=True))
+assert editor.normalize_video(hdr_in, hdr_in.with_name("sdr.mp4")) is True
+st = probe(hdr_in.with_name("sdr.mp4"))[0]
+assert (st["color_transfer"], st["color_primaries"]) == ("bt709", "bt709")
+sdr_in = hdr_in.with_name("plain.mp4")
+sdr_in.write_bytes(tiny(".mp4"))
+assert editor.normalize_video(sdr_in, sdr_in.with_name("plain_out.mp4")) is False
 assert scenes()[2]["source"] == {"file": f"edits/{f.name}", "offset": 0.0} and scenes()[3]["source"]["offset"] == 3.6
 assert p.clip_source(d, scenes()[3]) == (f"edits/{f.name}", 3.6)
 assert editor.summary(d) == (0, 4) and [x["src"] for x in editor.slots(d)] == ["", "", "내 영상", "내 영상", "씬 2 영상", "씬 1 영상"]
@@ -97,11 +136,19 @@ for bad in (("edit", "  "), ("x", "글")):
         pass
 editor.delete_memo(d, m2)
 assert not editor.pending(d)
-m3 = editor.save_memo(d, 2, 3, "edit", "배경을 밤하늘로")  # 지금 장면 고치기 (2·3번 씬, 3번은 2번의 이어지는 씬)
+# 메모 이유(캐릭터 깨짐·움직임 적음 등)를 고르면 재생성할 때 지우는 원래 영상의 검수 점수를 '나쁨'으로 남긴다 (기준값 자동 보정)
+m3 = editor.save_memo(d, 2, 3, "edit", "배경을 밤하늘로", reasons=["still", "x"])  # 지금 장면 고치기 (2·3번 씬, 3번은 2번의 이어지는 씬)
+assert editor.pending(d)[m3]["reasons"] == ["still"]
 m4 = editor.save_memo(d, 5, 5, "new", "모두 손을 흔든다", start=buf.getvalue(), end=buf.getvalue())
+for k, mo in ((2, 0.4), (5, 3.0)):
+    p._save(p.scene_dir(d, k) / "qa.json", {"selected": "c0_0.mp4"})
+    p._save(p.scene_dir(d, k) / "scores.json", {"c0_0.mp4": {"dino": 0.6, "motion": mo, "chars": {"1": 0.7, "2": 0.5}}})
 editor.paste(d, (0, 0), 3)  # 메모 구간에 넣은 영상 표시는 재생성할 때 지운다
 assert editor.summary(d) == (2, 1)
 assert editor.apply_memos(d) == 2 and editor.apply_memos(d) == 0
+bad = [json.loads(x) for x in p.CALIB_LOG.read_text().splitlines()]
+# 2번 씬만 (3번은 바꿔 넣은 영상, 5번 메모는 이유 없음)
+assert [(r["label"], r["scene"], r["reasons"], r["motion"], r["char_min"]) for r in bad] == [("bad", 2, ["still"], 0.4, 0.5)]
 s = scenes()
 assert [x["shot"] for x in s] == [True, False, True, False, True, True]
 assert s[2]["memo"]["id"] == m3 and s[2]["memo"]["mode"] == "edit" and s[2]["memo"]["keyframe"] == "pose 2"
@@ -193,7 +240,7 @@ with contextlib.redirect_stdout(io.StringIO()):
 p.compose = real_compose
 assert got == [p.FINAL]
 # 합성: 바꿔 넣은 영상은 그 시점부터(-ss), 자리 길이에 맞춘다
-editor.put_video(d, 4, 5, b"v")
+editor.put_video(d, 4, 5, tiny(".mp4"))
 args, real_ff = [], p._ffmpeg
 p._ffmpeg = lambda *a, **kw: (args.append(a), (d / a[-1]).write_text("x"))
 p.compose(d)

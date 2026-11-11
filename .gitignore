@@ -2,3 +2,5 @@
 projects/
 __pycache__/
 library/
+calibration.jsonl
+thresholds.json

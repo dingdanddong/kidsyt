@@ -210,12 +210,43 @@ def paste(proj, copied, target):
     return targets
 
 
+HDR = ("smpte2084", "arib-std-b67", "bt2020")  # 아이폰 HDR(돌비 비전·HLG) 영상 표시
+
+
+def normalize_video(src, out):
+    """올린 영상을 합성에 바로 쓸 수 있게 바꾼다: 영상만, 24fps, H.264 yuv420p BT.709 (SDR). 아이폰 HDR 영상은 그대로 쓰면
+    색이 바래 보이므로 SDR로 톤 매핑한다. 읽지 못하는 파일이면 ValueError (재생성 합성 전체가 실패하지 않게 올릴 때 막는다)."""
+    info = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(src)], capture_output=True, text=True).stderr
+    if "Video:" not in info:
+        raise ValueError("영상을 읽을 수 없습니다. mp4·mov 영상인지 확인하세요.")
+    hdr = any(x in info for x in HDR)
+    vf = ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,"
+          "zscale=t=bt709:m=bt709:r=tv,format=yuv420p," if hdr else "")
+    vf += f"fps={p.FPS},scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p"
+    part = out.with_name(out.stem + ".part.mp4")
+    r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-an", "-vf", vf, "-c:v", "libx264", "-crf", "16",
+                        "-preset", "medium", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709",
+                        "-color_trc", "bt709", "-color_range", "tv", str(part)], capture_output=True, text=True)
+    if r.returncode or not part.exists() or part.stat().st_size == 0:
+        part.unlink(missing_ok=True)
+        raise ValueError("영상을 바꾸지 못했습니다 (깨진 파일일 수 있습니다): " + (r.stderr.strip().splitlines() or ["-"])[-1])
+    part.rename(out)
+    return hdr
+
+
 def put_video(proj, a, b, data, suffix=".mp4"):
-    """올린 영상을 씬 a~b 자리에 처음부터 이어서 넣는다 (자리마다 그 영상의 이어지는 시점부터). 짧으면 마지막 화면을 늘린다."""
+    """올린 영상을 씬 a~b 자리에 처음부터 이어서 넣는다 (자리마다 그 영상의 이어지는 시점부터). 짧으면 마지막 화면을 늘린다.
+    올릴 때 확인·변환한다 (normalize_video). → 저장한 파일"""
     m = _manifest(proj)
     a, b = _span(m, a, b)
-    f = edits_dir(proj) / f"up_{uuid.uuid4().hex[:8]}{suffix.lower()}"
-    f.write_bytes(data)
+    name = f"up_{uuid.uuid4().hex[:8]}"
+    raw = edits_dir(proj) / f"{name}_원본{suffix.lower()}"
+    raw.write_bytes(data)
+    f = edits_dir(proj) / f"{name}.mp4"
+    try:
+        normalize_video(raw, f)
+    finally:
+        raw.unlink(missing_ok=True)
     _snapshot(proj)
     t0 = m["scenes"][a]["start"]
     _set_sources(proj, m, list(range(a, b + 1)),
@@ -239,8 +270,13 @@ def revert(proj, a, b):
 # ── 메모 ─────────────────────────────────────────────────────────
 
 
-def save_memo(proj, a, b, mode, text, start=None, end=None):
-    """씬 a~b 구간 메모를 저장한다 (재생성할 때 반영). 겹치는 대기 중 메모는 바꾼다. start·end: 시작·끝 그림 (바이트, 선택)."""
+# 메모 이유: 기준값 자동 보정(calibrate.py)이 어느 검수 기준을 고칠지 가려 쓴다
+REASONS = {"broken": "캐릭터 깨짐", "still": "움직임 적음", "scene": "배경·연출", "other": "기타"}
+
+
+def save_memo(proj, a, b, mode, text, start=None, end=None, reasons=()):
+    """씬 a~b 구간 메모를 저장한다 (재생성할 때 반영). 겹치는 대기 중 메모는 바꾼다. start·end: 시작·끝 그림 (바이트, 선택).
+    reasons: 고치는 이유 (REASONS, 선택). 재생성하면 그 구간 원래 영상의 검수 점수와 함께 남겨 기준값 보정에 쓴다."""
     if mode not in MODES:
         raise ValueError(mode)
     if not (text or "").strip():
@@ -250,7 +286,7 @@ def save_memo(proj, a, b, mode, text, start=None, end=None):
     _snapshot(proj)
     memo_id = uuid.uuid4().hex[:8]
     memo = {"a": a, "b": b, "mode": mode, "text": text.strip(), "start": None, "end": None, "state": "pending",
-            "saved": time.strftime("%Y-%m-%d %H:%M")}
+            "saved": time.strftime("%Y-%m-%d %H:%M"), "reasons": [x for x in reasons if x in REASONS]}
     for key, data in (("start", start), ("end", end)):
         if data:
             im = ImageOps.fit(ImageOps.exif_transpose(Image.open(BytesIO(data))).convert("RGB"), (p.W, p.H), Image.LANCZOS)
@@ -287,6 +323,9 @@ def apply_memos(proj):
     sc = m["scenes"]
     for memo_id, memo in sorted(todo.items(), key=lambda kv: kv[1]["a"]):
         a, b = memo["a"], memo["b"]
+        if memo.get("reasons"):  # 지우기 전에 이 구간 원래 영상의 검수 점수를 '나쁨'으로 남긴다 (기준값 자동 보정)
+            p.log_samples([{"label": "bad", "kind": "scene", "project": proj.name, "scene": k, "reasons": memo["reasons"], **mt}
+                           for k in range(a, b + 1) if not sc[k].get("source") and (mt := p.scene_metrics(proj, sc[k]))])
         if memo["mode"] == "edit" and not memo.get("start"):
             base = p.start_image(proj, sc[a], sc)
             if base.exists():
@@ -316,6 +355,34 @@ def apply_memos(proj):
     p._save(proj / "manifest.json", m)
     clear_history(proj)
     return len(todo)
+
+
+# ── 자막 시간 ───────────────────────────────────────────────────
+
+
+def set_lyric_time(proj, k, start, end):
+    """자막 줄 k의 시간을 고친다 (가사 정렬이 틀린 줄). 앞뒤 줄과 겹치지 않게, 최소 0.3초. → (시작, 끝)"""
+    m = _manifest(proj)
+    lines = p.subtitle_lines(proj, m)
+    if not 0 <= k < len(lines):
+        raise ValueError("없는 자막 줄입니다")
+    lo = lines[k - 1]["end"] if k > 0 else 0.0
+    hi = lines[k + 1]["start"] if k + 1 < len(lines) else m["scenes"][-1]["end"]
+    start = round(min(max(float(start), lo), hi - 0.3), 3)
+    end = round(min(max(float(end), start + 0.3), hi), 3)
+    _snapshot(proj)
+    m.setdefault("lyric_times", {})[str(k)] = [start, end]
+    _save(proj, m)
+    return start, end
+
+
+def reset_lyric_time(proj, k):
+    """자막 줄 k를 가사 정렬 시간으로 되돌린다."""
+    m = _manifest(proj)
+    if str(k) in m.get("lyric_times", {}):
+        _snapshot(proj)
+        del m["lyric_times"][str(k)]
+        _save(proj, m)
 
 
 def summary(proj):

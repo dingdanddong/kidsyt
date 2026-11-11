@@ -13,6 +13,9 @@ from PIL import Image
 import library as lib
 import pipeline as p
 
+p.CALIB_LOG = Path(tempfile.mkdtemp()) / "calibration.jsonl"  # 보정 기록·기준값은 시험용 폴더에 (진짜 기록을 더럽히지 않게)
+p.THRESHOLDS = p.CALIB_LOG.with_name("thresholds.json")
+
 tmp = Path(tempfile.mkdtemp())
 lib.LIBRARY = p.LIBRARY = tmp / "library"
 p.COMFY_LORAS = tmp / "loras"

@@ -431,6 +431,21 @@ def render(layer, out):
     return out
 
 
+def timing(spec):
+    """씬 그래픽의 시간표 (효과음을 맞추려고): {"a": 글자·효과가 나타나는 초, "tokens": [(글자 덩어리가 튀어나오는 초, 글자)],
+    "trans_in", "trans_out"} (씬 안 시간). SceneLayer와 같은 규칙."""
+    half = TRANS_SEC / 2
+    trans_in = spec.get("trans_in") if spec.get("trans_in") in TRANSITIONS else "cut"
+    trans_out = spec.get("trans_out") if spec.get("trans_out") in TRANSITIONS else "cut"
+    total = spec["frames"] / spec["fps"]
+    a = (half if trans_in != "cut" else 0) + 0.05
+    b = total - (half if trans_out != "cut" else 0)
+    toks = text_tokens(spec.get("text"))
+    slot = (b - 0.05 - a) / len(toks) if toks else 0
+    return {"a": a, "tokens": [(a + k * slot, t) for k, t in enumerate(toks)], "trans_in": trans_in, "trans_out": trans_out,
+            "effect": spec.get("effect") if spec.get("effect") in EFFECTS else "none"}
+
+
 def needed(spec):
     """그릴 것이 있는지 (없으면 그 씬은 그래픽 영상을 만들지 않는다)."""
     return bool(text_tokens(spec.get("text")) or spec.get("effect", "none") != "none"

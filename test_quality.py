@@ -1,0 +1,241 @@
+"""품질 개선 묶음 확인: 효과음, 같은 배경 색 맞추기, 자막 시간 고치기, 검수 기준 자동 보정, 검수 VLM 고르기.
+모델 없이 돈다 (ffmpeg만). 실행: .venv/bin/python test_quality.py"""
+
+import json
+import subprocess
+import tempfile
+import wave
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+
+import pipeline as p
+
+p.CALIB_LOG = Path(tempfile.mkdtemp()) / "calibration.jsonl"  # 보정 기록·기준값은 시험용 폴더에 (진짜 기록을 더럽히지 않게)
+p.THRESHOLDS = p.CALIB_LOG.with_name("thresholds.json")
+
+import calibrate  # noqa: E402
+import editor  # noqa: E402
+import overlays  # noqa: E402
+import sfx  # noqa: E402
+
+# ── 효과음 ──────────────────────────────────────────────────────
+# 소리는 코드로 만든다: 이름마다 짧은 소리, -1~1 (0.9로 맞춤)
+for name in sfx.NAMES:
+    y = sfx.synth(name)
+    assert y.dtype == np.float32 and 0.05 * sfx.SR < len(y) < sfx.SR and abs(np.abs(y).max() - 0.9) < 1e-3, name
+assert set(sfx.EFFECT_SFX.values()) | set(sfx.TRANS_SFX.values()) <= set(sfx.NAMES)
+assert set(sfx.EFFECT_SFX) == set(overlays.EFFECTS) - {"none"} and set(sfx.TRANS_SFX) == set(overlays.TRANSITIONS) - {"cut"}
+try:
+    sfx.synth("없는 소리")
+    raise AssertionError("모르는 이름")
+except ValueError:
+    pass
+# 그래픽 시간표: 전환이 있으면 글자·효과가 그만큼 늦게 나온다. 글자 덩어리는 차례로
+tm = overlays.timing({"frames": 96, "fps": 24, "text": "3/2/1", "effect": "hearts", "trans_in": "iris", "trans_out": "flash"})
+assert tm["a"] == overlays.TRANS_SEC / 2 + 0.05 and [t for _, t in tm["tokens"]] == ["3", "2", "1"]
+assert tm["tokens"][0][0] == tm["a"] and tm["tokens"][1][0] < tm["tokens"][2][0] < 4 - overlays.TRANS_SEC / 2
+assert overlays.timing({"frames": 48, "fps": 24, "effect": "boom", "trans_in": "x"}) == {
+    "a": 0.05, "tokens": [], "trans_in": "cut", "trans_out": "cut", "effect": "none"}
+# 효과음 시각: 타이틀 '반짝', 전환은 컷보다 0.15초 먼저, 효과는 나타날 때, 글자 덩어리마다 '뿅'
+ev = sfx.events([(0.0, overlays.timing({"frames": 96, "fps": 24, "trans_in": "iris"})), (4.0, tm)], title=True)
+assert ev[0] == (0.0, "whoosh") and (0.1, "chime") in ev and (3.85, "whoosh") in ev and (4.0 + tm["a"], "pop") in ev
+assert (4.0 + tm["a"], "pop") in ev and sum(1 for _, n in ev if n == "pop") == 4 and ev == sorted(ev)  # 하트(뿅) + 글자 3
+assert sfx.events([(1.0, overlays.timing({"frames": 24, "fps": 24}))]) == []
+# 트랙: 노래 길이, 스테레오 16비트. 크기 설정만큼 작게
+dd = Path(tempfile.mkdtemp())
+peaks = {}
+for lv in ("small", "big"):
+    sfx.render([(0.5, "ding"), (2.9, "pop")], 3.0, dd / f"{lv}.wav", sfx.LEVELS[lv])
+    with wave.open(str(dd / f"{lv}.wav")) as w:
+        assert (w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()) == (2, 2, sfx.SR, 3 * sfx.SR)
+        pcm = np.frombuffer(w.readframes(w.getnframes()), np.int16)
+    peaks[lv] = np.abs(pcm).max()
+    assert np.abs(pcm[:int(0.5 * sfx.SR) * 2]).max() == 0  # 첫 소리 전에는 조용
+assert abs(20 * np.log10(peaks["big"] / peaks["small"]) - (sfx.LEVELS["big"] - sfx.LEVELS["small"])) < 0.5
+# assets/sfx/<이름>.wav를 넣으면 그 소리를 쓴다
+real_assets, sfx.ASSETS = sfx.ASSETS, dd / "assets"
+sfx.ASSETS.mkdir()
+subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.25:sample_rate=22050",
+                str(sfx.ASSETS / "pop.wav")], check=True)
+y = sfx.load("pop")
+assert abs(len(y) - sfx.SR // 4) < 200 and abs(np.abs(y).max() - 0.9) < 1e-3 and len(sfx.load("ding")) == len(sfx.synth("ding"))
+sfx.ASSETS = real_assets
+
+# 합성용 효과음 트랙: 설정이 꺼짐이면 없음, 같은 내용이면 다시 만들지 않는다
+d = Path(tempfile.mkdtemp())
+subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=8,volume=-20dB",
+                str(d / "song.wav")], check=True)
+sc = [{"id": 0, "start": 0.0, "end": 4.0}, {"id": 1, "start": 4.0, "end": 8.0}]
+specs = [None, {"frames": 96, "fps": 24, "effect": "stars"}]
+f = p.sfx_track(d, sc, specs, None, d / "fx/720p")
+assert f.name.startswith("sfx_") and f.exists()
+mt = f.stat().st_mtime_ns
+assert p.sfx_track(d, sc, specs, None, d / "fx/720p") == f and f.stat().st_mtime_ns == mt
+p.set_setting(d, "sfx", "big")
+assert p.sfx_track(d, sc, specs, None, d / "fx/720p") != f  # 크기가 바뀌면 새 파일
+p.set_setting(d, "sfx", "off")
+assert p.sfx_track(d, sc, specs, None, d / "fx/720p") is None
+p.set_setting(d, "sfx", "normal")
+assert p.sfx_track(d, sc, [None, None], None, d / "fx/720p") is None  # 그래픽이 없으면 효과음도 없다
+# 크기는 노래 대비: 노래가 기준(-14 LUFS)보다 6dB 작으면 효과음도 6dB 작게 (SFX_FOLLOW 범위 안), 못 재면 그대로
+
+
+def peak(f):
+    with wave.open(str(f)) as w:
+        return np.abs(np.frombuffer(w.readframes(w.getnframes()), np.int16)).max()
+
+
+real_loud = p.measure_loudness
+assert float(real_loud(d, ["-i", "song.wav"], "[0:a]anull")["input_i"]) < -20  # 실제로 잰다
+pk = {}
+for lufs in ("-14.0", "-20.0", "-60.0", None, "-inf", "x"):
+    p.measure_loudness = lambda proj, ins, chain, v=lufs: v and {"input_i": v}
+    pk[lufs] = peak(p.sfx_track(d, sc, specs, None, d / "fx/720p"))
+p.measure_loudness = real_loud
+db = lambda a, b: 20 * np.log10(pk[a] / pk[b])  # noqa: E731
+assert abs(db("-20.0", "-14.0") + 6) < 0.2 and abs(db("-60.0", "-14.0") - p.SFX_FOLLOW[0]) < 0.2
+assert pk[None] == pk["-14.0"] and pk["-inf"] == pk["-60.0"]  # 못 재면 그대로, 무음이면 가장 작게
+assert pk["x"] == pk["-14.0"]
+
+# ── 같은 배경 컷 색·밝기 맞추기 ───────────────────────────────────
+stats = {0: [100, 100, 100, 20, 20, 20], 1: [130, 100, 70, 30, 20, 10], 2: [100, 100, 100, 20, 20, 20],
+         3: [10, 10, 10, 5, 5, 5], 4: [200, 200, 200, 40, 40, 40], 5: [10, 200, 10, 40, 40, 40]}
+real_cc = p.clip_color
+p.clip_color = lambda proj, s: stats[s["id"]]
+sc = [{"id": 0, "background": "숲"}, {"id": 1, "background": "숲"}, {"id": 2, "background": "숲"},
+      {"id": 3, "background": "바다"},  # 그 배경에 혼자: 그대로
+      {"id": 4, "background": "숲", "source": {"scene": 1}},  # 바꿔 넣은 영상: 그대로
+      {"id": 5}]  # 배경 문장 없음: 그대로
+fx = p.color_fixes(d, sc)
+assert set(fx) == {1}, fx  # 0·2는 가운뎃값 그대로
+(gr, orr), (gg, og), (gb, ob) = fx[1]
+assert gr < 1 < gb and abs(gg - 1) < 0.01  # 빨강은 퍼짐이 크니 줄이고 파랑은 늘린다 (COLOR_GAIN 안)
+for g, o, m, s, med in ((gr, orr, 130, 30, 100), (gb, ob, 70, 10, 100)):
+    assert p.COLOR_GAIN[0] <= 1 + (g - 1) / p.COLOR_STRENGTH <= p.COLOR_GAIN[1] + 1e-6
+    assert abs(g * m + o - m) <= p.COLOR_SHIFT + 1e-6 and (g * m + o - m) * (med - m) > 0  # 가운뎃값 쪽으로, 최대 COLOR_SHIFT
+lut = p._lut(fx[1])
+assert lut.startswith("lutrgb=r='clip(val*") and lut.endswith("',") and ":g='clip(val*" in lut and ",0,255)'" in lut
+p.clip_color = real_cc
+# 실제 영상의 색 통계: 작게 줄인 프레임 평균·표준편차, 영상이 바뀌지 않으면 color.json 값
+sd = p.scene_dir(d, 0)
+sd.mkdir(parents=True)
+subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0xC83232:size=128x72:rate=24:duration=1",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(sd / "clip.mp4")], check=True)
+st = p.clip_color(d, {"id": 0})
+assert abs(st[0] - 200) < 8 and abs(st[1] - 50) < 8 and max(st[3:]) < 3 and p._load(sd / "color.json")["stats"] == st
+real_frames, p._frames = p._frames, None  # 다시 읽지 않는다
+assert p.clip_color(d, {"id": 0}) == st and p.clip_color(d, {"id": 9}) is None
+p._frames = real_frames
+
+# ── 자막 시간 고치기 ─────────────────────────────────────────────
+d = Path(tempfile.mkdtemp())
+chars = lambda a, b: [{"char": "가", "start": a, "end": (a + b) / 2}, {"char": "나", "start": (a + b) / 2, "end": b}]  # noqa: E731
+p._save(d / "align.json", {"lines": [{"text": "가나", "start": 1.0, "end": 2.0, "chars": chars(1.0, 2.0)},
+                                     {"text": "다라", "start": 3.0, "end": 4.0, "chars": chars(3.0, 4.0)},
+                                     {"text": "마바", "start": 6.0, "end": 7.0, "chars": chars(6.0, 7.0)}]})
+p._save(d / "manifest.json", {"scenes": [{"id": 0, "start": 0.0, "end": 4.0}, {"id": 1, "start": 4.0, "end": 9.0}]})
+assert [(x["start"], x["end"], x["edited"]) for x in p.subtitle_lines(d)] == [(1.0, 2.0, False), (3.0, 4.0, False), (6.0, 7.0, False)]
+# 앞뒤 줄과 겹치지 않게, 최소 0.3초
+assert editor.set_lyric_time(d, 1, 2.5, 5.0) == (2.5, 5.0)
+assert editor.set_lyric_time(d, 1, 1.5, 9.0) == (2.0, 6.0)  # 앞 줄 끝(2.0)~뒷 줄 시작(6.0)
+assert editor.set_lyric_time(d, 1, 5.9, 5.9) == (5.7, 6.0)  # 뒤가 막히면 시작을 당겨 0.3초
+assert editor.set_lyric_time(d, 2, 6.5, 20.0) == (6.5, 9.0)  # 마지막 줄은 노래 끝까지
+for bad in (-1, 3):
+    try:
+        editor.set_lyric_time(d, bad, 1, 2)
+        raise AssertionError("없는 줄")
+    except ValueError:
+        pass
+lines = p.subtitle_lines(d)
+assert [x["edited"] for x in lines] == [False, True, True] and (lines[1]["start"], lines[1]["end"]) == (5.7, 6.0)
+# 고친 시간은 자막 파일에, 글자 시간(노래방 효과)도 같은 비율로
+ln = p._retime(p._load(d / "align.json")["lines"][1], 5.0, 7.0)
+assert [(c["start"], c["end"]) for c in ln["chars"]] == [(5.0, 6.0), (6.0, 7.0)] and ln["text"] == "다라"
+editor.reset_lyric_time(d, 1)
+editor.set_lyric_time(d, 1, 2.5, 5.0)
+p.write_ass(d)
+ass = (d / "lyrics.ass").read_text()
+assert f"{p._ass_time(2.5 - p.SUB_LEAD_SEC)}" in ass and "다라" in ass
+editor.reset_lyric_time(d, 1)
+assert not p.subtitle_lines(d)[1]["edited"] and editor.can_undo(d)
+editor.undo(d)
+assert p.subtitle_lines(d)[1]["start"] == 2.5  # 되돌리기
+
+# ── 검수 기준 자동 보정 ──────────────────────────────────────────
+assert calibrate.suggest([0.5, 1.0, 1.2], [3.0, 4.0, 5.0, 6.0, 2.8]) == (2.04, "잘 나뉩니다")  # 나쁨 80%(1.12)와 좋음 20%(2.96) 가운데
+v, note = calibrate.suggest([1.0, 2.0, 3.0], [1.5, 2.5, 4.0, 5.0, 6.0])
+assert v == 2.6 and "겹칩니다" in note and "40%" in note  # 겹치면 나쁨 대부분을 거르는 값. 좋음 5개 중 둘(1.5, 2.5)이 떨어진다
+assert calibrate.suggest([1, 2], [3] * 9)[0] is None and "2/3" in calibrate.suggest([1, 2], [3] * 9)[1]
+assert calibrate.suggest([1, 2, 3], [5] * 4)[0] is None
+# 기록: 같은 영상의 같은 판정은 하나로. 나쁨은 그 기준의 메모 이유가 있을 때만 센다
+rows = ([{"label": "bad", "kind": "scene", "project": "a", "scene": k, "clip": "c", "mtime": 1, "reasons": ["still"], "motion": 0.3 * k,
+          "char_min": 0.9} for k in range(4)] +
+        [{"label": "bad", "kind": "scene", "project": "a", "scene": 9, "clip": "c", "mtime": 1, "reasons": ["broken"], "motion": 5.0,
+          "char_min": 0.3, "dino": 0.2, "kf_sim": None}] +
+        [{"label": "good", "kind": "scene", "project": "b", "scene": k, "clip": "c", "mtime": 1, "motion": 3.0 + k,
+          "char_min": 0.8, "dino": 0.6} for k in range(6)])
+p.log_samples(rows + rows[:2])  # 같은 것 두 번
+p.CALIB_LOG.write_text(p.CALIB_LOG.read_text() + "깨진 줄\n")
+assert len(calibrate.samples()) == len(rows)
+sg = {x["name"]: x for x in calibrate.suggestions()}
+assert set(sg) == {m[0] for m in calibrate.METRICS} and set(sg) <= set(p.TUNABLE)
+assert (sg["MOTION_MIN"]["n_bad"], sg["MOTION_MIN"]["n_good"], sg["MOTION_MIN"]["current"]) == (4, 6, p.MOTION_MIN)
+assert 0.9 < sg["MOTION_MIN"]["value"] < 3.0
+assert sg["CHAR_SIM_MIN"]["value"] is None and sg["CHAR_SIM_MIN"]["n_bad"] == 1  # '캐릭터 깨짐' 기록은 하나뿐
+# 적용: thresholds.json에 쓰고 다음 실행(가져올 때)부터. 고칠 수 있는 이름만
+calibrate.apply({"MOTION_MIN": 1.8, "DINO_MIN": None, "SCENE_MAX": 9})
+assert calibrate.overrides() == {"MOTION_MIN": 1.8}
+# 화면 '지금' 값은 다음 실행에 쓸 값 (화면 프로세스의 pipeline 값은 시작할 때 읽은 그대로라 쓰지 않는다)
+assert calibrate.current("MOTION_MIN") == 1.8 and p.MOTION_MIN == p.DEFAULTS["MOTION_MIN"] == 2.0
+assert {x["name"]: x["current"] for x in calibrate.suggestions()}["MOTION_MIN"] == 1.8
+calibrate.apply({"DINO_MIN": 0.4})
+assert calibrate.overrides() == {"MOTION_MIN": 1.8, "DINO_MIN": 0.4}
+before = {k: getattr(p, k) for k in p.TUNABLE}
+assert p.load_thresholds() == {"MOTION_MIN": 1.8, "DINO_MIN": 0.4} and p.MOTION_MIN == 1.8 and p.DINO_MIN == 0.4
+bad_file = p.THRESHOLDS.with_name("bad.json")
+for txt in ("{", "[1, 2]", '{"MOTION_MIN": "많이"}'):
+    bad_file.write_text(txt)
+    assert p.load_thresholds(bad_file) == {} and p.MOTION_MIN == 1.8
+for k, v in before.items():
+    setattr(p, k, v)
+calibrate.reset()
+assert calibrate.overrides() == {} and p.load_thresholds() == {} and calibrate.current("MOTION_MIN") == 2.0
+# 최종 생성: 남아 있는 씬(바꿔 넣은 영상·정지 화면 대체·영상 없음 빼고)을 좋음으로
+d = Path(tempfile.mkdtemp())
+p._save(d / "manifest.json", {"scenes": [{"id": k, **({"source": {"scene": 0}} if k == 1 else {})} for k in range(4)]})
+for k in range(4):
+    sd = p.scene_dir(d, k)
+    sd.mkdir(parents=True)
+    (sd / "clip.mp4").write_text("x")
+    if k != 2:  # 2: 정지 화면 대체 (선정 후보 없음)
+        p._save(sd / "qa.json", {"selected": "c0_1.mp4"})
+    p._save(sd / "scores.json", {"c0_1.mp4": {"dino": 0.7, "motion": 4.0 + k, "chars": {"1": 0.8, "2": 0.6}}})
+    p._save(sd / "kf_scores.json", {"kf0_0.png": 0.75})
+    p._save(sd / "kf_qa.json", {"selected": "kf0_0.png"})
+(p.scene_dir(d, 3) / "clip.mp4").unlink()
+n0 = len(p.CALIB_LOG.read_text().splitlines())
+assert calibrate.record_final(d) == 1
+r = json.loads(p.CALIB_LOG.read_text().splitlines()[-1])
+assert (r["label"], r["scene"], r["motion"], r["dino"], r["char_min"], r["kf_sim"], r["clip"]) == ("good", 0, 4.0, 0.7, 0.6, 0.75, "c0_1.mp4")
+assert len(p.CALIB_LOG.read_text().splitlines()) == n0 + 1 and p.scene_metrics(d, {"id": 2}) is None
+
+# ── 검수 VLM: 큰 모델이 있으면 그것, 없고 8B만 있으면 8B ───────────────────
+real_list = p.ollama.list
+for have, want in (({p.VLM_MODEL, p.VLM_FALLBACK}, p.VLM_MODEL), ({p.VLM_FALLBACK}, p.VLM_FALLBACK),
+                   (set(), p.VLM_MODEL), (None, p.VLM_MODEL)):
+    p._vlm_cache.clear()
+    p.ollama.list = (lambda h=have: SimpleNamespace(models=[SimpleNamespace(model=x) for x in h])) if have is not None else (
+        lambda: (_ for _ in ()).throw(ConnectionError()))
+    assert p.vlm_model() == want, (have, p.vlm_model())
+p.ollama.list = lambda: SimpleNamespace(models=[])
+assert p.vlm_model() == want  # 한 번 정하면 다시 묻지 않는다
+p.ollama.list = real_list
+p._vlm_cache.clear()
+# 무서운 표정은 미달 (키프레임·영상 검수 프롬프트 모두)
+for prompt in (p.KF_VLM_PROMPT, p.VLM_PROMPT):
+    assert "아이가 무서워할" in prompt and "이빨·혀" in prompt and "화난" in prompt, prompt[:80]
+# 부분 클로즈업은 이빨을 보여 주려는 컷이 있어(티라노) 이빨이 보이는 것만으로는 미달이 아니다
+assert "아이가 무서워할" in p.DETAIL_RULE and "이빨이면 이빨이\n보이는 것은 정상" in p.DETAIL_RULE
+print("ok")
