@@ -665,6 +665,20 @@ p.comfy("keyframe.json", [Image.new("RGB", (8, 8))] * 2, d / "k.png", seed=1, wi
     {"text": "a", "images": [0], "mask": Image.new("L", (64, 32)), "strength": 1.0, "lora": None},
     {"text": "b", "images": [1], "mask": Image.new("L", (64, 32)), "strength": 1.0, "lora": None}])
 assert sum(v["class_type"] == "LoadImageMask" for v in sent.values()) == 2 and "{{" not in json.dumps(sent)
+# 1시간 안에 안 끝나면: ComfyUI에서 이 작업만 지우고 중단한 뒤 멈춘다 (다른 작업은 건드리지 않게 작업 번호로)
+stops, real_to, real_get = [], p.COMFY_TIMEOUT_SEC, FakeHttp.get
+FakeHttp.post_orig = FakeHttp.post
+FakeHttp.post = staticmethod(lambda url, json=None, **kw: stops.append((url.rsplit("/", 1)[1], json))
+                             if url.endswith(("/queue", "/interrupt")) else FakeHttp.post_orig(url, json=json, **kw))
+FakeHttp.get = staticmethod(lambda url, params=None, **kw: SimpleNamespace(json=lambda: {}) if "/history/" in url else real_get(url, params))
+p.COMFY_TIMEOUT_SEC, real_sleep, p.time.sleep = -1, p.time.sleep, lambda s: None
+try:
+    p.comfy("keyframe.json", [Image.new("RGB", (8, 8))], d / "t.png", seed=1, width=64, height=32)
+    raise AssertionError("타임아웃이면 멈춘다")
+except TimeoutError:
+    pass
+p.COMFY_TIMEOUT_SEC, p.time.sleep, FakeHttp.get, FakeHttp.post = real_to, real_sleep, staticmethod(real_get), staticmethod(FakeHttp.post_orig)
+assert stops == [("queue", {"delete": ["x"]}), ("interrupt", {"prompt_id": "x"})], stops
 p.httpx, p._ffmpeg = real
 
 # 캐릭터별 검수 계산 (checks.py, 모델 없이): 원에 팔이 뻗으면 꽉 찬 정도가 떨어지고, 둘로 나뉘면 조각 2

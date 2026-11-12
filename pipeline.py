@@ -1465,6 +1465,13 @@ def comfy(workflow, images, out, loras=(), files=None, also=(), regions=None, **
     deadline = time.time() + COMFY_TIMEOUT_SEC
     while not (h := httpx.get(f"{COMFY}/history/{pid}").json().get(pid)):
         if time.time() > deadline:
+            # 기다리기를 그만두면 ComfyUI의 이 작업도 멈춘다 (대기 중이면 지우고 도는 중이면 이 작업만 중단). 버려진 작업이
+            # 1시간 45분 넘게 메모리·GPU를 쓰고 있었다 (응가송 13번 씬)
+            try:
+                for path, data in (("queue", {"delete": [pid]}), ("interrupt", {"prompt_id": pid})):
+                    httpx.post(f"{COMFY}/{path}", json=data)
+            except httpx.HTTPError:
+                pass
             raise TimeoutError(f"ComfyUI 작업이 {COMFY_TIMEOUT_SEC}초 안에 끝나지 않았습니다.")
         time.sleep(2)
     if h["status"]["status_str"] != "success":
@@ -2390,6 +2397,9 @@ def clips(proj):
                         _clip(proj, s, out, drive, names, n_chars, n, None if drive else end_image(proj, s, scenes))
                 print(f"영상 생성 씬 {s['id'] + 1}/{len(scenes)} (시도 {attempt + 1}{', 뼈대 영상' if drive else ''})",
                       flush=True)
+                # 씬마다 모델을 내린다 (키프레임 단계처럼). 내리지 않고 씬 12개를 이어 만들었더니 ComfyUI가 42GB(RAM 36GB)까지 쌓여
+                # 스왑으로 50배 느려졌다. 모델 내리기로 0.7GB가 됐다. 다시 올리는 데 씬마다 20~30초
+                comfy_free()
         finally:
             comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
         _sub("score", proj)
