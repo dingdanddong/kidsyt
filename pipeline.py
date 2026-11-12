@@ -1070,19 +1070,20 @@ def _plan_cast(s, m):
 
 
 # 화면 위에 얹는 그래픽 (overlays.py). 콘티 전체를 보고 정해야 아껴 쓴다 (씬마다 따로 물으면 거의 모든 씬에 넣었다).
+# 화면 글자는 기본으로 넣지 않는다 (사용자 요청, 2026-11). 필요하면 편집기 '화면 그래픽' 탭이나 메모로 사람이 넣는다
 FX_SCHEMA = {
     "type": "object",
     "properties": {"scenes": {"type": "array", "items": {
         "type": "object",
-        "properties": {"scene": {"type": "integer"}, "text": {"type": "string"},
+        "properties": {"scene": {"type": "integer"},
                        "effect": {"type": "string", "enum": list(overlays.EFFECTS)},
                        "transition": {"type": "string", "enum": list(overlays.TRANSITIONS)}},
-        "required": ["scene", "text", "effect", "transition"],
+        "required": ["scene", "effect", "transition"],
     }}},
     "required": ["scenes"],
 }
 
-FX_PROMPT = """너는 유아용 동요 3D 애니메이션 편집자다. 콘티가 정해졌고, 영상 위에 얹을 큰 글자·효과와 컷 전환을 정한다.
+FX_PROMPT = """너는 유아용 동요 3D 애니메이션 편집자다. 콘티가 정해졌고, 영상 위에 얹을 효과와 컷 전환을 정한다.
 
 시나리오
 {scenario}
@@ -1092,9 +1093,6 @@ FX_PROMPT = """너는 유아용 동요 3D 애니메이션 편집자다. 콘티�
 
 필드: scenes — 씬마다 하나씩, 1번부터 {total}번까지 빠짐없이.
 - scene: 씬 번호
-- text: 화면 위쪽에 크게 띄울 한국어 글자. 대부분 씬은 빈 문자열("")이다. 노래·이야기의 중요한 순간에만, 영상 전체에서
-  {text_max}번 이하. 1~6글자로 짧게 (예: 출발!, 공룡 나라, 짠!, 최고!). 차례로 바뀌는 글자는 /로 나눈다 (예: 3/2/1/출발!).
-  가사를 그대로 옮기지 않는다 (가사는 자막으로 따로 나온다).
 - effect: 캐릭터 둘레에 얹을 효과. 대부분 none. sparkles(반짝이: 멋진 것·새로운 것을 보여 줄 때), hearts(좋아함·사랑),
   stars(신남·성공), notes(음표: 노래·춤), confetti(색종이: 축하·파티), question(물음표: 궁금함·찾기), exclamation(느낌표: 놀람).
   영상 전체에서 씬의 3분의 1 이하.
@@ -1113,16 +1111,15 @@ def needs_fx(m):
 
 
 def fix_fx(raw, scenes):
-    """LLM이 정한 그래픽을 규칙에 맞게: 정해진 값만, 글자는 짧게(따옴표 빼고), 전환은 새 컷의 첫 씬에만 (1번 씬 제외).
+    """LLM이 정한 그래픽을 규칙에 맞게: 정해진 값만, 전환은 새 컷의 첫 씬에만 (1번 씬 제외), 화면 글자는 비운다 (사람이 넣는다).
     빠진 씬은 없음으로 둔다 (그래픽은 없어도 영상이 된다)."""
     by_id = {x.get("scene"): x for x in (raw or {}).get("scenes", []) if isinstance(x, dict)}
     out = []
     for s in scenes:
         x = by_id.get(s["id"] + 1, {})
-        text = "/".join(overlays.text_tokens(re.sub(r"[\"“”‘’'`]", "", str(x.get("text", "")))))
         effect = x.get("effect") if x.get("effect") in overlays.EFFECTS else "none"
         trans = x.get("transition") if x.get("transition") in overlays.TRANSITIONS else "cut"
-        out.append({"overlay_text": text, "effect": effect,
+        out.append({"overlay_text": "", "effect": effect,
                     "transition": trans if is_shot(s) and s["id"] > 0 else "cut"})
     return out
 
@@ -1131,7 +1128,7 @@ def _plan_fx(m, scenario):
     scenes = m["scenes"]
     outline = "\n".join(f"{s['id'] + 1}. {'[새 컷] ' if is_shot(s) else ''}{s['end'] - s['start']:.1f}초 · "
                         f"{s['lyrics'] or '(간주)'} · {s.get('description', '')}" for s in scenes)
-    prompt = FX_PROMPT.format(scenario=scenario, outline=outline, total=len(scenes), text_max=max(2, round(len(scenes) / 5)))
+    prompt = FX_PROMPT.format(scenario=scenario, outline=outline, total=len(scenes))
     try:
         raw = _ask(prompt, FX_SCHEMA, 8192)
     except ValueError:  # 출력이 잘려 JSON이 깨진 경우: 그래픽 없이
@@ -1687,6 +1684,19 @@ def end_image(proj, s, scenes=None):
     return start_image(proj, nxt, scenes) if nxt and anchored(proj, nxt, scenes) else None
 
 
+SIZE = re.compile(r"\bsize:\s*([^.]+)", re.I)  # 캐릭터 설명의 크기 (예: Size: about half as tall as character 1)
+
+
+def size_text(s, chars, names):
+    """둘 이상 나오는 컷의 키프레임 프롬프트에 붙일 크기 문장. 캐릭터 설명의 'Size: …'를 그대로 쓰고 'character N'은 영어 이름으로.
+    참조 이미지는 캐릭터마다 따로 들어가 서로의 크기를 모르고, 기획 LLM에 맡기면 크기 문장을 빼먹었다 (황금응가 시험)."""
+    if not names or len(s.get("cast") or []) < 2:
+        return ""
+    name = lambda g: names[int(g[1]) - 1] if 0 < int(g[1]) <= len(names) else g[0]  # noqa: E731
+    return "".join(f" {names[k - 1][:1].upper()}{names[k - 1][1:]} is {re.sub(r'\bcharacter (\d+)', name, m[1].strip())}."
+                   for k in s["cast"] if k <= len(chars) and k <= len(names) and (m := SIZE.search(chars[k - 1][1])))
+
+
 def kf_variant_label(strength, lora_ref):
     return "참조만" if strength is None else f"LoRA {strength}" + (" + 참조" if lora_ref else ", 참조 없음")
 
@@ -1809,7 +1819,7 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
             if model == "qwen" and len(base_img) + len(refs) + bool(bg) > QWEN_REFS:  # Qwen은 3장까지: 넘치면 캐릭터를 한 장에
                 refs = [ref_image(proj, who)]
             refs = base_img + refs
-            prompt = memo_text(s) if s.get("memo") else anchor_text(s) if prev else keyframe_text(s)
+            prompt = (memo_text(s) if s.get("memo") else anchor_text(s) if prev else keyframe_text(s)) + size_text(s, chars, names)
             if strength is not None:
                 prompt += f" {names[lk - 1] if names else 'The character'} is {lora[1]}."
             if bg and refs:

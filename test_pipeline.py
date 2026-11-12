@@ -117,7 +117,7 @@ m = p._load(d / "manifest.json")
 # 콘티 1 + 씬 7 + 둘이 나오는 컷(1·3·5번 씬)의 캐릭터별 설명 3 + 화면 그래픽 1
 assert asked[0] == ["characters", "chorus_dance", "locations", "moves", "scenes"] and len(asked) == 12 and asked.count(["cast"]) == 3
 assert asked[-1] == ["scenes"] and not p.needs_fx(m)
-assert [(s["overlay_text"], s["effect"], s["transition"]) for s in m["scenes"][:2]] == [("출발!", "stars", "cut"), ("", "none", "cut")]
+assert [(s["overlay_text"], s["effect"], s["transition"]) for s in m["scenes"][:2]] == [("", "stars", "cut"), ("", "none", "cut")]
 # 새 컷은 첫 장면, 이어지는 씬도 시작 장면(FLF)을 키프레임 프롬프트로 받는다. 기획 요청마다 둘 다 받는다
 assert all("keyframe_prompt" in s for s in m["scenes"])
 assert [a for a in asked[1:-1] if a != ["cast"]] == [["keyframe_prompt", "motion_prompt"]] * 7
@@ -170,6 +170,12 @@ assert sm["scenes"][1]["motion_prompt"] == "The chick sways side to side."
 replies = iter(["The chick sings."] * p.PLAN_TRIES)
 p._plan_scene(sm["scenes"][1], sm, "농장")  # 끝내 들어 있으면 그대로 쓴다 (실행은 멈추지 않는다)
 assert sm["scenes"][1]["motion_prompt"] == "The chick sings."
+# 크기: 캐릭터 설명의 'Size: …'를 둘 이상 나오는 컷의 키프레임 프롬프트에 코드가 붙인다 ('character N'은 영어 이름으로)
+chs = [(None, "A fluffy puppy."), (None, "A shiny golden poop. Size: about half as tall as character 1. Very cute.")]
+two = {"cast": [1, 2]}
+assert p.size_text(two, chs, ["the fluffball", "the golden poop"]) == " The golden poop is about half as tall as the fluffball."
+assert p.size_text({"cast": [2]}, chs, ["the fluffball", "the golden poop"]) == "" and p.size_text(two, chs, None) == ""
+assert p.size_text(two, [(None, "a"), (None, "b")], ["x", "y"]) == ""
 
 # 다중 참조: {{IMAGE}} 쪽 노드(불러오기·크기 조정·인코딩)를 이미지마다 복제하고 ReferenceLatent를 이어 붙인다
 wf = p._add_refs(__import__("json").loads((p.WORKFLOWS / "keyframe.json").read_text()), 3)
@@ -694,6 +700,25 @@ _, _, probs = checks.assign(np.array([[0.8, 0.78]]), blobs[:2], ["a"], 0.5, 0.05
 assert probs == ["a: 두 번 나옴 (다른 자리 유사도 0.78)"]
 assert checks.assign(np.zeros((1, 0)), [], ["a"], 0.5, 0.05)[2] == ["a: 화면에서 찾지 못함"]
 assert checks.attached(two, disc(cx=80)).sum() == disc(cx=80).sum()  # 닿아 있는 조각만
+# 작은 캐릭터: 몸 전체가 아니라 조각만 잡히면, 가장 닮은 조각을 SAM2에 다시 물어 키운 윤곽으로 찾는다 (가짜 모델: 넓을수록 원본과 닮음)
+import torch  # noqa: E402
+
+ck = object.__new__(checks.Checker)
+ck.torch, ck.limits = torch, {"dup_margin": 0.05}
+ck.embed = lambda ims: torch.tensor([[min(im.width, 40) / 40, (1 - (min(im.width, 40) / 40) ** 2) ** 0.5] for im in ims])
+frame = np.full((100, 100, 3), 255, np.uint8)
+frame[30:70, 30:70] = (200, 160, 40)
+part, whole = np.zeros((100, 100), bool), np.zeros((100, 100), bool)
+part[30:40, 30:40], whole[30:70, 30:70] = True, True
+ck.amg = lambda image, **kw: {"masks": [part]}
+asked = []
+ck._point_masks = lambda fr, masks: (asked.append(len(masks)), [(0, [part, whole, whole])])[1]
+ref = Image.new("RGB", (60, 60), "white")
+ref.paste((200, 160, 40), (10, 10, 50, 50))
+f = ck.find(Image.fromarray(frame), [("poop", ref)], 0.5, work=100)
+assert f["sims"]["poop"] == 1.0 and f["boxes"]["poop"] == [30, 30, 70, 70] and not f["problems"] and asked == [1], f
+ck.amg = lambda image, **kw: {"masks": [whole]}  # 이미 찾았으면 다시 묻지 않는다
+assert ck.find(Image.fromarray(frame), [("poop", ref)], 0.5, work=100)["sims"]["poop"] == 1.0 and asked == [1]
 assert len(checks.interior_points(body)) == 3 and checks.interior_points(np.zeros((4, 4), bool)) == []
 im = Image.new("RGB", (100, 80), "white")
 im.paste((250, 220, 40), (20, 10, 51, 71))
@@ -827,17 +852,19 @@ ds = {"keyframe_prompt": "An extreme close-up of the T-rex's teeth.", "backgroun
 assert "only one part of the character's body fills the whole frame" in p.keyframe_text(ds)
 assert "middle of the picture" not in p.keyframe_text(ds) and not p.detail({}) and not p.detail(None)
 
-# 화면 그래픽 기획: 정해진 값만, 글자는 따옴표 빼고 짧게, 전환은 새 컷의 첫 씬에만 (1번 씬 제외), 빠진 씬은 없음
+# 화면 그래픽 기획: 정해진 값만, 화면 글자는 넣지 않는다(LLM이 써도 버림, 사람이 편집기에서 넣는다), 전환은 새 컷의 첫 씬에만 (1번 씬 제외),
+# 빠진 씬은 없음
 fs = [{"id": 0, "shot": True}, {"id": 1, "shot": False}, {"id": 2, "shot": True}, {"id": 3, "shot": True}]
 fx = p.fix_fx({"scenes": [{"scene": 1, "text": '"출발!"', "effect": "stars", "transition": "cloud"},
                           {"scene": 2, "text": "", "effect": "boom", "transition": "cloud"},
                           {"scene": 3, "text": "3/2/1", "effect": "none", "transition": "iris"}]}, fs)
-assert fx == [{"overlay_text": "출발!", "effect": "stars", "transition": "cut"},
+assert fx == [{"overlay_text": "", "effect": "stars", "transition": "cut"},
               {"overlay_text": "", "effect": "none", "transition": "cut"},
-              {"overlay_text": "3/2/1", "effect": "none", "transition": "iris"},
+              {"overlay_text": "", "effect": "none", "transition": "iris"},
               {"overlay_text": "", "effect": "none", "transition": "cut"}], fx
 assert p.fix_fx(None, fs)[0] == {"overlay_text": "", "effect": "none", "transition": "cut"}
 assert p.needs_fx({"story": {}, "scenes": [{"effect": "none"}, {}]}) and not p.needs_fx({"scenes": [{}]})
+assert "text" not in p.FX_SCHEMA["properties"]["scenes"]["items"]["properties"] and "글자" not in p.FX_PROMPT
 assert {"overlay_text", "effect", "transition"} <= set(p.PLAN_FIELDS)  # 기획부터 다시 하면 그래픽도 다시 정한다
 
 # 씬 그래픽: 전환은 새 컷으로 들어올 때(trans_in)와 다음 씬이 새 컷일 때(trans_out). 타이틀이 떠 있는 동안 시작하는 씬은 글자를 뺀다.

@@ -16,6 +16,7 @@ MASK_MIN, MASK_MAX = 0.003, 0.6  # 화면 대비 덩어리 크기: 너무 작은
 SAME = 0.5  # 작은 쪽의 이 비율 넘게 겹치면 같은 자리 (부분과 전체, 같은 캐릭터)
 APART = 0.2  # 이보다 덜 겹쳐야 다른 자리 (같은 캐릭터가 두 번 나왔는지 볼 때)
 PART_MIN = 0.1  # 캐릭터 영역에서 이 비율 이상인 조각만 '몸 조각'으로 센다 (떨어진 작은 점·소품은 빼고)
+GROW_TRY = 3  # 못 찾은 캐릭터마다 SAM2에 다시 물어 몸 전체로 키워 볼 가장 닮은 조각 수 (Checker.find)
 GROW_MAX = 2.5  # 몸 전체 윤곽(Checker.wholes)이 추적 영역의 이 배를 넘으면 배경까지 번진 것으로 보고 쓰지 않는다
 
 
@@ -188,15 +189,13 @@ class Checker:
         self.image = Sam2Model.from_pretrained(sam_model).to(self.device).eval()
         self.iproc = Sam2Processor.from_pretrained(sam_model)
 
-    def wholes(self, frame, masks):
-        """추적한 영역마다 안쪽 점으로 SAM2(그림 모드)에 다시 물어, 붙어 있는 부위까지 포함한 몸 전체 윤곽을 얻는다.
-        SAM2 영상 추적은 처음 모양을 기억해서 새로 뻗어 나온 팔다리를 영역에 넣지 않는다 (시험해 보니 빠졌다).
-        세 가지 크기 답 중, 추적 영역을 거의 다 품으면서 너무 크지 않은(배경까지 번지지 않은) 가장 큰 것을 추적 영역과 합친다.
-        그림 인코딩은 프레임마다 한 번 (캐릭터들을 한 번에 묻는다)."""
+    def _point_masks(self, frame, masks):
+        """영역마다 안쪽 점으로 SAM2(그림 모드)에 물어 세 가지 크기 답을 받는다 → [(영역 번호, 답 3개)] (점을 못 찍은 영역은 뺀다).
+        그림 인코딩은 한 번 (영역들을 한 번에 묻는다)."""
         pts = [interior_points(mk) for mk in masks]
         todo = [k for k, p in enumerate(pts) if p]
         if not todo:
-            return list(masks)
+            return []
         n = max(len(pts[k]) for k in todo)
         points = [pts[k] + [pts[k][-1]] * (n - len(pts[k])) for k in todo]  # 점 수를 맞춘다 (같은 점을 되풀이)
         inputs = self.iproc(images=Image.fromarray(frame), input_points=[points], input_labels=[[[1] * n] * len(todo)],
@@ -204,11 +203,17 @@ class Checker:
         with self.torch.no_grad():
             out = self.image(**inputs, multimask_output=True)
         cands = self.iproc.post_process_masks(out.pred_masks.cpu(), inputs["original_sizes"])[0].numpy().astype(bool)
+        return list(zip(todo, cands))
+
+    def wholes(self, frame, masks):
+        """추적한 영역마다 안쪽 점으로 SAM2(그림 모드)에 다시 물어, 붙어 있는 부위까지 포함한 몸 전체 윤곽을 얻는다.
+        SAM2 영상 추적은 처음 모양을 기억해서 새로 뻗어 나온 팔다리를 영역에 넣지 않는다 (시험해 보니 빠졌다).
+        세 가지 크기 답 중, 추적 영역을 거의 다 품으면서 너무 크지 않은(배경까지 번지지 않은) 가장 큰 것을 추적 영역과 합친다."""
         result = list(masks)
-        for i, k in enumerate(todo):
+        for k, cands in self._point_masks(frame, masks):
             mask = masks[k]
             area, best = mask.sum(), mask
-            for c in cands[i]:
+            for c in cands:
                 c = attached(c, mask)
                 if c.sum() <= GROW_MAX * area and np.logical_and(c, mask).sum() >= 0.9 * area and c.sum() > best.sum():
                     best = c
@@ -240,9 +245,17 @@ class Checker:
             if not (MASK_MIN <= frac <= MASK_MAX) or sum((box[0] == 0, box[1] == 0, box[2] == w, box[3] == h)) >= 3:
                 continue
             masks.append(mk)
-        names = [n for n, _ in refs]
-        sims = (self._ref_embs(refs) @ self._emb([crop_on_white(frame, mk) for mk in masks]).T
-                if masks else np.zeros((len(refs), 0)))
+        names, embs = [n for n, _ in refs], self._ref_embs(refs)
+        sims = embs @ self._emb([crop_on_white(frame, mk) for mk in masks]).T if masks else np.zeros((len(refs), 0))
+        # 작은 캐릭터는 몸 전체가 한 덩어리로 안 잡히고 조각만 잡힌다 (퐁퐁이 옆 절반 크기 황금응가: 소용돌이 일부, 유사도 0.30).
+        # 기준에 못 미친 캐릭터는 가장 닮은 조각 몇 개의 안쪽 점으로 SAM2에 다시 물어 얻은 큰 윤곽도 후보로 넣는다 (→ 0.85)
+        if masks:
+            parts = [masks[j] for k in range(len(refs)) if sims[k].max() < sim_min for j in np.argsort(sims[k])[::-1][:GROW_TRY]]
+            grown = [g for k, cands in self._point_masks(frame, parts) for c in cands
+                     if MASK_MIN <= (g := attached(c, parts[k])).mean() <= MASK_MAX] if parts else []
+            if grown:
+                masks += grown
+                sims = np.hstack([sims, embs @ self._emb([crop_on_white(frame, g) for g in grown]).T])
         chosen, got, problems = assign(sims, masks, names, sim_min, self.limits["dup_margin"])
         return {"sims": {n: round(g, 3) for n, g in zip(names, got)},
                 "boxes": {n: [round(v * ratio) for v in box_of(masks[c])] for n, c, g in zip(names, chosen, got)
