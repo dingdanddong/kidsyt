@@ -159,14 +159,20 @@ assert p.is_shot({"id": 0}) and not p.is_shot({"id": 3}) and p.cast({"id": 3}, 2
 
 # 입 동작(노래·말·웃음)이 든 씬 프롬프트는 다시 요청한다. 웃는 표정·노래에 맞춰 춤추기는 괜찮다
 assert not p.MOUTH.search("The chick smiles, dancing to the song and nodding.")
-assert [p.MOUTH.search(x) is not None for x in ("singing happily", "opens its mouth", "Laughing", "lip sync")] == [True] * 4
+assert [p.MOUTH.search(x) is not None for x in ("singing happily", "opens its mouth", "Laughing", "lip sync", "says hi")] == [True] * 5
+# 대사는 says 등 입 동작으로 걸리고, 따옴표는 다시 묻지 않고 표시만 지운다 (소유격 아포스트로피는 그대로)
+assert p.prompt_problems(["The pup says 'hello, poop!'"], "The pup waits.") == "입 동작(says), 정지 동작(waits)"
+assert p.unquote("A 'pushing' motion and a \"bloop bloop\" sound, the fluffball's tail.") == \
+    "A pushing motion and a bloop bloop sound, the fluffball's tail."
 sm = {"story": {"characters": ["the chick"]}, "scenes": [
     {"id": i, "start": 0, "end": 4, "lyrics": "", "shot": i == 0, "location": 1, "cast": [1], "description": "x",
      "background": "a farm"} for i in range(2)]}
-replies = iter(["The chick is singing happily.", "The chick sways side to side."])
-p.ollama.chat = lambda model, messages, format, **kw: Resp({"motion_prompt": next(replies)})
+replies, got = iter(["The chick is singing happily.", "The chick sways side to side in a 'happy' dance."]), []
+p.ollama.chat = lambda model, messages, format, **kw: (got.append(messages[0]["content"]), Resp({"motion_prompt": next(replies)}))[1]
 p._plan_scene(sm["scenes"][1], sm, "농장")
-assert sm["scenes"][1]["motion_prompt"] == "The chick sways side to side."
+assert sm["scenes"][1]["motion_prompt"] == "The chick sways side to side in a happy dance."  # 따옴표는 지운다
+assert "앞 답에" not in got[0] and got[1].endswith("앞 답에 입 동작(singing)이 있었다. 그 낱말 없이 몸동작으로 다시 써라.")
+assert "입 동작과 따옴표 대사·소리를 쓰지 않는다" in p.STORY_PROMPT and "입이 아니라 춤" in p.SCENE_PROMPT
 replies = iter(["The chick sings."] * p.PLAN_TRIES)
 p._plan_scene(sm["scenes"][1], sm, "농장")  # 끝내 들어 있으면 그대로 쓴다 (실행은 멈추지 않는다)
 assert sm["scenes"][1]["motion_prompt"] == "The chick sings."

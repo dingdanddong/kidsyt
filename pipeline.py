@@ -531,6 +531,8 @@ STORY_PROMPT = """너는 유아용 동요 3D 애니메이션 연출가다. 노�
 
 조건
 - 시나리오의 줄거리와 분위기를 따르고, 장면이 그 씬의 가사 내용과 맞게 한다.
+- description에 노래하기·말하기·웃음소리 같은 입 동작과 따옴표 대사·소리를 쓰지 않는다. 노래·인사·소리를 말하는 가사는
+  춤·손 흔들기·깡충 뛰기 같은 몸동작으로 쓴다 (다음 단계가 이 설명을 보고 영상 프롬프트를 쓴다).
 - 아이에게 무섭거나 위험한 장면은 넣지 않는다.
 - 캐릭터 설명에 있는 배경 표현(흰 배경, 배경 없음 등)은 원본 사진에 대한 설명일 뿐이니 무시한다."""
 
@@ -566,7 +568,8 @@ SCENE_PROMPT = """너는 유아용 동요 3D 애니메이션 연출가다. 곡 �
 - 동작은 캐릭터 몸에 있는 부위로만 한다. 병아리처럼 팔·손이 없는 캐릭터에게 "arms", "hands"를 쓰면
   영상 모델이 사람 팔을 새로 그려 캐릭터가 바뀐다. 날개를 파닥이기, 깡충 뛰기, 고개 끄덕이기처럼 쓴다.
 - 이번 씬 가사가 행동을 말하면 그 행동을 장면과 움직임의 중심으로 쓴다 (예: 배가 살살 → 배를 문지른다,
-  똑똑 노크 → 앞발로 두드린다, 안녕 반가워 → 손을 흔들어 인사한다). 대표 동작·후렴 안무는 그다음에 섞는다."""
+  똑똑 노크 → 앞발로 두드린다, 안녕 반가워 → 손을 흔들어 인사한다). 대표 동작·후렴 안무는 그다음에 섞는다.
+  노래하기·말하기·소리 내기를 말하는 가사(부르자, 랄랄라, 뿡뿡 소리)는 입이 아니라 춤·몸 흔들기 같은 몸동작으로 쓴다."""
 
 KEYFRAME_FIELD = f"""- keyframe_prompt: 이 컷 첫 장면 이미지 프롬프트, 영어. 등장 캐릭터가 배경 속에 함께 있는 모습,
   캐릭터의 동작·표정, 구도. 가만히 선 모습보다 동작 중의 생기 있는 자세로. {STYLE}"""
@@ -587,8 +590,26 @@ MOTION_FIELD = """- motion_prompt: 이 씬 {dur:.0f}초 동안의 움직임 프�
 # 기획 LLM이 조건을 어기고 쓰는 일이 있어(arms 금지를 어긴 것처럼) 코드에서 확인하고 다시 요청한다 (_plan_scene)
 MOUTH = re.compile(r"\b(?:sing|sings|singing|sang|hum|hums|humming|talk|talks|talking|speak|speaks|speaking|chant|chants|"
                    r"chanting|shout|shouts|shouting|yell|yells|yelling|laugh|laughs|laughing|giggle|giggles|giggling|"
-                   r"mouths?|lips?)\b", re.I)
+                   r"say|says|saying|said|whisper|whispers|whispering|mouths?|lips?)\b", re.I)
+# 따옴표로 감싼 글 (says 'hello', a 'popping' sound, 'pushing' motion). 이미지 모델이 그 글자를 화면에 그린다.
+# LLM은 다시 물어도 강조 따옴표('pushing')를 놓지 않아서, 다시 묻지 않고 따옴표 표시만 지운다 (unquote). 대사는 says 등 입 동작으로 걸린다.
+# 소유격(fluffball's ... children's)은 따옴표 바로 앞뒤가 글자라 빠진다
+QUOTE = re.compile(r"(?<![A-Za-z])['\"“”‘’]([^'\"“”‘’]{2,40})['\"“”‘’](?![A-Za-z])")
 PLAN_TRIES = 3  # 입 동작이 든 씬 프롬프트를 다시 요청하는 횟수. 끝내 들어 있으면 그대로 쓰고 로그에 남긴다
+RETRY_NOTE = "\n\n앞 답에 {why}이 있었다. 그 낱말 없이 몸동작으로 다시 써라."
+
+
+def unquote(text):
+    """따옴표 표시만 지운다 ('pushing' → pushing)."""
+    return QUOTE.sub(r"\1", text)
+
+
+def prompt_problems(texts, motion=""):
+    """기획 답의 금지 표현 → 다시 물을 때 알려 줄 문장 (없으면 ""). texts: 입 동작을 볼 글, motion: 정지 동작을 볼 글.
+    같은 질문을 되풀이하면 LLM이 같은 답을 냈다 (응가송: 3번 모두 같아 그대로 쓴 씬 여럿). 무엇이 틀렸는지 알려 주며 다시 묻는다."""
+    found = sorted({w.lower() for w in MOUTH.findall(" ".join(texts))})
+    still = sorted({w.lower() for w in STATIC.findall(motion)})
+    return ", ".join(([f"입 동작({', '.join(found)})"] if found else []) + ([f"정지 동작({', '.join(still)})"] if still else []))
 
 
 def characters(proj):
@@ -887,16 +908,15 @@ def _plan_scene(s, m, scenario):
         fields="\n".join(fields),
     )
     schema = {"type": "object", "properties": {k: {"type": "string"} for k in keys}, "required": keys}
+    ask = prompt
     for t in range(PLAN_TRIES):
-        out = _ask(prompt, schema, 8192)
-        found = sorted({w.lower() for k in keys for w in MOUTH.findall(out.get(k, ""))})
-        still = sorted({w.lower() for w in STATIC.findall(out.get("motion_prompt", ""))})
-        if not found and not still:
+        out = _ask(ask, schema, 8192)
+        if not (why := prompt_problems([out.get(k, "") for k in keys], out.get("motion_prompt", ""))):
             break
-        why = ", ".join(([f"입 동작({', '.join(found)})"] if found else []) + ([f"정지 동작({', '.join(still)})"] if still else []))
         print(f"씬 {s['id'] + 1} 프롬프트에 {why}이 있어 "
-              + ("다시 요청합니다" if t + 1 < PLAN_TRIES else f"{PLAN_TRIES}번 모두 같아 그대로 씁니다. 확인하세요"), flush=True)
-    s.update(out)
+              + ("다시 요청합니다" if t + 1 < PLAN_TRIES else f"{PLAN_TRIES}번 모두 남아 그대로 씁니다. 확인하세요"), flush=True)
+        ask = prompt + RETRY_NOTE.format(why=why)
+    s.update({k: unquote(v) for k, v in out.items()})
 
 
 # 정지 동작: 움직임 프롬프트에 이것만 쓰면 영상에서 캐릭터가 4초 내내 가만히 있다. 나오면 다시 요청한다 (_plan_scene, _plan_memo)
@@ -978,10 +998,10 @@ def _plan_memo(s, m, scenario):
         "scenes": {"type": "array", "items": {"type": "object", "properties": {
             "keyframe_prompt": {"type": "string"}, "motion_prompt": {"type": "string"}},
             "required": ["keyframe_prompt", "motion_prompt"]}}}, "required": ["background", "scenes"]}
-    out = None
+    out, ask = None, prompt
     for t in range(PLAN_TRIES):
         try:
-            got = _ask(prompt, schema, 8192)
+            got = _ask(ask, schema, 8192)
         except ValueError:
             continue
         got_scenes = got.get("scenes") or []
@@ -989,13 +1009,14 @@ def _plan_memo(s, m, scenario):
                                            for x in got_scenes):
             continue
         out = got
-        if not any(MOUTH.search(x["keyframe_prompt"] + " " + x["motion_prompt"]) or STATIC.search(x["motion_prompt"])
-                   for x in got_scenes):
+        if not (why := prompt_problems([x["keyframe_prompt"] + " " + x["motion_prompt"] for x in got_scenes],
+                                       " ".join(x["motion_prompt"] for x in got_scenes))):
             break
+        ask = prompt + RETRY_NOTE.format(why=why)
     for i, t in enumerate(group):
         if out:
-            t["keyframe_prompt"] = out["scenes"][i]["keyframe_prompt"].strip()
-            t["motion_prompt"] = out["scenes"][i]["motion_prompt"].strip()
+            t["keyframe_prompt"] = unquote(out["scenes"][i]["keyframe_prompt"].strip())
+            t["motion_prompt"] = unquote(out["scenes"][i]["motion_prompt"].strip())
             if (bg := out.get("background", "").strip()) and not memo.get("keep_bg"):
                 t["background"] = bg
         else:  # 메모 원문 그대로 (번역 단계가 영어로 옮긴다)
