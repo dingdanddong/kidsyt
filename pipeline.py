@@ -58,6 +58,8 @@ KF_VARIANTS_QWEN = [(None, True)] * 3  # Qwen은 klein으로 학습한 LoRA를 �
 QWEN_REFS = 3  # Qwen 편집 모델이 한 번에 받는 참조 이미지 수 (TextEncodeQwenImageEditPlus의 image1~3)
 COMFY = "http://127.0.0.1:8188"
 COMFY_TIMEOUT_SEC = 3600  # 작업 하나가 이보다 오래 걸리면 멈춘 것으로 본다
+# ComfyUI에 묻는 요청 하나의 응답 제한. httpx 기본 5초는 메모리가 모자라 ComfyUI가 잠깐 늦게 답할 때 실행 전체를 멈췄다 (응가송 13번 씬)
+COMFY_HTTP_SEC = 30
 PLAN_MODEL = "qwen3:14b"
 # 생각 모드가 없는 판. 기본 qwen3-vl:8b는 think=False를 줘도 생각을 수천 자 써서, 답이 비어 실행이 멈추거나 한 번에 20분 넘게 걸렸다.
 # 검수는 30B-A3B(전문가 혼합, 한 번에 3B만 계산해 8B와 속도가 비슷하다, 4비트 약 20GB)를 쓴다. 8B는 눈코입송 실측에서 6개 중 4개만
@@ -1479,18 +1481,23 @@ def comfy(workflow, images, out, loras=(), files=None, also=(), regions=None, **
     wf = _fill(wf, values)
     for ph in {v["inputs"]["image"] for v in wf.values() if str(v["inputs"].get("image", "")).startswith("{{")}:
         wf = _drop_image(wf, ph)  # 주지 않은 선택 그림(예: 끝 프레임)은 그 불러오기 노드를 뺀다
-    r = httpx.post(f"{COMFY}/prompt", json={"prompt": wf})
+    r = httpx.post(f"{COMFY}/prompt", json={"prompt": wf}, timeout=COMFY_HTTP_SEC)
     if r.status_code != 200:
         raise RuntimeError(f"ComfyUI가 워크플로를 거부했습니다: {r.text[:1000]}")
     pid = r.json()["prompt_id"]
     deadline = time.time() + COMFY_TIMEOUT_SEC
-    while not (h := httpx.get(f"{COMFY}/history/{pid}").json().get(pid)):
+    while True:
+        try:
+            if h := httpx.get(f"{COMFY}/history/{pid}", timeout=COMFY_HTTP_SEC).json().get(pid):
+                break
+        except httpx.TimeoutException:  # 늦게 답해도 작업은 돌고 있다: 멈추지 않고 다시 묻는다 (1시간이 넘으면 아래에서 멈춘다)
+            pass
         if time.time() > deadline:
             # 기다리기를 그만두면 ComfyUI의 이 작업도 멈춘다 (대기 중이면 지우고 도는 중이면 이 작업만 중단). 버려진 작업이
             # 1시간 45분 넘게 메모리·GPU를 쓰고 있었다 (응가송 13번 씬)
             try:
                 for path, data in (("queue", {"delete": [pid]}), ("interrupt", {"prompt_id": pid})):
-                    httpx.post(f"{COMFY}/{path}", json=data)
+                    httpx.post(f"{COMFY}/{path}", json=data, timeout=COMFY_HTTP_SEC)
             except httpx.HTTPError:
                 pass
             raise TimeoutError(f"ComfyUI 작업이 {COMFY_TIMEOUT_SEC}초 안에 끝나지 않았습니다.")
@@ -1516,7 +1523,7 @@ def comfy(workflow, images, out, loras=(), files=None, also=(), regions=None, **
 
 def comfy_free():
     try:
-        httpx.post(f"{COMFY}/free", json={"unload_models": True, "free_memory": True})
+        httpx.post(f"{COMFY}/free", json={"unload_models": True, "free_memory": True}, timeout=COMFY_HTTP_SEC)
     except httpx.HTTPError:  # ComfyUI가 꺼져 있으면 내릴 것도 없다 (합성만 다시 할 때)
         pass
 

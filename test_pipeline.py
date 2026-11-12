@@ -654,6 +654,7 @@ class FakeHttp:
         return SimpleNamespace(raise_for_status=lambda: SimpleNamespace(content=params["filename"].encode()))
 
 
+FakeHttp.TimeoutException, FakeHttp.HTTPError = p.httpx.TimeoutException, p.httpx.HTTPError
 real = (p.httpx, p._ffmpeg)
 p.httpx = FakeHttp
 p._ffmpeg = lambda *a, **kw: Path(a[-1]).write_bytes(Path(a[1]).read_bytes())  # 소리 빼기 대신 그대로 복사
@@ -671,6 +672,14 @@ p.comfy("keyframe.json", [Image.new("RGB", (8, 8))] * 2, d / "k.png", seed=1, wi
     {"text": "a", "images": [0], "mask": Image.new("L", (64, 32)), "strength": 1.0, "lora": None},
     {"text": "b", "images": [1], "mask": Image.new("L", (64, 32)), "strength": 1.0, "lora": None}])
 assert sum(v["class_type"] == "LoadImageMask" for v in sent.values()) == 2 and "{{" not in json.dumps(sent)
+# 진행 상황 질문에 ComfyUI가 늦게 답해도(메모리 부족) 멈추지 않고 다시 묻는다
+late, real_get = [], FakeHttp.get
+FakeHttp.get = staticmethod(lambda url, params=None, **kw: (late.append(kw.get("timeout")), (_ for _ in ()).throw(FakeHttp.TimeoutException("늦음")))[1]
+                            if "/history/" in url and len(late) < 2 else real_get(url, params, **kw))
+real_sleep, p.time.sleep = p.time.sleep, lambda s: None
+p.comfy("keyframe.json", [Image.new("RGB", (8, 8))], d / "late.png", seed=1, width=64, height=32)
+p.time.sleep, FakeHttp.get = real_sleep, staticmethod(real_get)
+assert late == [p.COMFY_HTTP_SEC] * 2 and (d / "late.png").exists()
 # 1시간 안에 안 끝나면: ComfyUI에서 이 작업만 지우고 중단한 뒤 멈춘다 (다른 작업은 건드리지 않게 작업 번호로)
 stops, real_to, real_get = [], p.COMFY_TIMEOUT_SEC, FakeHttp.get
 FakeHttp.post_orig = FakeHttp.post
