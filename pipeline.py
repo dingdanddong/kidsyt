@@ -8,7 +8,7 @@
 메모리: torch를 쓰는 단계(분리, 정렬, 수치 검수)는 별도 프로세스로 돌려 끝나면 반환된다.
 Ollama 모델은 LLM 구간이 어떻게 끝나든(정상·에러·중지) 내리고 내려갈 때까지 확인한다. ComfyUI는 /free를 부른다.
 
-실행: python pipeline.py run projects/<이름> [--until keyframes|clips]
+실행: python pipeline.py run projects/<이름> [--until clips|final]
 """
 
 import fcntl
@@ -157,9 +157,9 @@ def _load(path):
     return json.loads(path.read_text()) if path.exists() else None
 
 
-RUN_START = ("== 전체 실행합니다", "== 키프레임까지 실행합니다", "== 컷별 영상까지 실행합니다",
+RUN_START = ("== 전체 실행합니다", "== 컷별 영상까지 실행합니다",
              "== 최종 영상을 만듭니다")  # 화면 로그는 마지막 시작 줄부터
-RUN_UNTIL = {None: RUN_START[0], "keyframes": RUN_START[1], "clips": RUN_START[2], "final": RUN_START[3]}
+RUN_UNTIL = {None: RUN_START[0], "clips": RUN_START[1], "final": RUN_START[2]}
 
 
 def working(proj, scene=None, stage=None):
@@ -2731,7 +2731,7 @@ def compose(proj, quality=None):
 
 
 def run(proj, until=None):
-    """until: None(전체: 미리보기 720p까지), keyframes, clips(합성 전까지), final(최종 생성: 편집한 그대로 1080p 합성만)."""
+    """until: None(전체: 미리보기 720p까지), clips(합성 전까지), final(최종 생성: 편집한 그대로 1080p 합성만)."""
     def step(name, done, fn):
         if not done:
             print(f"== {name}", flush=True)
@@ -2757,9 +2757,6 @@ def run(proj, until=None):
             return
         step("기획", False, lambda: plan(proj))
         step("키프레임", False, lambda: keyframes(proj))
-        if until == "keyframes":
-            print("== 키프레임까지 완료. 화면에서 확인 후 전체 실행", flush=True)
-            return
         step("영상 생성·검수", False, lambda: clips(proj))
         working(proj)
         if until == "clips":  # 컷별 영상: 합성하지 않고 멈춘다. 씬마다 확인하고 영상 다시를 누른 뒤 전체 실행(합성만)
@@ -2885,80 +2882,33 @@ def log_samples(rows):
                 f.write(json.dumps({**r, "time": time.strftime("%Y-%m-%d %H:%M")}, ensure_ascii=False) + "\n")
 
 
-def pick_keyframe(proj, i, name):
-    """사람이 고른 키프레임 후보(kf*_*.png)를 씬 i의 키프레임으로 쓴다. 키프레임이 바뀐 것처럼 다시 만든다 (reset_scene picked)."""
-    d = scene_dir(proj, i)
-    shutil.copy(d / name, d / "keyframe.part.png")
-    (d / "keyframe.part.png").rename(d / "keyframe.png")
-    if isinstance(sc := (_load(d / "kf_scores.json") or {}).get(name), (int, float)):  # 사람이 고른 키프레임: 좋음
-        log_samples([{"label": "good", "kind": "keyframe", "project": proj.name, "scene": i, "kf_sim": sc, "clip": name}])
-    qa = _load(d / "kf_qa.json") or {}
-    qa.pop("fallback", None)
-    _save(d / "kf_qa.json", {**qa, "selected": name, "manual": True})
-    reset_scene(proj, i, picked=True)
-
-
-def _clear(proj, i, keep_kf=True):
-    """씬 i의 결과 파일을 지운다. 시작 이미지(start.png)는 남기고, keep_kf면 키프레임과 그 후보·검수 기록(kf*)도 남긴다."""
+def _clear(proj, i):
+    """씬 i의 영상 결과를 지운다. 시작 이미지(start.png), 키프레임과 그 후보·검수 기록(kf*)은 남긴다."""
     for f in scene_dir(proj, i).glob("*"):
-        if f.name != "start.png" and not (keep_kf and (f.name == "keyframe.png" or f.name.startswith("kf"))):
+        if f.name != "start.png" and f.name != "keyframe.png" and not f.name.startswith("kf"):
             f.unlink()
 
 
-def reset_scene(proj, i, keyframe=False, picked=False):
-    """씬 i를 다시 만들게 결과를 지운다. keyframe=True면 키프레임도 지운다. picked=True: 키프레임을 직접 바꿔 골랐다
-    (키프레임은 남기고, 키프레임이 바뀐 것처럼 그 뒤를 다시 만든다).
-    - 영상만: 같은 컷의 뒤 씬 중 이 씬 마지막 프레임에서 잇는 씬(예전 방식)을 지운다. 자기 키프레임에서 시작하는 씬은 그대로.
-    - 키프레임이 바뀌면: 이 키프레임을 고쳐 그린 같은 컷의 뒤 씬(키프레임·영상)을 모두 지우고, 이 키프레임에서 끝나는
-      앞 씬 영상도 지운다 (FLF).
-    다음 컷부터는 자기 키프레임에서 시작하므로 그대로 둔다."""
-    for t in redo_targets(proj, i, keyframe or picked):
+def reset_scene(proj, i):
+    """씬 i 영상을 다시 만들게 지운다 (키프레임은 남긴다). 같은 컷의 뒤 씬 중 이 씬 마지막 프레임에서 잇는 씬(예전 방식)은 통째로
+    지운다. 자기 키프레임에서 시작하는 씬과 다음 컷은 그대로 둔다."""
+    for t in redo_targets(proj, i):
         if t == i:
-            _clear(proj, i, keep_kf=not keyframe)
-        elif t < i:
-            _clear(proj, t)  # 앞 씬 영상은 이 키프레임에서 끝난다 (키프레임은 그대로)
+            _clear(proj, i)
         else:
             shutil.rmtree(scene_dir(proj, t), ignore_errors=True)
     drop_videos(proj)
 
 
-def redo_targets(proj, i, keyframe=False, scenes=None):
-    """씬 i를 다시 만들 때 영상을 함께 다시 만드는 씬 번호 (reset_scene). keyframe: 키프레임도 바뀌는지.
-    영상만: 이 씬 + 같은 컷에서 이 씬 마지막 프레임에서 잇는 뒤 씬(예전 방식). 키프레임까지: 이 키프레임에서 끝나는 앞 씬(FLF) +
-    이 씬 + 이 키프레임을 고쳐 그린 같은 컷의 뒤 씬 전부."""
+def redo_targets(proj, i, scenes=None):
+    """씬 i 영상을 다시 만들 때 함께 다시 만드는 씬 번호 (reset_scene): 이 씬 + 같은 컷에서 이 씬 마지막 프레임에서 잇는 뒤 씬(예전 방식)."""
     scenes = scenes or _load(proj / "manifest.json")["scenes"]
-    out = [i - 1] if keyframe and anchored(proj, scenes[i], scenes) else []
-    out.append(i)
+    out = [i]
     for t in scenes[i + 1:]:
-        if is_shot(t) or (not keyframe and anchored(proj, t, scenes)):
+        if is_shot(t) or anchored(proj, t, scenes):
             break
         out.append(t["id"])
     return out
-
-
-def edit_prompts(proj, i, motion=None, keyframe=None):
-    """사람이 고친 프롬프트를 저장하고 그 씬을 다시 만들게 결과를 지운다 (바뀐 것만). 움직임만 바뀌면 이 씬 영상만,
-    키프레임 프롬프트가 바뀌면 키프레임부터 (redo_targets). 한국어가 섞여 있으면 다음 실행의 기획 단계에서 영어로 옮긴다 (_translate).
-    → (키프레임이 바뀌었는지, 다시 만드는 씬 번호 목록). 바뀐 것이 없으면 (False, [])."""
-    m = _load(proj / "manifest.json")
-    s = m["scenes"][i]
-    motion, keyframe = (motion or "").strip(), (keyframe or "").strip()
-    new_mo = bool(motion) and motion != s.get("motion_prompt")
-    new_kf = bool(keyframe) and keyframe != s.get("keyframe_prompt")
-    if not (new_mo or new_kf):
-        return False, []
-    targets = redo_targets(proj, i, new_kf, m["scenes"])
-    if new_mo:
-        s["motion_prompt"] = motion
-        s.pop("motion_prompt_ko", None)
-    if new_kf:
-        s["keyframe_prompt"] = keyframe
-        s.pop("keyframe_prompt_ko", None)
-        s.pop("keyframe_cast", None)  # 영역 분할용 캐릭터별 문장은 새 프롬프트로 다시 받는다 (기획 단계)
-    s["edited"] = time.strftime("%Y-%m-%d %H:%M")
-    _save(proj / "manifest.json", m)
-    reset_scene(proj, i, keyframe=new_kf)
-    return new_kf, targets
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """모델 없이 도는 계산 로직 확인. 실행: .venv/bin/python test_pipeline.py"""
 
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -203,8 +204,6 @@ for i, names in enumerate([("keyframe.png", "clip.mp4"), ("start.png", "c0_0.mp4
 p.reset_scene(d, 1)
 assert [f.name for f in (d / "scenes/001").iterdir()] == ["start.png"] and not (d / "scenes/002").exists()
 assert sorted(f.name for f in (d / "scenes/000").iterdir()) == ["clip.mp4", "keyframe.png"]
-p.reset_scene(d, 0, keyframe=True)
-assert not any((d / "scenes/000").iterdir()) and not (d / "scenes/001").exists()
 # 컷이 있으면 같은 컷의 뒤 씬만 지우고, 다음 컷(자기 키프레임에서 시작)은 그대로 둔다
 p._save(d / "manifest.json", {"scenes": [{"id": 0, "shot": True}, {"id": 1, "shot": False}, {"id": 2, "shot": True}]})
 for i, names in enumerate([("keyframe.png", "clip.mp4"), ("start.png", "clip.mp4"), ("keyframe.png", "clip.mp4")]):
@@ -302,18 +301,16 @@ p._save(d / "scenes/000/kf_qa.json", {**p._load(d / "scenes/000/kf_qa.json"), "s
 assert p.kf_lock(d, p._load(d / "manifest.json")["scenes"])[:3] == ["klein", 0.8, False]
 made.clear()
 for i in (2, 3):
-    p.reset_scene(d, i, keyframe=True)
+    shutil.rmtree(p.scene_dir(d, i))
 p.keyframes(d)
 assert [imgs for sc, _, imgs, _, _ in made if sc == "002"] == [0, 0, 0] and {m[3][0] for m in made} == {("pup.safetensors", 0.8)}
 s3 = [m for m in made if m[0] == "003"]
 assert [imgs for _, _, imgs, _, _ in s3] == [1, 1, 1] and "only for the place" in s3[1][4] and "other reference" not in s3[1][4]
-# 영상만 다시: 키프레임과 후보·기록은 남긴다. 키프레임부터 다시: 모두 지운다
+# 영상만 다시: 키프레임과 후보·기록은 남긴다
 (d / "scenes/000/clip.mp4").write_text("x")
 p.reset_scene(d, 0)
 assert sorted(f.name for f in (d / "scenes/000").iterdir()) == \
     ["keyframe.png", "kf0_0.png", "kf0_1.png", "kf0_2.png", "kf_qa.json", "kf_scores.json"]
-p.reset_scene(d, 0, keyframe=True)
-assert not any((d / "scenes/000").iterdir())
 p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
 
 # VLM 판정: 답이 비거나 형식이 틀리면 다시 묻고, 끝내 못 읽으면 미달로 본다 (밤새 돌던 실행이 멈추지 않게)
@@ -424,7 +421,7 @@ assert [(len(i), loras, [(len(r["images"]), r["lora"]) for r in kw["regions"]]) 
 assert "kdspup" in made[0][2]["regions"][1]["text"] and "chick" not in made[0][2]["regions"][1]["text"]
 assert p._load(d / "scenes/000/kf_qa.json")["variants"]["kf0_0.png"] == "LoRA 0.6 + 참조 · 영역 분할"
 # 캐릭터별 검수(SAM2)에 걸린 후보는 VLM에 보내지 않는다
-p.reset_scene(d, 0, keyframe=True)
+shutil.rmtree(p.scene_dir(d, 0))
 p._sub = lambda stage, proj: (p._save(proj / "scenes/000/kf_scores.json", {c.name: 0.7 for c in proj.glob("scenes/000/kf*_*.png")}),
                               p._save(proj / "scenes/000/kf_chars.json", {"kf0_0.png": {"problems": ["the pup·the chick: 합쳐짐"]}}))
 p.keyframes(d)
@@ -494,15 +491,6 @@ assert qa["variants"]["kf0_0.png"] == "klein · LoRA 0.6 + 참조"
 # 첫 컷에서 Qwen이 뽑혔으니 다음 컷은 Qwen만. 둘이 나오는 컷도 영역 분할, LoRA 없이 캐릭터마다 참조 한 장 (+ 같은 장소의 앞 컷 키프레임은 배경 조건에)
 q1 = [m for m in made if m != "free" and m[0] == "001"]
 assert {m[1] for m in q1} == {"keyframe_qwen.json"} and len(q1) == 3 and all([(len(r["images"]), r["lora"]) for r in m[4]] == [(1, None), (1, None), (1, None)] for m in q1)
-# 직접 고르기: 그 후보를 키프레임으로, 이 컷 영상은 다시
-(d / "scenes/000/clip.mp4").write_text("x")
-p.pick_keyframe(d, 0, "kf0_1.png")
-qa = p._load(d / "scenes/000/kf_qa.json")
-assert qa["selected"] == "kf0_1.png" and qa["manual"] and not (d / "scenes/000/clip.mp4").exists()
-# 사람이 고른 키프레임 점수는 '좋음'으로 보정 기록에 남는다 (기준값 자동 보정)
-got = [__import__("json").loads(x) for x in p.CALIB_LOG.read_text().splitlines()]
-assert got[-1]["label"] == "good" and got[-1]["kind"] == "keyframe" and got[-1]["kf_sim"] == p._load(d / "scenes/000/kf_scores.json")["kf0_1.png"]
-assert (d / "scenes/000/keyframe.png").read_bytes() == (d / "scenes/000/kf0_1.png").read_bytes()
 p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
 
 # 클립: 뼈대 영상이 있으면 Animate 2, 없으면 참조 패널(노드가 있을 때), 아니면 기본. 모두 마지막 프레임 PNG를 함께 받는다
@@ -798,18 +786,10 @@ ends.clear(), rounds.clear()
 p.clips(d)
 assert rounds == [2] and ends == {} and not list((d / "scenes/002").glob("c1_*"))
 p._clip, p.comfy_free, p._sub, p.judge, p.unload = real
-# 다시 만들기: 영상만이면 그 씬만 (뒤 씬은 자기 키프레임에서 시작). 키프레임을 다시 하면 그 키프레임을 고쳐 그린 뒤 씬과
-# 그 키프레임에서 끝나는 앞 씬 영상도
+# 다시 만들기: 그 씬 영상만 (뒤 씬은 자기 키프레임에서 시작)
 p.reset_scene(d, 1)
 assert not (d / "scenes/001/clip.mp4").exists() and (d / "scenes/001/keyframe.png").exists()
 assert (d / "scenes/002/clip.mp4").exists() and (d / "scenes/000/clip.mp4").exists()
-(d / "scenes/001/clip.mp4").write_text("x")
-p.reset_scene(d, 1, keyframe=True)
-assert not (d / "scenes/001/keyframe.png").exists() and not (d / "scenes/002").exists()
-assert not (d / "scenes/000/clip.mp4").exists() and (d / "scenes/000/keyframe.png").exists()
-assert (d / "scenes/003/clip.mp4").exists()  # 다음 컷은 그대로
-p.pick_keyframe(d, 3, "kf0_1.png")  # 직접 고른 키프레임: 4번 씬(3번 키프레임을 고쳐 그림)을 다시
-assert not (d / "scenes/004").exists() and (d / "scenes/003/keyframe.png").exists() and not (d / "scenes/003/clip.mp4").exists()
 # 대체 클립: 끝이 있으면 줌 대신 시작 그림 → 끝 그림으로 서서히 바뀌고, 다음 씬 시작용 마지막 그림은 끝 그림
 args, real = [], p._ffmpeg
 p._ffmpeg = lambda *a, **kw: (args.append(a), Path(a[-1]).write_text("x"))
@@ -1068,42 +1048,17 @@ p.comfy, p.comfy_free, p.comfy_has, p.plan = real
 assert "3D animated movie" in p.STYLE and p.STYLE in p.KEYFRAME_FIELD and "2D" not in p.KEYFRAME_FIELD
 assert "3D 애니메이션" in p.STORY_PROMPT and p.STYLE in p.region_bg_text({"background": "a farm"}) and p.STYLE in p.BASE_PROMPT
 
-# 컷별 영상 + 프롬프트 수정: 움직임만 고치면 그 씬 영상만, 키프레임을 고치면 그 키프레임에서 끝나는 앞 씬 영상과
-# 그 키프레임을 고쳐 그린 같은 컷의 뒤 씬도 다시 만든다. 한국어로 고치면 다음 실행의 기획 단계에서 영어로 옮긴다
+# 다시 만들기 범위: 영상만 (컷 안 뒤 씬은 자기 키프레임에서 시작)
 d = Path(tempfile.mkdtemp())
 (d / "characters").mkdir()
 Image.new("RGB", (8, 8), "white").save(d / "characters/1.png")
 (d / "characters/1.txt").write_text("노란 병아리")
 sc = [{"id": i, "start": i * 4.0, "end": i * 4.0 + 4, "shot": i in (0, 3), "cast": [1], "location": 1, "background": "a farm",
        "keyframe_prompt": f"pose {i}", "motion_prompt": f"move {i}", "layout": "", "keyframe_cast": ["x"]} for i in range(5)]
+sc[1]["motion_prompt"] = "병아리가 날개를 파닥인다"  # 메모 원문처럼 한국어가 남은 프롬프트
 p._save(d / "manifest.json", {"story": {"characters": ["the chick"]}, "scenes": sc})
 assert [p.redo_targets(d, i) for i in range(5)] == [[0], [1], [2], [3], [4]]
-assert [p.redo_targets(d, i, True) for i in range(5)] == [[0, 1, 2], [0, 1, 2], [1, 2], [3, 4], [3, 4]]
-
-
-def fill():
-    for i in range(5):
-        sd = p.scene_dir(d, i)
-        sd.mkdir(parents=True, exist_ok=True)
-        for f_ in ("keyframe.png", "clip.mp4", "c0_0.mp4", "qa.json"):
-            (sd / f_).write_text("x")
-    (d / "final.mp4").write_text("x")
-
-
-fill()
-assert p.edit_prompts(d, 1, "move 1", "pose 1") == (False, [])  # 바뀐 것이 없으면 아무것도 지우지 않는다
-assert (d / "final.mp4").exists()
-assert p.edit_prompts(d, 1, "병아리가 날개를 파닥인다", "pose 1") == (False, [1])
 got = p._load(d / "manifest.json")["scenes"]
-assert got[1]["motion_prompt"] == "병아리가 날개를 파닥인다" and got[1]["edited"] and got[1]["keyframe_cast"] == ["x"]
-assert not (d / "scenes/001/clip.mp4").exists() and (d / "scenes/001/keyframe.png").exists() and not (d / "final.mp4").exists()
-assert all((d / f"scenes/{i:03d}/clip.mp4").exists() for i in (0, 2, 3, 4))
-fill()
-assert p.edit_prompts(d, 1, "", "the chick bows") == (True, [0, 1, 2])
-got = p._load(d / "manifest.json")["scenes"]
-assert got[1]["keyframe_prompt"] == "the chick bows" and "keyframe_cast" not in got[1] and got[1]["motion_prompt"] == "병아리가 날개를 파닥인다"
-assert not (d / "scenes/000/clip.mp4").exists() and (d / "scenes/000/keyframe.png").exists()  # 앞 씬: 영상만
-assert not (d / "scenes/001/keyframe.png").exists() and not (d / "scenes/002").exists() and (d / "scenes/003/clip.mp4").exists()
 # 번역: 한국어가 섞인 프롬프트만 영어로, 고친 원문은 _ko에 남는다. 영어로 옮기지 못하면 다시 묻는다
 assert p.needs_translate(got[1]) and not p.needs_translate(got[0])
 asked = []
