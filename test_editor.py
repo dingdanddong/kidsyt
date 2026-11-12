@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -45,7 +46,8 @@ def scenes():
 def tiny(suffix=".mov", hdr=False, fps=30):
     """올릴 영상 (작은 테스트 영상, 소리 포함). hdr: 아이폰 HDR처럼 BT.2020 PQ 표시"""
     out = Path(tempfile.mkdtemp()) / f"v{suffix}"
-    tags = ["-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc"] if hdr else []
+    # 출력 옵션(-color_trc 등)은 이 ffmpeg에서 원색·전달 함수가 파일에 안 남아 프레임에 붙인다
+    tags = ["-vf", "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc"] if hdr else []
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc=size=66x40:rate={fps}:duration=1",
                     "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", *tags, "-shortest",
                     str(out)], check=True)
@@ -53,8 +55,9 @@ def tiny(suffix=".mov", hdr=False, fps=30):
 
 
 def probe(f):
-    return json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(f)],
-                                     capture_output=True, text=True, check=True).stdout)["streams"]
+    """스트림마다 (종류, 정보 줄). Mac 설치에는 ffprobe가 없어 ffmpeg가 찍는 정보를 읽는다."""
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(f)], capture_output=True, text=True).stderr
+    return re.findall(r"Stream #\S+: (\w+): (.*)", err)
 
 
 fill()
@@ -94,14 +97,14 @@ assert p._load(d / "manifest.json") == before and not list(editor.edits_dir(d).g
 f = editor.put_video(d, 2, 3, tiny(".mov"), ".MOV")
 assert f.suffix == ".mp4" and [x.name for x in editor.edits_dir(d).glob("up_*")] == [f.name]  # 원본은 지운다
 st = probe(f)
-assert [x["codec_type"] for x in st] == ["video"] and st[0]["codec_name"] == "h264" and st[0]["r_frame_rate"] == f"{p.FPS}/1"
-assert (st[0]["width"], st[0]["height"], st[0]["pix_fmt"], st[0]["color_space"]) == (66, 40, "yuv420p", "bt709")
+assert [k for k, _ in st] == ["Video"] and st[0][1].startswith("h264") and f" {p.FPS} fps" in st[0][1], st
+assert "yuv420p(tv, bt709" in st[0][1] and " 66x40" in st[0][1], st
 # 아이폰 HDR(PQ·BT.2020) 영상은 SDR(BT.709)로 톤 매핑한다
 hdr_in = Path(tempfile.mkdtemp()) / "hdr.mov"
 hdr_in.write_bytes(tiny(".mov", hdr=True))
 assert editor.normalize_video(hdr_in, hdr_in.with_name("sdr.mp4")) is True
-st = probe(hdr_in.with_name("sdr.mp4"))[0]
-assert (st["color_transfer"], st["color_primaries"]) == ("bt709", "bt709")
+st = probe(hdr_in.with_name("sdr.mp4"))[0][1]
+assert re.search(r"\(tv, bt709[,)]", st), st  # 행렬·원색·전달 함수가 모두 bt709면 하나로 찍힌다 (다르면 bt709/bt2020/... 처럼)
 sdr_in = hdr_in.with_name("plain.mp4")
 sdr_in.write_bytes(tiny(".mp4"))
 assert editor.normalize_video(sdr_in, sdr_in.with_name("plain_out.mp4")) is False
@@ -139,7 +142,7 @@ assert not editor.pending(d)
 # 메모 이유(캐릭터 깨짐·움직임 적음 등)를 고르면 재생성할 때 지우는 원래 영상의 검수 점수를 '나쁨'으로 남긴다 (기준값 자동 보정)
 m3 = editor.save_memo(d, 2, 3, "edit", "배경을 밤하늘로", reasons=["still", "x"])  # 지금 장면 고치기 (2·3번 씬, 3번은 2번의 이어지는 씬)
 assert editor.pending(d)[m3]["reasons"] == ["still"]
-m4 = editor.save_memo(d, 5, 5, "new", "모두 손을 흔든다", start=buf.getvalue(), end=buf.getvalue())
+m4 = editor.save_memo(d, 5, 5, "new", "모두 손을 흔든다", start=buf.getvalue(), end=buf.getvalue(), keep_bg=True)
 for k, mo in ((2, 0.4), (5, 3.0)):
     p._save(p.scene_dir(d, k) / "qa.json", {"selected": "c0_0.mp4"})
     p._save(p.scene_dir(d, k) / "scores.json", {"c0_0.mp4": {"dino": 0.6, "motion": mo, "chars": {"1": 0.7, "2": 0.5}}})
@@ -154,6 +157,7 @@ assert [x["shot"] for x in s] == [True, False, True, False, True, True]
 assert s[2]["memo"]["id"] == m3 and s[2]["memo"]["mode"] == "edit" and s[2]["memo"]["keyframe"] == "pose 2"
 assert s[2]["memo"]["base"] and (d / s[2]["memo"]["base"]).exists()  # 고쳐 그릴 바탕 (지우기 전 시작 그림)
 assert s[3]["memo_id"] == m3 and "memo" not in s[3] and "source" not in s[3]
+assert s[5]["memo"]["keep_bg"] and not s[2]["memo"]["keep_bg"]  # 배경 유지는 기획·키프레임 단계까지 넘어간다
 assert not any(k in s[2] for k in ("keyframe_prompt", "motion_prompt", "keyframe_cast"))
 assert not p.scene_dir(d, 2).exists() and not p.scene_dir(d, 3).exists() and (p.scene_dir(d, 4) / "clip.mp4").exists()
 assert s[5]["start_override"] and s[5]["end_override"] and s[5]["memo"]["base"] is None  # 시작 그림이 있으면 바탕이 필요 없다
@@ -193,6 +197,7 @@ assert s[2]["background"] == s[3]["background"] == "a starry night meadow" and s
 assert s[2]["memo"]["planned"] and s[2]["description"] == "(메모) 배경을 밤하늘로"
 memo_q = next(q for q in asked if "메모 방식" in q)  # 그 전에 대표 동작이 없는 콘티라 대표 동작을 먼저 정한다
 assert "지금 화면 고치기" in memo_q and "배경을 밤하늘로" in memo_q and "장면 2" in memo_q
+assert any("모두 손을 흔든다 (배경·장소는 지금 그대로 둔다)" in q for q in asked)
 assert "안무가" in asked[0] and p._load(d / "manifest.json")["story"]["moves"]
 n_asked = len(asked)
 with contextlib.redirect_stdout(io.StringIO()):

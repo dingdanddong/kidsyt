@@ -136,7 +136,8 @@ def render(proj, project, running, editing):
             for mid, mm in sorted(pend.items(), key=lambda kv: kv[1]["a"]):
                 c1, c2 = st.columns([4, 1])
                 c1.caption(f"씬 {mm['a'] + 1}–{mm['b'] + 1} · {editor.MODES[mm['mode']]} · {mm['text']}"
-                           + (" · 시작 그림" if mm.get("start") else "") + (" · 끝 그림" if mm.get("end") else ""))
+                           + (" · 시작 그림" if mm.get("start") else "") + (" · 끝 그림" if mm.get("end") else "")
+                           + (" · 배경 유지" if mm.get("keep_bg") else ""))
                 c2.button("지우기", key=f"delmemo_{mid}", on_click=editor.delete_memo, args=(proj, mid), disabled=dis)
 
     st.divider()
@@ -181,6 +182,8 @@ def _memo_form(proj, project, a, b, memo, dis):
                             placeholder="예: 배경을 별이 빛나는 밤하늘로 바꾸고, 강아지가 바위에 앉아 하늘을 올려다본다")
         start = st.file_uploader("시작 이미지 (선택)", type=IMG, help="넣으면 이 그림에서 시작합니다 (16:9로 가운데를 자름)")
         end = st.file_uploader("끝 이미지 (선택)", type=IMG, help="넣으면 구간 마지막 씬 영상이 이 그림에서 끝납니다")
+        keep_bg = st.checkbox("배경 유지", value=bool((cur or {}).get("keep_bg")),
+                              help="체크하면 배경·장소는 지금 그대로 두고 메모의 행동·장면만 바꿉니다 (같은 장소 다른 컷의 키프레임을 배경 참조로)")
         reasons = st.multiselect("고치는 이유 (선택)", list(editor.REASONS), default=(cur or {}).get("reasons", []),
                                  format_func=editor.REASONS.get,
                                  help="'캐릭터 깨짐'·'움직임 적음'을 고르면 이 구간 원래 영상의 점수가 검수 기준값 자동 보정에 쓰입니다")
@@ -190,7 +193,7 @@ def _memo_form(proj, project, a, b, memo, dis):
             st.error("프롬프트를 쓰세요.")
             return
         editor.save_memo(proj, a, b, mode, text, start.getvalue() if start else None, end.getvalue() if end else None,
-                         reasons=reasons)
+                         reasons=reasons, keep_bg=keep_bg)
         _flash(project, f"씬 {a + 1}" + (f"–{b + 1}" if b > a else "") + " 메모를 저장했습니다. 재생성하면 이 구간을 다시 만듭니다.")
         st.rerun()
     st.caption("노래·말하기·웃기처럼 입을 움직이는 동작은 쓰지 마세요 (얼굴이 무섭게 바뀐다). 메모 구간은 새 컷이 됩니다.")

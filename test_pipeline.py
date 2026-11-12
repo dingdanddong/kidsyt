@@ -11,6 +11,11 @@ from PIL import Image
 
 import pipeline as p
 
+# 영역 분할은 기본으로 꺼 둔다 (꺼진 컷은 캐릭터별 문장을 묻지 않는다). 아래는 남겨 둔 영역 분할 코드까지 시험하려고 켠다
+assert not p.REGIONS and not p.regional({"cast": [1, 2], "keyframe_cast": ["a", "b"]})
+assert not p.needs_cast({"shot": True, "cast": [1, 2], "keyframe_prompt": "x"})
+p.REGIONS = True
+
 p.CALIB_LOG = Path(tempfile.mkdtemp()) / "calibration.jsonl"  # 보정 기록·기준값은 시험용 폴더에 (진짜 기록을 더럽히지 않게)
 p.THRESHOLDS = p.CALIB_LOG.with_name("thresholds.json")
 
@@ -1138,5 +1143,57 @@ fd = p._lock(d)
 assert p.running(d) and p._lock(d) is None
 os.close(fd)
 assert not p.running(d)
+
+# 판정은 이미 만든 후보 전부로 (다시 검수할 때: 2차까지 만든 씬도 1차 후보를 본다). 이미 VLM에 떨어진 후보는 다시 보내지 않는다
+d = Path(tempfile.mkdtemp())
+s = {"id": 0, "start": 0, "end": 4, "shot": True}
+p._save(d / "manifest.json", {"scenes": [s]})
+sd = p.scene_dir(d, 0)
+sd.mkdir(parents=True)
+Image.new("RGB", (8, 8)).save(sd / "keyframe.png")
+for c in ("c0_0", "c0_1", "c1_0"):
+    (sd / f"{c}.mp4").write_text(c)
+ok = {"dino": 0.9, "flicker": 1, "motion": 3.0}
+p._save(sd / "scores.json", {"c0_0.mp4": {**ok, "motion": 9.0}, "c0_1.mp4": ok, "c1_0.mp4": {**ok, "problems": ["x: 원본과 달라짐"]}})
+p._save(sd / "qa.json", {"attempt": 1, "vlm": {"c0_0.mp4": {"ok": False, "reason": "-"}}})
+sent, real = [], p.vlm_check
+p.vlm_check = lambda proj, s, c: (sent.append(c.name), {"ok": True, "reason": "-"})[1]
+p.judge(d, s)
+p.vlm_check = real
+assert sent == ["c0_1.mp4"] and p._load(sd / "qa.json")["selected"] == "c0_1.mp4"
+
+# 메모 배경 유지: 같은 장소 키프레임을 배경 참조로 (앞쪽 메모 구간도 뒤에 있는 같은 장소 키프레임을), 유지가 아니면 넣지 않는다.
+# 기획 LLM이 배경을 바꿔 답해도 그대로 둔다
+d = Path(tempfile.mkdtemp())
+(d / "characters").mkdir()
+Image.new("RGB", (8, 8)).save(d / "characters/1.png")
+(d / "characters/1.txt").write_text("강아지")
+memo = {"id": "m1", "mode": "new", "text": "강아지가 배를 문지른다", "keep_bg": True}
+sc = [{"id": 0, "start": 0, "end": 4, "shot": True, "location": 1, "cast": [1], "background": "a bathroom", "memo": memo,
+       "memo_id": "m1", "description": "", "lyrics": "배가 살살"},
+      {"id": 1, "start": 4, "end": 8, "shot": True, "location": 1, "cast": [1], "background": "a bathroom"}]
+m = {"story": {"characters": ["the pup"], "moves": [["hops"]]}, "scenes": sc}
+p._save(d / "manifest.json", m)
+p.scene_dir(d, 1).mkdir(parents=True)
+Image.new("RGB", (8, 8)).save(p.scene_dir(d, 1) / "keyframe.png")
+bgs, real = [], (p._keyframe, p.comfy_free)
+p._keyframe = lambda proj, s, chars, names, bg, lock=None, prev=None: (bgs.append(bg and bg.parent.name),
+                                                                        Image.new("RGB", (8, 8)).save(p.start_image(proj, s)))
+p.comfy_free = lambda: None
+p.keyframes(d)
+memo["keep_bg"] = False
+sc[0]["memo"] = memo
+p._save(d / "manifest.json", m)
+(p.scene_dir(d, 0) / "keyframe.png").unlink()
+p.keyframes(d)
+p._keyframe, p.comfy_free = real
+assert bgs == ["001", None], bgs
+asked, real = [], p._ask
+p._ask = lambda prompt, schema, n: (asked.append(prompt), {"background": "a forest", "scenes": [{"keyframe_prompt": "k", "motion_prompt": "m"}]})[1]
+for keep, want in ((True, "a bathroom"), (False, "a forest")):
+    sc[0]["background"], memo["keep_bg"] = "a bathroom", keep
+    p._plan_memo(sc[0], m, "응가송")
+    assert sc[0]["background"] == want and ("(배경·장소는 지금 그대로 둔다)" in asked[-1]) == keep
+p._ask = real
 
 print("ok")

@@ -182,7 +182,8 @@ class Checker:
         self.device = "mps" if torch.backends.mps.is_available() else "cpu"
         self.embed, self.limits = embed, limits
         self.amg = pipeline("mask-generation", model=sam_model, device=self.device)
-        self.video = Sam2VideoModel.from_pretrained(sam_model).to(self.device).eval()
+        # 영상 추적은 CPU: MPS에서는 마스크가 비거나 엉뚱하게 나와 멀쩡한 클립을 떨어뜨렸다 (응가송 39씬 중 29씬 대체, CPU로는 0.80~0.92 통과)
+        self.video = Sam2VideoModel.from_pretrained(sam_model).eval()
         self.vproc = Sam2VideoProcessor.from_pretrained(sam_model)
         self.image = Sam2Model.from_pretrained(sam_model).to(self.device).eval()
         self.iproc = Sam2Processor.from_pretrained(sam_model)
@@ -258,7 +259,7 @@ class Checker:
         embs = self._ref_embs([r for r in refs if r[0] in names])
         h, w = frames[0].shape[:2]
         with self.torch.no_grad():
-            session = self.vproc.init_video_session(video=[Image.fromarray(f) for f in frames], inference_device=self.device)
+            session = self.vproc.init_video_session(video=[Image.fromarray(f) for f in frames], inference_device="cpu")
             self.vproc.add_inputs_to_inference_session(
                 inference_session=session, frame_idx=0, obj_ids=list(range(1, len(names) + 1)),
                 input_boxes=[[[c * scale for c in found["boxes"][n]] for n in names]])

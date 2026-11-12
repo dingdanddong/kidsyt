@@ -94,8 +94,10 @@ LOCATION_REF = True  # 같은 장소가 앞 컷에 나왔으면 그 키프레임
 ANCHORS = True
 CLIP_SEC = 170  # 클립 하나 생성 시간 (M5 Max, FastWan 4스텝). 1024×576 실측 85초 → 1280×704(+참조 패널)는 토큰이 약 1.5배라 약 2배로 어림
 # 키프레임 영역 분할: 캐릭터가 둘 이상인 컷은 화면을 캐릭터마다 세로 띠로 나눠, 띠마다 그 캐릭터의 프롬프트·참조·LoRA만 보게 한다
-# (두 캐릭터가 한 몸으로 섞이는 것을 막는다). 배경은 화면 전체에 약하게(KF_GLOBAL_W) 깐다. 띠 경계는 KF_REGION_FEATHER px씩 섞는다
-REGIONS = True
+# (두 캐릭터가 한 몸으로 섞이는 것을 막는다). 배경은 화면 전체에 약하게(KF_GLOBAL_W) 깐다. 띠 경계는 KF_REGION_FEATHER px씩 섞는다.
+# 껐다: klein으로 퐁퐁이+황금응가를 그려 보니 화면이 뿌옇게 바래고 캐릭터가 복제되거나 변기와 합쳐졌다 (유사도 0.36~0.63).
+# 끄니 같은 장면이 깨끗했다 (0.81~0.91). 검수(VLM)도 복제를 못 잡았다. 계속 꺼 둬도 되면 영역 분할 코드는 지운다
+REGIONS = False
 KF_GLOBAL_W = 0.3
 KF_REGION_FEATHER = 48
 # 참조 패널: 영상 화면 오른쪽에 캐릭터 원본을 PANEL_W px 붙여 모든 프레임에서 고정하고 끝나면 잘라낸다 (workflows/i2v_ref.json,
@@ -562,7 +564,9 @@ SCENE_PROMPT = """너는 유아용 동요 3D 애니메이션 연출가다. 곡 �
   얼굴이 무섭게 바뀐다). 즐거운 모습은 몸을 흔들거나 깡충 뛰는 몸 동작으로 쓴다.
 - 아이에게 무섭거나 위험한 장면은 넣지 않는다.
 - 동작은 캐릭터 몸에 있는 부위로만 한다. 병아리처럼 팔·손이 없는 캐릭터에게 "arms", "hands"를 쓰면
-  영상 모델이 사람 팔을 새로 그려 캐릭터가 바뀐다. 날개를 파닥이기, 깡충 뛰기, 고개 끄덕이기처럼 쓴다."""
+  영상 모델이 사람 팔을 새로 그려 캐릭터가 바뀐다. 날개를 파닥이기, 깡충 뛰기, 고개 끄덕이기처럼 쓴다.
+- 이번 씬 가사가 행동을 말하면 그 행동을 장면과 움직임의 중심으로 쓴다 (예: 배가 살살 → 배를 문지른다,
+  똑똑 노크 → 앞발로 두드린다, 안녕 반가워 → 손을 흔들어 인사한다). 대표 동작·후렴 안무는 그다음에 섞는다."""
 
 KEYFRAME_FIELD = f"""- keyframe_prompt: 이 컷 첫 장면 이미지 프롬프트, 영어. 등장 캐릭터가 배경 속에 함께 있는 모습,
   캐릭터의 동작·표정, 구도. 가만히 선 모습보다 동작 중의 생기 있는 자세로. {STYLE}"""
@@ -966,7 +970,8 @@ def _plan_memo(s, m, scenario):
         scenario=scenario, n=n, dur=dur, each=dur / n, lyrics=" / ".join(t["lyrics"] for t in group if t.get("lyrics")) or "(간주)",
         description=memo.get("description") or "-", background=s.get("background") or "-",
         keyframe=memo.get("keyframe") or "-", cast=", ".join(names[k - 1] for k in s.get("cast", []) if k <= len(names)) or "-",
-        mode="지금 화면 고치기" if memo["mode"] == "edit" else "새 장면 그리기", memo=memo["text"], first=MEMO_FIRST[memo["mode"]],
+        mode="지금 화면 고치기" if memo["mode"] == "edit" else "새 장면 그리기", first=MEMO_FIRST[memo["mode"]],
+        memo=memo["text"] + (" (배경·장소는 지금 그대로 둔다)" if memo.get("keep_bg") else ""),
         music=" / ".join(music_text(t) or "-" for t in group), moves=moves_text(m, s.get("cast", [])) or "-")
     schema = {"type": "object", "properties": {
         "background": {"type": "string"},
@@ -991,7 +996,7 @@ def _plan_memo(s, m, scenario):
         if out:
             t["keyframe_prompt"] = out["scenes"][i]["keyframe_prompt"].strip()
             t["motion_prompt"] = out["scenes"][i]["motion_prompt"].strip()
-            if bg := out.get("background", "").strip():
+            if (bg := out.get("background", "").strip()) and not memo.get("keep_bg"):
                 t["background"] = bg
         else:  # 메모 원문 그대로 (번역 단계가 영어로 옮긴다)
             t["keyframe_prompt"], t["motion_prompt"] = memo["text"], memo["text"]
@@ -1724,7 +1729,11 @@ def keyframes(proj):
     m = _load(proj / "manifest.json")
     scenes, names = m["scenes"], m.get("story", {}).get("characters")
     chars = characters(proj)
-    place = {}  # 장소 번호 → 그 장소가 처음 나온 컷의 키프레임
+    # 장소 번호 → 그 장소가 처음 나온 컷의 키프레임. 이미 있는 것부터 넣어 두어 앞쪽 메모 구간(배경 유지)도 같은 장소를 참조한다
+    place = {}
+    for s in scenes:
+        if is_shot(s) and not detail(s) and not s.get("memo") and (f := start_image(proj, s, scenes)).exists():
+            place.setdefault(s.get("location"), f)
     try:
         for s in scenes:  # 차례대로: 이어지는 씬은 바로 앞 씬의 키프레임을 고쳐 그린다
             shot = is_shot(s)
@@ -1742,8 +1751,9 @@ def keyframes(proj):
                 if memo.get("mode") == "edit" and memo.get("base") and (proj / memo["base"]).exists():
                     prev = proj / memo["base"]  # 지금 장면 고치기: 원래 시작 그림을 고쳐 그린다
                 # 부분 클로즈업은 배경이 거의 안 보여 장소 참조를 넣지 않고, 다음 컷의 장소 참조로도 쓰지 않는다.
-                # 메모 구간은 메모가 배경을 바꿀 수 있어 장소 참조를 넣지 않는다
-                bg = place.get(s.get("location")) if shot and LOCATION_REF and not detail(s) and not memo else None
+                # 메모 구간은 메모가 배경을 바꿀 수 있어 장소 참조를 넣지 않는다 (배경 유지를 고른 메모만 넣는다)
+                bg = (place.get(s.get("location")) if shot and LOCATION_REF and not detail(s) and (not memo or memo.get("keep_bg"))
+                      else None)
                 _keyframe(proj, s, chars, names, bg, kf_lock(proj, scenes), prev=prev)
             if shot and not detail(s) and not memo:
                 place.setdefault(s.get("location"), out)
@@ -2194,7 +2204,7 @@ def judge(proj, s):
     d = scene_dir(proj, s["id"])
     qa = _load(d / "qa.json") or {"attempt": 0, "vlm": {}}
     scores = _load(d / "scores.json")
-    cands = [c for c in sorted(d.glob(f"c{qa['attempt']}_*.mp4"))
+    cands = [c for c in sorted(d.glob("c*_*.mp4")) if c.name in scores and c.name not in qa["vlm"]  # 이미 만든 후보 전부 (다시 검수할 때도)
              # dino는 화면 전체 유사도라 배경이 좌우한다 (욕실 0.2). 캐릭터를 따라가 잰 점수(chars)가 있으면 그것으로 본다 (미달은 problems에)
              if (detail(s) or scores[c.name].get("chars") or scores[c.name]["dino"] >= DINO_MIN)
              and scores[c.name]["flicker"] <= FLICKER_MAX

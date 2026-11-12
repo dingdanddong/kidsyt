@@ -280,8 +280,9 @@ def revert(proj, a, b):
 REASONS = {"broken": "캐릭터 깨짐", "still": "움직임 적음", "scene": "배경·연출", "other": "기타"}
 
 
-def save_memo(proj, a, b, mode, text, start=None, end=None, reasons=()):
+def save_memo(proj, a, b, mode, text, start=None, end=None, reasons=(), keep_bg=False):
     """씬 a~b 구간 메모를 저장한다 (재생성할 때 반영). 겹치는 대기 중 메모는 바꾼다. start·end: 시작·끝 그림 (바이트, 선택).
+    keep_bg: 배경·장소는 지금 그대로 (기획 LLM이 배경을 바꾸지 않고, 키프레임이 같은 장소 키프레임을 배경 참조로 쓴다).
     reasons: 고치는 이유 (REASONS, 선택). 재생성하면 그 구간 원래 영상의 검수 점수와 함께 남겨 기준값 보정에 쓴다."""
     if mode not in MODES:
         raise ValueError(mode)
@@ -292,7 +293,7 @@ def save_memo(proj, a, b, mode, text, start=None, end=None, reasons=()):
     _snapshot(proj)
     memo_id = uuid.uuid4().hex[:8]
     memo = {"a": a, "b": b, "mode": mode, "text": text.strip(), "start": None, "end": None, "state": "pending",
-            "saved": time.strftime("%Y-%m-%d %H:%M"), "reasons": [x for x in reasons if x in REASONS]}
+            "saved": time.strftime("%Y-%m-%d %H:%M"), "reasons": [x for x in reasons if x in REASONS], "keep_bg": bool(keep_bg)}
     for key, data in (("start", start), ("end", end)):
         if data:
             im = ImageOps.fit(ImageOps.exif_transpose(Image.open(BytesIO(data))).convert("RGB"), (p.W, p.H), Image.LANCZOS)
@@ -339,7 +340,7 @@ def apply_memos(proj):
                 memo["base"] = f"edits/memo_{memo_id}_base.png"
         first = sc[a]
         # 기획 LLM이 지금 장면을 알고 고치도록 지우기 전 설명·프롬프트를 메모에 붙인다 (pipeline._plan_memo)
-        first["memo"] = {"id": memo_id, "mode": memo["mode"], "text": memo["text"], "base": memo.get("base"),
+        first["memo"] = {"id": memo_id, "mode": memo["mode"], "text": memo["text"], "base": memo.get("base"), "keep_bg": memo.get("keep_bg"),
                          "description": first.get("description", ""), "keyframe": first.get("keyframe_prompt", "")}
         for k in range(a, b + 1):
             s = sc[k]
