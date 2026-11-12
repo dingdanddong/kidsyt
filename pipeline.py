@@ -75,6 +75,10 @@ W, H = 1280, 704
 OUT_W, OUT_H = 1920, 1080  # 최종 영상
 FPS = 24
 FRAME_STEP = 4  # 영상 모델의 프레임 수 규칙: Wan 4n+1 (LTX로 바꾸면 8n+1)
+# 영상 모델에 한 번에 만들게 하는 최대 프레임 수 (4n+1). 1280×704 + 참조 패널에서 113프레임(4.64초 씬)은 ComfyUI가 40GB를 써
+# RAM 36GB를 넘겨 스왑으로 한 단계가 20분 넘게 걸렸다 (109프레임까지는 단계당 35~45초). 넘는 씬은 이만큼 만들고 합성 때 마지막
+# 화면을 늘려 채운다 (응가송 긴 씬들은 0.08~0.25초). 끝 화면은 다음 씬 키프레임이라 잠깐 멈췄다 이어진다
+CLIP_FRAMES_MAX = 109
 SCENE_MIN, SCENE_MAX = 3.0, 5.0
 # 화풍: 영상은 모두 3D 애니메이션 영화풍이다. 키프레임·영역·Animate 프롬프트, 기획 지시, 3D 기준 그림·학습 이미지가 이 문장을 쓴다.
 # STYLE_ID는 학습 이미지·LoRA·프로젝트 캐릭터 그림이 어느 화풍으로 만들어졌는지 적는 표시다 (예전 2D로 만든 것은 다시 만든다)
@@ -2357,12 +2361,13 @@ def _clip(proj, s, out, drive, names, n_chars, n, end=None):
     (REF_PANEL이면 참조 패널을 붙인 i2v_ref.json). end: 끝 프레임 (FLF, 다음 씬 키프레임). 다음 씬 시작용 무손실 마지막
     프레임(<이름>_last.png: 완성 영상에 나오는 n-1번째 프레임)을 함께 받는다."""
     start, who = _on_white(start_image(proj, s)), cast(s, n_chars)
-    common = dict(seed=random.randrange(2**31), width=W, height=H, frames=gen_frames(n), fps=FPS, last=n - 1,
+    frames = min(gen_frames(n), CLIP_FRAMES_MAX)  # 긴 씬은 모자란 끝을 합성 때 마지막 화면으로 채운다
+    common = dict(seed=random.randrange(2**31), width=W, height=H, frames=frames, fps=FPS, last=min(n, frames) - 1,
                   also=[out.with_name(out.stem + "_last.png")])
     if drive:
         prep = scene_dir(proj, s["id"]) / "drive.mp4"
         if not prep.exists():
-            _drive_clip(drive, prep, gen_frames(n))
+            _drive_clip(drive, prep, frames)
         prompt = ANIMATE_PROMPT.format(cast=", ".join(names[k - 1] for k in who) if names else "the characters", style=STYLE,
                                        bg=s.get("background") or "the same place as in the reference image")
         comfy("animate.json", start, out, files={"VIDEO": prep}, prompt=prompt, pose=s["motion_prompt"], **common)

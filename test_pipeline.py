@@ -543,6 +543,10 @@ assert all(a == [d / "scenes/000/c0_0_last.png"] and kw["last"] == 95 and kw["fr
 assert calls[0][3]["panel"] == p.PANEL_W and "the pup" in calls[1][3]["prompt"] and calls[1][3]["pose"] == "The pup hops."
 assert calls[3][3]["panel"] == 0
 assert p.panel_image(d, [1, 1]).size == (p.PANEL_W, p.H)
+# 긴 씬(4.64초, 111프레임): 영상 모델엔 최대 CLIP_FRAMES_MAX(109)까지만, 마지막 프레임도 그 안에서 (모자란 끝은 합성이 채운다)
+calls.clear()
+p._clip(d, s, out, None, ["the pup"], 1, 111)
+assert (calls[0][3]["frames"], calls[0][3]["last"]) == (p.CLIP_FRAMES_MAX, p.CLIP_FRAMES_MAX - 1) == (109, 108)
 p.comfy, p.comfy_has, p._drive_clip = real
 # 뼈대 영상: 넣으면 그 씬부터 컷 끝까지 다시, 가사가 바뀌면(씬 경계가 바뀌면) 지운다
 (d / "scenes/000/clip.mp4").write_text("x")
