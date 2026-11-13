@@ -337,6 +337,14 @@ p.ollama.chat = lambda **kw: SimpleNamespace(message=SimpleNamespace(content=nex
 assert p._vlm("q", []) == {"ok": False, "reason": "목도리가 조끼로 바뀜"}
 p.ollama.chat = lambda **kw: SimpleNamespace(message=SimpleNamespace(content='{"ok": "yes"'))
 assert p._vlm("q", []) == {"ok": False, "reason": "VLM 답을 읽지 못했습니다 (미달로 처리)"}
+# 영상 검수는 의도한 동작을 하는지(action)도 받는다 (깨짐 ok와 따로). 키프레임 검수 형식에는 없다
+asked = []
+p.ollama.chat = lambda **kw: (asked.append(kw["format"]), SimpleNamespace(message=SimpleNamespace(
+    content='{"original": "-", "reason": "-", "ok": true, "action_reason": "깡충만 뜀", "action": false}')))[1]
+assert p._vlm("q", [], p.CLIP_VLM_SCHEMA) == {"ok": True, "reason": "-", "action": False, "action_reason": "깡충만 뜀"}
+assert "action" in asked[0]["required"] and "action" not in p.VLM_SCHEMA["properties"]
+note = p.action_note({"description": "퐁퐁이가 배를 문지른다", "motion_prompt": "The pup rubs its belly slowly."})
+assert "해야 하는 동작: 퐁퐁이가 배를 문지른다 / The pup rubs its belly slowly." in note and p.action_note({}) == ""
 p.ollama.chat = real_chat
 
 # ── 화질 개선: 샘플러·무손실 마지막 프레임·참조 패널·영역 분할·뼈대 영상·캐릭터별 검수 ─────────────────
@@ -1238,6 +1246,17 @@ p.vlm_check = lambda proj, s, c: (sent.append(c.name), {"ok": True, "reason": "-
 p.judge(d, s)
 p.vlm_check = real
 assert sent == ["c0_1.mp4"] and p._load(sd / "qa.json")["selected"] == "c0_1.mp4"
+# 깨지지 않았어도 의도한 동작을 안 한 후보보다, 동작을 한 후보를 고른다. 둘 다 안 했으면 깨지지 않은 첫 후보에 기록을 남긴다
+for (acts, want, note) in (([False, True], "c0_1.mp4", False), ([False, False], "c0_0.mp4", True)):
+    (sd / "clip.mp4").unlink(missing_ok=True)
+    p._save(sd / "scores.json", {"c0_0.mp4": {**ok, "motion": 4.0}, "c0_1.mp4": {**ok, "motion": 3.0}, "c1_0.mp4": {**ok, "problems": ["x"]}})
+    p._save(sd / "qa.json", {"attempt": 0, "vlm": {}})
+    verdict = dict(zip(["c0_0.mp4", "c0_1.mp4"], acts))
+    p.vlm_check = lambda proj, s, c: {"ok": True, "reason": "-", "action": verdict[c.name], "action_reason": "깡충만 뜀"}
+    p.judge(d, s)
+    p.vlm_check = real
+    qa = p._load(sd / "qa.json")
+    assert qa["selected"] == want and ("no_action" in qa) == note, qa
 
 # 메모 배경 유지: 같은 장소 키프레임을 배경 참조로 (앞쪽 메모 구간도 뒤에 있는 같은 장소 키프레임을), 유지가 아니면 넣지 않는다.
 # 기획 LLM이 배경을 바꿔 답해도 그대로 둔다

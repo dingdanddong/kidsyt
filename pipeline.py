@@ -2470,6 +2470,12 @@ VLM_SCHEMA = {
     "properties": {"original": {"type": "string"}, "reason": {"type": "string"}, "ok": {"type": "boolean"}},
     "required": ["original", "reason", "ok"],
 }
+# 영상 검수만: 깨짐(ok)과 따로, 의도한 동작을 실제로 하는지(action)도 받는다 (action_note). 깨짐 판정 뒤에 쓰게 해서 ok가 흔들리지 않게
+CLIP_VLM_SCHEMA = {
+    "type": "object",
+    "properties": {**VLM_SCHEMA["properties"], "action_reason": {"type": "string"}, "action": {"type": "boolean"}},
+    "required": [*VLM_SCHEMA["required"], "action_reason", "action"],
+}
 # 영상 모델은 형태를 뭉개기보다 옷·소품을 다른 것으로 바꿔 그리는 일이 많다 (목도리 → 주머니 조끼, 들고 있던 별 → 넥타이).
 # 유사도(DINOv2)로는 이걸 못 가려서 VLM이 원본과 하나하나 비교하게 한다
 VLM_PROMPT = f"""첫 번째 이미지는 캐릭터 원본이고(여러 명이면 왼쪽부터 나란히), 나머지 {VLM_FRAMES}장은 어린이 애니메이션 클립에서 시간 순서대로 뽑은 프레임이다.
@@ -2537,6 +2543,14 @@ def expression_note(proj, s):
             "이빨·혀가 드러나게 입을 크게 벌림, 화난 얼굴, 이상한 눈은 그래도 미달이다.") if looks else ""
 
 
+def action_note(s):
+    """검수 VLM에 알려 줄 이 씬의 동작 (콘티의 장면 설명과 움직임 프롬프트). 움직임 기준만 넘으면 크게 움직인 후보부터 골라서
+    가사 행동(배 문지르기, 노크, 손 흔들어 인사) 대신 깡충·돌기를 한 후보가 뽑혔다 (응가송). 동작이 없는 씬은 ""."""
+    want = " / ".join(x for x in (s.get("description"), s.get("motion_prompt")) if x)
+    return ("\n\n이 클립에서 캐릭터가 해야 하는 동작: " + want + "\n- action_reason: 프레임에서 그 동작(첫째 동작)이 보이는지 한국어 한 줄"
+            "\n- action: 그 동작을 실제로 하면 true (다른 동작을 하거나 거의 움직이지 않으면 false). ok 판정과는 따로다") if want else ""
+
+
 def vlm_keyframe(proj, s, img):
     ref = ref_image(proj, cast(s, len(characters(proj))))
     return _vlm((KF_VLM_DETAIL if detail(s) else KF_VLM_PROMPT) + expression_note(proj, s),
@@ -2547,24 +2561,29 @@ def vlm_check(proj, s, clip):
     frames = _frames(clip, 640, 360)  # 작은 소품이 바뀐 것도 보이게
     idx = np.linspace(0, len(frames) - 1, VLM_FRAMES).astype(int)
     images = [_jpeg(ref_image(proj, cast(s, len(characters(proj)))))] + [_jpeg(Image.fromarray(frames[i])) for i in idx]
-    return _vlm((VLM_DETAIL if detail(s) else VLM_PROMPT) + expression_note(proj, s), images)
+    note = action_note(s)
+    return _vlm((VLM_DETAIL if detail(s) else VLM_PROMPT) + expression_note(proj, s) + note, images,
+                CLIP_VLM_SCHEMA if note else VLM_SCHEMA)
 
 
-def _vlm(prompt, images):
-    """VLM 판정 {"ok", "reason"}. 답이 비거나 형식이 틀리면 VLM_TRIES번까지 다시 묻고(다시 물을 때는 온도를 조금 올린다),
+def _vlm(prompt, images, schema=VLM_SCHEMA):
+    """VLM 판정 {"ok", "reason"} (+ 받았으면 "action"). 답이 비거나 형식이 틀리면 VLM_TRIES번까지 다시 묻고(다시 물을 때는 온도를 조금 올린다),
     끝내 못 읽으면 미달로 본다. 판정 하나 때문에 밤새 돌던 실행이 멈추지 않게 한다."""
     for t in range(VLM_TRIES):
         resp = ollama.chat(
             model=vlm_model(),
             messages=[{"role": "user", "content": prompt, "images": images}],
-            format=VLM_SCHEMA,
+            format=schema,
             options={"temperature": 0 if t == 0 else 0.5, "num_predict": 512},  # 길게 늘어지는 답을 끊는다
             keep_alive=LLM_KEEP_ALIVE,
         )
         try:
             out = json.loads(resp.message.content)
             if isinstance(out.get("ok"), bool):
-                return {"ok": out["ok"], "reason": str(out.get("reason", ""))}
+                got = {"ok": out["ok"], "reason": str(out.get("reason", ""))}
+                if isinstance(out.get("action"), bool):
+                    got.update(action=out["action"], action_reason=str(out.get("action_reason", "")))
+                return got
         except (ValueError, AttributeError):
             pass
         print(f"VLM 답을 읽지 못해 다시 묻습니다 ({t + 1}/{VLM_TRIES}): {resp.message.content[:80]!r}", flush=True)
@@ -2620,13 +2639,21 @@ def judge(proj, s):
         (d / "clip.part").rename(d / "clip.mp4")
         qa["selected"] = c.name
 
+    # 깨지지 않고 의도한 동작도 하는 후보를 먼저 고른다. 그런 후보가 없으면 깨지지 않은 첫 후보 (동작은 기록만)
+    chosen = None
     for c in cands[:VLM_TOP]:
-        qa["vlm"][c.name] = vlm_check(proj, s, c)
-        if qa["vlm"][c.name]["ok"]:
-            pick(c)
-            if (mo := scores[c.name].get("motion", 0)) > MOTION_MAX:
-                qa["fast"] = f"동작이 빠른 후보를 썼습니다 (움직임 {mo} > {MOTION_MAX}). 메모로 다시 만들 수 있습니다."
-            break
+        v = qa["vlm"][c.name] = vlm_check(proj, s, c)
+        if v["ok"] and (chosen is None or v.get("action", True)):
+            chosen = c
+            if v.get("action", True):
+                break
+    if chosen:
+        pick(chosen)
+        if (mo := scores[chosen.name].get("motion", 0)) > MOTION_MAX:
+            qa["fast"] = f"동작이 빠른 후보를 썼습니다 (움직임 {mo} > {MOTION_MAX}). 메모로 다시 만들 수 있습니다."
+        if not qa["vlm"][chosen.name].get("action", True):
+            qa["no_action"] = ("의도한 동작을 하는 후보가 없어 깨지지 않은 후보를 썼습니다: "
+                               + qa["vlm"][chosen.name].get("action_reason", "") + ". 메모로 다시 만들 수 있습니다.")
     else:
         if qa["attempt"] + 1 < CLIP_TRIES:
             qa["attempt"] += 1

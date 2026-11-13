@@ -525,6 +525,8 @@ for s in scenes:
             info.warning(qa["fallback"])
         if qa.get("fast"):
             info.warning(qa["fast"])
+        if qa.get("no_action"):
+            info.warning(qa["no_action"])
         if scores:
             with info.expander(f"후보 점수 (선정: {qa.get('selected', '-')})"):
                 for c, sc in scores.items():
