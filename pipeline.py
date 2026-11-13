@@ -1789,23 +1789,25 @@ def comfy(workflow, images, out, loras=(), files=None, also=(), regions=None, **
     if r.status_code != 200:
         raise RuntimeError(f"ComfyUI가 워크플로를 거부했습니다: {r.text[:1000]}")
     pid = r.json()["prompt_id"]
-    deadline = time.time() + COMFY_TIMEOUT_SEC
-    while True:
-        try:
-            if h := httpx.get(f"{COMFY}/history/{pid}", timeout=COMFY_HTTP_SEC).json().get(pid):
-                break
-        except httpx.TimeoutException:  # 늦게 답해도 작업은 돌고 있다: 멈추지 않고 다시 묻는다 (1시간이 넘으면 아래에서 멈춘다)
-            pass
-        if time.time() > deadline:
-            # 기다리기를 그만두면 ComfyUI의 이 작업도 멈춘다 (대기 중이면 지우고 도는 중이면 이 작업만 중단). 버려진 작업이
-            # 1시간 45분 넘게 메모리·GPU를 쓰고 있었다 (응가송 13번 씬)
+    deadline, h = time.time() + COMFY_TIMEOUT_SEC, None
+    try:
+        while not h:
+            try:
+                h = httpx.get(f"{COMFY}/history/{pid}", timeout=COMFY_HTTP_SEC).json().get(pid)
+            except httpx.TimeoutException:  # 늦게 답해도 작업은 돌고 있다: 멈추지 않고 다시 묻는다 (1시간이 넘으면 멈춘다)
+                pass
+            if not h:
+                if time.time() > deadline:
+                    raise TimeoutError(f"ComfyUI 작업이 {COMFY_TIMEOUT_SEC}초 안에 끝나지 않았습니다.")
+                time.sleep(2)
+    finally:
+        if not h:  # 끝나기 전에 빠져나가면(타임아웃·중지·오류) ComfyUI의 이 작업도 멈춘다: 대기 중이면 지우고 도는 중이면 이 작업만
+            # 중단 (작업 번호로, 다른 작업은 그대로). 버려진 작업이 1시간 45분 넘게(응가송 13번 씬), 중지 뒤에도 5분 GPU를 썼다
             try:
                 for path, data in (("queue", {"delete": [pid]}), ("interrupt", {"prompt_id": pid})):
                     httpx.post(f"{COMFY}/{path}", json=data, timeout=COMFY_HTTP_SEC)
             except httpx.HTTPError:
                 pass
-            raise TimeoutError(f"ComfyUI 작업이 {COMFY_TIMEOUT_SEC}초 안에 끝나지 않았습니다.")
-        time.sleep(2)
     if h["status"]["status_str"] != "success":
         raise RuntimeError(f"ComfyUI 실행 실패: {json.dumps(h['status']['messages'], ensure_ascii=False)[:1000]}")
     made = [f for o in h["outputs"].values() for v in o.values() if isinstance(v, list) for f in v if isinstance(f, dict)]

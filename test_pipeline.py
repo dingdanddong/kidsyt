@@ -729,6 +729,19 @@ except TimeoutError:
     pass
 p.COMFY_TIMEOUT_SEC, p.time.sleep, FakeHttp.get, FakeHttp.post = real_to, real_sleep, staticmethod(real_get), staticmethod(FakeHttp.post_orig)
 assert stops == [("queue", {"delete": ["x"]}), ("interrupt", {"prompt_id": "x"})], stops
+# 중지(SIGTERM → SystemExit)로 기다리다 빠져나가도 ComfyUI의 이 작업을 지우고 중단한다 (중지 뒤에도 작업이 끝까지 GPU를 썼다)
+stops.clear()
+FakeHttp.post = staticmethod(lambda url, json=None, **kw: stops.append((url.rsplit("/", 1)[1], json))
+                             if url.endswith(("/queue", "/interrupt")) else FakeHttp.post_orig(url, json=json, **kw))
+FakeHttp.get = staticmethod(lambda url, params=None, **kw: SimpleNamespace(json=lambda: {}) if "/history/" in url else real_get(url, params))
+real_sleep, p.time.sleep = p.time.sleep, lambda s: (_ for _ in ()).throw(SystemExit("중지됨"))
+try:
+    p.comfy("keyframe.json", [Image.new("RGB", (8, 8))], d / "stop.png", seed=1, width=64, height=32)
+    raise AssertionError("중지는 그대로 빠져나간다")
+except SystemExit:
+    pass
+p.time.sleep, FakeHttp.get, FakeHttp.post = real_sleep, staticmethod(real_get), staticmethod(FakeHttp.post_orig)
+assert stops == [("queue", {"delete": ["x"]}), ("interrupt", {"prompt_id": "x"})], stops
 p.httpx, p._ffmpeg = real
 
 # 캐릭터별 검수 계산 (checks.py, 모델 없이): 원에 팔이 뻗으면 꽉 찬 정도가 떨어지고, 둘로 나뉘면 조각 2
