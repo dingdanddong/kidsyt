@@ -2,7 +2,7 @@
 
 씬 조각을 가로로 길이만큼 늘어놓고 썸네일·번호·메모/바꿔 넣은 영상/정지 표시를 보여 준다. 그 아래 줄은 자막(가사 줄) 막대.
 휴대폰에서 손가락으로 쓰게 만들었다.
-- '정지' 표시: 캐릭터가 거의 안 움직이는 씬 (메모로 다시 만들 곳).
+- '정지' 표시: 캐릭터가 거의 안 움직이는 씬, '빠름': 유아가 보기에 동작이 빠른 씬 (둘 다 메모로 다시 만들 곳).
 - 조각 누르기: 고르기 + 영상을 그 시점으로 옮기기. '범위' 켜고 두 번째 조각을 누르면 그 사이를 모두 고른다.
 - 경계 손잡이 끌기: 컷 경계 옮기기 (놓으면 저장). '박자'가 켜져 있으면 가까운 박자에 붙는다 (눈금자의 작은 눈금이 박자).
 - 자막 막대: 가운데를 끌면 그 줄이 통째로, 양 끝을 끌면 시작·끝이 옮겨진다 (가사 정렬이 틀린 줄 고치기). 박자에 붙는다.
@@ -46,6 +46,7 @@ CSS = """
 .blk .badge .memo { background: #ff8a00; }
 .blk .badge .src { background: #3b82f6; }
 .blk .badge .still { background: #7c3aed; }
+.blk .badge .fast { background: #dc2626; }
 .lyr { position: absolute; top: 94px; height: 28px; box-sizing: border-box; border-radius: 6px; font-size: 11px; line-height: 26px;
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 12px; background: rgba(255,255,255,.85); color: #222;
   border: 1px solid rgba(0,0,0,.25); touch-action: pan-x; }
@@ -139,7 +140,7 @@ export default function (component) {
       el.style.left = `${x}px`; el.style.width = `${w}px`;
       if (s.thumb) el.style.backgroundImage = `url(${s.thumb})`;
       el.dataset.k = k;
-      el.innerHTML = `<span class="no">${s.i + 1}</span><span class="badge">${s.still ? '<i class="still">정지</i>' : ""}${s.memo ? '<i class="memo">메모</i>' : ""}${s.src ? '<i class="src">바꿈</i>' : ""}</span>`;
+      el.innerHTML = `<span class="no">${s.i + 1}</span><span class="badge">${s.still ? '<i class="still">정지</i>' : ""}${s.fast ? '<i class="fast">빠름</i>' : ""}${s.memo ? '<i class="memo">메모</i>' : ""}${s.src ? '<i class="src">바꿈</i>' : ""}</span>`;
       el.title = `${s.i + 1}. ${fmt(s.start)}–${fmt(s.end)} ${s.lyrics || ""}`;
       track.appendChild(el);
       if (k > 0) {

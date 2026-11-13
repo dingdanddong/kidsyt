@@ -363,12 +363,19 @@ kf_choice = st.radio(
 if KF_CHOICES[kf_choice] != cur_models:
     p.set_kf_models(proj, KF_CHOICES[kf_choice])
 cut, mid, right, more = st.columns(4)
-with more.popover("움직임 다시 기획", disabled=running or editing or not m_has_plan(proj), width="stretch"):
-    st.write("캐릭터가 가만히 있는 씬이 많을 때. 노래 정보(빠르기·박자·신나는 정도·후렴), 캐릭터 대표 동작·후렴 안무, "
-             "정지 동작 금지 규칙으로 **움직임 프롬프트를 모두 다시 쓰고** 영상을 다시 만듭니다 (컷별 영상 생성으로 바로 시작). "
-             "새 컷의 첫 장면 키프레임은 그대로 쓰고, 컷 안 이어지는 씬의 시작 장면은 새 움직임에 맞춰 다시 그립니다. "
-             "모든 씬 영상을 다시 만들어 오래 걸립니다.")
-    if st.button("움직임 다시 기획하고 만들기", type="primary"):
+with more.popover("다시 기획", disabled=running or editing or not m_has_plan(proj), width="stretch"):
+    st.write("**표정·행동 다시 기획 (콘티부터)**: 씬마다 가사가 말하는 행동 하나와 표정(기쁨·놀람·힘주기·뿌듯함 등)을 콘티에서 다시 "
+             "정하고, 동작은 유아가 따라 할 만큼 천천히, 카메라는 고정으로 키프레임·영상을 모두 새로 만듭니다 (기획부터 전체 실행). "
+             "메모로 고친 구간도 새 콘티대로 다시 만들고, 지금 완성 영상은 `final_이전_날짜.mp4`로 남깁니다. 가장 오래 걸립니다.")
+    if st.button("표정·행동 다시 기획하고 만들기", type="primary"):
+        p.invalidate(proj, {"plan"})
+        p.start(proj)
+        st.rerun()
+    st.divider()
+    st.write("**움직임만 다시 기획**: 콘티(장면·표정)와 새 컷의 첫 장면 키프레임은 그대로 두고, 움직임 프롬프트만 가사의 주 동작 "
+             "하나를 천천히 하도록 다시 쓰고 영상을 다시 만듭니다 (컷별 영상 생성으로 바로 시작). 컷 안 이어지는 씬의 시작 장면은 "
+             "새 움직임에 맞춰 다시 그립니다. 표정을 정하기 전에 기획한 프로젝트는 표정이 바뀌지 않습니다.")
+    if st.button("움직임만 다시 기획하고 만들기"):
         p.replan_motion(proj)
         p.start(proj, "clips")
         st.rerun()
@@ -500,21 +507,24 @@ for s in scenes:
                       + (" · **뼈대 영상**" if drive else ""))
         info.caption(s["lyrics"] or "(간주)")
         if s.get("description"):
-            info.write(s["description"])
+            names = m.get("story", {}).get("characters")
+            info.write(s["description"] + (f" · 표정: {em}" if (em := p.emotion_names(s, names)) else ""))
             with info.expander("프롬프트"):
-                who = ", ".join(m["story"]["characters"][k - 1] for k in s["cast"]) if "cast" in s else "전원"
-                kf_line = (f"키프레임: {p.keyframe_text(s)}\n" if shot and "keyframe_prompt" in s
-                           else f"키프레임 (앞 씬 키프레임을 고쳐 그림): {p.anchor_text(s)}\n" if anchor else "")
+                who = ", ".join(names[k - 1] for k in s["cast"]) if "cast" in s and names else "전원"
+                kf_line = (f"키프레임: {p.keyframe_text(s, names)}\n" if shot and "keyframe_prompt" in s
+                           else f"키프레임 (앞 씬 키프레임을 고쳐 그림): {p.anchor_text(s, names)}\n" if anchor else "")
                 if shot and p.regional(s):  # 영역 분할: 띠마다 들어가는 캐릭터별 문장 (왼쪽부터)
                     kf_line += "".join(f"  영역 {i + 1}: {x}\n" for i, x in enumerate(s["keyframe_cast"]))
                 spots = " · 자리: " + ", ".join(s["positions"]) if s.get("positions") else ""
                 st.text(f"장소: {s.get('location', '-')} · 등장: {who}{spots} · 카메라: {s.get('camera', '-')}\n"
                         f"배경: {s.get('background', '-')}\n"
-                        f"{kf_line}움직임: {s.get('motion_prompt', '-')}")
+                        f"{kf_line}움직임: {p.motion_text(s, names) if s.get('motion_prompt') else '-'}")
         if kfqa.get("fallback"):
             info.warning(kfqa["fallback"])
         if qa.get("fallback"):
             info.warning(qa["fallback"])
+        if qa.get("fast"):
+            info.warning(qa["fast"])
         if scores:
             with info.expander(f"후보 점수 (선정: {qa.get('selected', '-')})"):
                 for c, sc in scores.items():
