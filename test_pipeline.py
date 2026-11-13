@@ -11,6 +11,14 @@ from PIL import Image
 
 import pipeline as p
 
+# ffmpeg는 .venv/bin에만 있다: PATH에 없는 데서 띄워도 찾는다 (앱 밖에서 띄운 실행이 첫 영상에서 멈췄다)
+import subprocess as _sp  # noqa: E402
+import sys as _sys  # noqa: E402
+
+_r = _sp.run([_sys.executable, "-c", "import pipeline, shutil; print(shutil.which('ffmpeg'))"], capture_output=True, text=True,
+             env={"PATH": "/usr/bin:/bin", "HOME": os.environ["HOME"]}, cwd=Path(p.__file__).parent)
+assert _r.stdout.strip().endswith("ffmpeg"), (_r.stdout, _r.stderr[-300:])
+
 # 영역 분할은 기본으로 꺼 둔다 (꺼진 컷은 캐릭터별 문장을 묻지 않는다). 아래는 남겨 둔 영역 분할 코드까지 시험하려고 켠다
 assert not p.REGIONS and not p.regional({"cast": [1, 2], "keyframe_cast": ["a", "b"]})
 assert not p.needs_cast({"shot": True, "cast": [1, 2], "keyframe_prompt": "x"})

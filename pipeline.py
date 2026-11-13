@@ -33,6 +33,10 @@ import numpy as np
 import ollama
 from PIL import Image, ImageOps
 
+# ffmpeg는 .venv/bin에만 있다 (setup.sh가 imageio-ffmpeg 바이너리를 연결). 앱(run.sh)은 PATH에 넣고 띄우지만 다른 데서 띄운 실행은
+# 못 찾아 첫 영상 후보를 받다 멈췄다 (응가송 다시 기획). 이 파이썬의 bin을 PATH 앞에 둔다 (실행·자식 프로세스가 물려받는다)
+os.environ["PATH"] = os.pathsep.join([str(Path(sys.prefix) / "bin"), os.environ.get("PATH", "")])
+
 import overlays
 ROOT = Path(__file__).parent
 PROJECTS = ROOT / "projects"
