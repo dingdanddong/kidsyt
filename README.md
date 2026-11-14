@@ -112,6 +112,19 @@ ComfyUI의 Wan 2.2는 시간값을 프레임 단위로만 줘서(mask를 화면 
 코드가 `{{IMAGE}}`를 읽는 노드부터 `ReferenceLatent` 앞까지를 장마다 복제하고 `ReferenceLatent`를 이어 붙인다 (FLUX.2 다중 참조 방식).
 Mac에선 FP8/INT8을 못 쓰니 bf16·GGUF·MLX 버전을 쓴다.
 
+### ElevenLabs (동화 내레이션, 선택)
+
+동화 프로젝트는 내레이션 대본을 ElevenLabs가 읽는다. API 키를 macOS 키체인에 한 번 저장한다 (입력 칸이 뜨면 키를 붙여 넣는다).
+키는 저장소·설정 파일에 넣지 않는다. 키를 만들 때 권한은 Text to Speech, Voices 쓰기(목록·공유 목소리 추가), User 읽기(요금제·사용량).
+유료 요금제(Starter 이상)여야 API로 한국어 라이브러리 목소리를 쓸 수 있고 유튜브에 올릴 수 있다 (무료는 영어 기본 목소리만, 상업 사용 불가).
+기본 내레이터는 Anna Kim이고, 프로젝트 화면에서 바꾼다.
+
+```sh
+security add-generic-password -a kidsyt -s elevenlabs -w
+```
+
+환경 변수 `ELEVENLABS_API_KEY`가 있으면 그것을 먼저 쓴다. 키가 없으면 macOS 음성(`settings.json`의 `"tts": "say"`, 기계음)으로만 시험할 수 있다.
+
 ## 실행
 
 이 Mac에는 자동 실행(`~/Library/LaunchAgents/local.kidsyt.plist`, 원본은 이 폴더의 `local.kidsyt.plist`)이 걸려 있어서,
@@ -399,7 +412,8 @@ LLM(기획·검수)은 호출 구간이 어떻게 끝나든(정상·에러·**�
 - `fx/720p/`, `fx/1080p/`: 합성용 그래픽 영상(씬별·타이틀 `.mov`, 투명), 크기를 맞춘 로고, 효과음 트랙 `sfx_<해시>.wav` (화질별).
   안 쓰게 된 것은 합성 때 지운다
 - `preview.mp4`(편집 화면 미리보기 720p), `final.mp4`(최종 생성 1080p), 수정 전 완성 영상 `final_이전_<날짜>.mp4`, `run.log`,
-  `settings.json`(키프레임 모델, 효과음 크기, 동화 모드 `"mode": "tale"`: docs/pipeline-overview.md 5장). 미리보기·최종은 manifest보다 오래되면 지금 편집을 담지 않은 것으로 본다
+  `settings.json`(키프레임 모델, 효과음 크기, 동화 모드 `"mode": "tale"`·내레이션 엔진 `tts`·목소리 `voice`: docs/pipeline-overview.md 5장),
+  동화: `tts/<해시>.mp3`(문장별 내레이션 음성), `narration.json`(TTS로 만든 내레이션이라는 표시). 미리보기·최종은 manifest보다 오래되면 지금 편집을 담지 않은 것으로 본다
 - `edits/`: 편집기에서 올린 영상(`up_*.mp4`, 24fps H.264로 바꾼 것)·메모 그림(`memo_<id>_start|end|base.png`), 되돌리기 기록(`history/`).
   `thumbs/`: 타임라인 썸네일
 - `manifest.json`의 편집: 씬 `source`(다른 씬 영상·올린 영상), 최상위 `memos`(대기·반영한 메모, 고치는 이유 `reasons`), 메모 구간 씬

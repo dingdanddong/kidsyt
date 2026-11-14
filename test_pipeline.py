@@ -1463,14 +1463,158 @@ p._plan_scene(tm["scenes"][0], tm, "퐁퐁이가 공룡 마을에 놀러 간다"
 assert "이번 씬 내레이션: 가" in got[0] and "후렴" not in got[0] and "가사" not in got[0] and "빠르기" not in got[0]
 assert tm["scenes"][0]["pace"] == "동화" and p.motion_text(tm["scenes"][0], names2).endswith(p.PACE["동화"][1] + " " + p.CAMERA_STILL)
 # TTS 내레이션 (macOS say가 있을 때만): 문장 시간은 겹치지 않고 차례로, 소리 길이 = align.json duration
+import soundfile as sf  # noqa: E402
+
 if shutil.which("say"):
+    p.set_setting(d, "tts", "say")
     (d / "lyrics.txt").write_text("퐁퐁이가 왔어요.\n\n티라노가 손을 흔들었어요.\n")
     p.narrate(d)
-    import soundfile as sf
     al, info = p._load(d / "align.json"), sf.info(d / "song.wav")
     assert [x["text"] for x in al["lines"]] == ["퐁퐁이가 왔어요.", "티라노가 손을 흔들었어요."]
     a0, a1 = al["lines"]
     assert a0["start"] == p.TALE_LEAD and 0.5 < a0["end"] - a0["start"] < 4 and abs(a1["start"] - a0["end"] - p.TALE_GAP) < 0.01
     assert abs(info.duration - al["duration"]) < 0.01 and a0["chars"][0]["start"] == a0["start"] and "start" not in a0["chars"][4]
+    assert info.samplerate == p.TALE_SR and p._load(d / p.NARRATION_META)["engine"] == "say"
+
+# ElevenLabs 내레이션 (가짜 API): 앞뒤 문장을 같이 보내고, 공유 목소리는 못 찾으면 계정에 추가하고 다시, 문장별로 저장해
+# 다시 만들지 않는다 (대본을 고치면 그 문장과 앞뒤 문장만), 키는 요청 머리에만
+import subprocess as _sp2  # noqa: E402
+
+d = Path(tempfile.mkdtemp())
+tone = d / "tone.mp3"
+_sp2.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=300:d=0.8", "-af", "adelay=200", "-c:a", "libmp3lame", str(tone)],
+         check=True)
+p.set_setting(d, "mode", "tale")
+p.set_setting(d, "voice", {"id": "v1", "name": "지수", "owner": "o1"})
+lines4 = ["하나예요.", "둘이에요.", "셋이에요.", "넷이에요."]
+(d / "lyrics.txt").write_text("\n".join(lines4) + "\n")
+calls, added = [], set()
+
+
+def fake_request(method, url, headers=None, timeout=None, params=None, json=None):
+    calls.append((method, url.removeprefix(p.ELEVEN), params, json, headers))
+    if url.endswith("/voices/add/o1/v1"):
+        added.add("v1")
+        return SimpleNamespace(status_code=200, json=lambda: {"voice_id": "v1"}, content=b"", text="")
+    if "/text-to-speech/" in url and "v1" not in added:
+        return SimpleNamespace(status_code=404, json=lambda: {"detail": {"status": "voice_not_found", "message": "voice not found"}},
+                               content=b"", text="")
+    return SimpleNamespace(status_code=200, content=tone.read_bytes(), json=lambda: {}, text="")
+
+
+real_httpx, real_key = p.httpx, p.eleven_key
+p.httpx, p.eleven_key = SimpleNamespace(request=fake_request), lambda: "sk-test"
+assert p.tts_engine(d) == "elevenlabs"
+p.narration(d)  # song이 없으니 TTS
+tts_calls = [c for c in calls if "/text-to-speech/" in c[1]]
+assert [c[1] for c in calls[:3]] == ["/text-to-speech/v1", "/voices/add/o1/v1", "/text-to-speech/v1"], [c[1] for c in calls[:3]]
+assert len(tts_calls) == 5 and all(c[2] == {"output_format": p.ELEVEN_FORMAT} and c[4] == {"xi-api-key": "sk-test"} for c in tts_calls)
+b0, b1, b3 = tts_calls[1][3], tts_calls[2][3], tts_calls[4][3]
+assert b0["text"] == "하나예요." and "previous_text" not in b0 and b0["next_text"] == "둘이에요." and b0["model_id"] == p.ELEVEN_MODEL
+assert b1["previous_text"] == "하나예요." and b1["next_text"] == "셋이에요." and b3["previous_text"] == "셋이에요." and "next_text" not in b3
+al = p._load(d / "align.json")
+assert [x["text"] for x in al["lines"]] == lines4 and al["lines"][0]["start"] == p.TALE_LEAD
+assert all(0.6 < x["end"] - x["start"] < 1.0 for x in al["lines"])  # 앞 무음(0.2초)을 잘라 문장 시간이 소리 길이와 같다
+assert abs(sf.info(d / "song.wav").duration - al["duration"]) < 0.01 and len(list((d / p.TTS_DIR).glob("*.mp3"))) == 4
+assert p._load(d / p.NARRATION_META) == {"engine": "elevenlabs", "voice": "지수", "model": p.ELEVEN_MODEL}
+calls.clear()
+(d / "align.json").unlink()
+p.narration(d)  # TTS로 만든 song.wav(표시 있음)는 녹음이 아니다: 다시 TTS, 저장한 문장을 써서 요청 없음
+assert calls == [] and (d / "align.json").exists()
+(d / "lyrics.txt").write_text("하나예요.\n두울이에요.\n셋이에요.\n넷이에요.\n")
+p.narrate(d)  # 2번 문장을 고침: 그 문장과 앞뒤(앞뒤 문장 글이 바뀜)만 새로, 4번은 그대로. 안 쓰는 예전 음성은 지운다
+assert [c[3]["text"] for c in calls] == ["하나예요.", "두울이에요.", "셋이에요."] and len(list((d / p.TTS_DIR).glob("*.mp3"))) == 4
+# 사람이 녹음한 내레이션으로 바꾸면(invalidate song) TTS 표시를 지워 녹음을 정렬한다
+p.invalidate(d, {"song"})
+assert not (d / p.NARRATION_META).exists() and not (d / "align.json").exists()
+ran, real_sub, real_ff = [], p._sub, p._ffmpeg
+p._sub, p._ffmpeg = lambda stage, proj: ran.append(stage), lambda *a, **kw: ran.append("ffmpeg")
+p.narration(d)
+assert ran == ["ffmpeg", "align"]
+p._sub, p._ffmpeg = real_sub, real_ff
+# 목소리만 바꾸면 기획·키프레임·영상은 두고 내레이션만 다시 (실행하면 씬 시간만 맞춘다: retime 표시)
+p._save(d / "align.json", {}), p._save(d / "manifest.json", {"scenes": [{"id": 0, "description": "x"}], "story": {}})
+p.scene_dir(d, 0).mkdir(parents=True), (p.scene_dir(d, 0) / "keyframe.png").write_text("x"), (d / "final.mp4").write_text("x")
+p.invalidate(d, {"voice"})
+vm = p._load(d / "manifest.json")
+assert not (d / "align.json").exists() and vm["retime"] and vm["scenes"][0]["description"] == "x" and "story" in vm
+assert (p.scene_dir(d, 0) / "keyframe.png").exists() and not (d / "final.mp4").exists() and list(d.glob("final_이전_*.mp4"))
+p.invalidate(d, {"voice", "plan"})  # 기획도 바뀌면 기획부터 (키프레임도 지운다)
+assert "story" not in p._load(d / "manifest.json") and not p.scene_dir(d, 0).exists()
+# 목소리를 안 고르면 기본 내레이터(Anna Kim). API 오류는 상태와 이유만 (키는 넣지 않는다)
+p.set_setting(d, "voice", None)
+calls.clear()
+p.tts_line(d, "새 문장")
+assert calls[-1][1] == f"/text-to-speech/{p.ELEVEN_VOICE['id']}" and p.tale_voice(d) == p.ELEVEN_VOICE
+p.httpx = SimpleNamespace(request=lambda *a, **kw: SimpleNamespace(
+    status_code=401, json=lambda: {"detail": {"message": "invalid api key"}}, text=""))
+try:
+    p.eleven("GET", "/voices")
+    raise AssertionError("오류면 멈춘다")
+except RuntimeError as e:
+    assert str(e) == "ElevenLabs 401: invalid api key" and "sk-test" not in str(e)
+# 목소리 목록: 내 계정 목소리 + 공유 라이브러리 한국어 목소리
+lists = {"/user/subscription": {"tier": "starter"}, "/voices": {"voices": [{"voice_id": "b", "name": "Sarah", "category": "premade", "labels": {"language": "en"}},
+                                {"voice_id": "a", "name": "내목소리", "category": "cloned", "preview_url": "u"},
+                                {"voice_id": "k", "name": " 수아 ", "category": "professional",
+                                 "labels": {"language": "ko", "gender": "female", "use_case": "narrative_story"}}]},
+         "/shared-voices": {"voices": [{"voice_id": "c", "name": "지수", "public_owner_id": "o9", "gender": "female",
+                                        "age": "young", "use_case": "narrative_story"},
+                                       {"voice_id": "k", "name": "수아", "public_owner_id": "o8"}]}}
+got_params = []
+p.httpx = SimpleNamespace(request=lambda m, url, **kw: (got_params.append(kw.get("params")), SimpleNamespace(
+    status_code=200, json=lambda u=url: lists[u.removeprefix(p.ELEVEN)], text=""))[1])
+vs = p.eleven_voices()
+# 한국어 계정 목소리(바로 사용) → 공유 한국어 목소리(계정에 추가, 이미 계정에 있으면 빼고) → 다른 언어 기본 목소리
+assert [v["label"] for v in vs] == ["내목소리 · 바로 사용", "수아 · 여성 · narrative_story · 바로 사용",
+                                   "지수 · 여성 · 젊은 · narrative_story · 계정에 추가", "Sarah · en · 다른 언어 목소리"], vs
+assert vs[2]["owner"] == "o9" and vs[1]["owner"] is None and vs[1]["name"] == "수아" and got_params[2]["language"] == "ko"
+lists["/user/subscription"]["tier"] = "free"  # 무료: API로 라이브러리 목소리를 못 쓴다고 표시 (내가 복제한 목소리·기본 목소리는 그대로)
+assert [v["label"].endswith("유료 요금제 필요") for v in p.eleven_voices()] == [False, True, True, False]
+p.httpx = SimpleNamespace(request=lambda *a, **kw: SimpleNamespace(
+    status_code=402, json=lambda: {"detail": {"message": "Free users cannot use library voices via the API."}}, text=""))
+try:
+    p.eleven("POST", "/text-to-speech/k")
+    raise AssertionError("402면 멈춘다")
+except RuntimeError as e:
+    assert "Starter 이상" in str(e)
+p.httpx, p.eleven_key = real_httpx, real_key
+# 목소리만 바꾼 뒤 실행: 씬 시간만 새 내레이션에 맞추고, 지금 영상보다 RETIME_SLACK 넘게 길어진 씬만 영상을 다시 만든다
+d = Path(tempfile.mkdtemp())
+old = {"duration": 12.0, "lines": [{"text": "가", "start": 0.8, "end": 3.0}, {"text": "나", "start": 3.8, "end": 6.5},
+                                   {"text": "다", "start": 7.2, "end": 10.8}]}
+p._save(d / "align.json", old)
+p.split_tale(d)
+rm = p._load(d / "manifest.json")
+for s_ in rm["scenes"]:
+    s_["description"] = f"장면{s_['id']}"
+    p.scene_dir(d, s_["id"]).mkdir(parents=True)
+    for f in ("keyframe.png", "clip.mp4", "qa.json"):
+        (p.scene_dir(d, s_["id"]) / f).write_text("x")
+rm["retime"], rm["lyric_times"] = True, {"0": [1, 2]}
+p._save(d / "manifest.json", rm)
+new = {"duration": 13.5, "lines": [{"text": "가", "start": 0.8, "end": 3.3}, {"text": "나", "start": 4.0, "end": 8.0},
+                                   {"text": "다", "start": 8.7, "end": 12.3}]}
+p._save(d / "align.json", new)
+p.retime_tale(d)
+rm = p._load(d / "manifest.json")
+assert [(s_["start"], s_["end"]) for s_ in rm["scenes"]] == [(0.0, 4.0), (4.0, 8.7), (8.7, 13.5)]
+assert [s_["description"] for s_ in rm["scenes"]] == ["장면0", "장면1", "장면2"] and "retime" not in rm and "lyric_times" not in rm
+# 씬0 3.8→4.0초(그대로 씀), 씬1 3.4→4.7초(늘어남: 다시), 씬2 4.8→4.8초(그대로). 다시 만드는 씬도 키프레임은 둔다
+assert [(p.scene_dir(d, i) / "clip.mp4").exists() for i in range(3)] == [True, False, True]
+assert (p.scene_dir(d, 1) / "keyframe.png").exists() and not (p.scene_dir(d, 1) / "qa.json").exists()
+# 문장 나누기가 달라지면(긴 문장이 둘로) 씬 분할부터 다시
+rm["retime"] = True
+p._save(d / "manifest.json", rm)
+p._save(d / "align.json", {"duration": 15.2, "lines": [{"text": "가", "start": 0.8, "end": 3.3},
+                                                       {"text": "나", "start": 4.0, "end": 9.8}, {"text": "다", "start": 10.5, "end": 15}]})
+p.retime_tale(d)
+rm = p._load(d / "manifest.json")
+assert [s_["part"] for s_ in rm["scenes"]] == [[1, 1], [1, 2], [2, 2], [1, 1]] and "description" not in rm["scenes"][0]
+assert not (d / "scenes").exists()
+# 키: 환경 변수가 먼저
+os.environ["ELEVENLABS_API_KEY"] = " sk-env \n"
+assert p.eleven_key() == "sk-env"
+del os.environ["ELEVENLABS_API_KEY"]
 
 print("ok")

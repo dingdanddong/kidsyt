@@ -388,65 +388,203 @@ def split_scenes(proj):
 # 노래 대신 내레이터가 읽는 동화. lyrics.txt가 내레이션 대본(한 줄에 한 문장)이다. 음원(song.*)이 없으면 문장마다 TTS로 읽어
 # song.wav를 만들고 문장 시간도 그때 정해진다 (정렬 없음). 녹음한 내레이션을 넣으면 말소리라 보컬 분리 없이 그대로 정렬한다.
 # 박자·노래 분석은 없고, 씬은 문장마다 하나(길면 나눔). 뒷단(키프레임·영상·검수·합성)은 노래와 같다.
-TALE_VOICE, TALE_RATE = "Yuna", 155  # macOS say 한국어 목소리·빠르기(분당 낱말). 시험용: 실제 영상은 녹음이나 더 좋은 TTS로
+# TTS 엔진 (settings.json "tts"): elevenlabs(기본) | say(macOS 기계음, 키 없이 시험용). ElevenLabs 목소리는 settings.json "voice"
+# {"id", "name", "owner"(공유 라이브러리 목소리면 올린 사람 id)}. 키는 환경 변수 ELEVENLABS_API_KEY 또는 macOS 키체인
+# (security add-generic-password -a kidsyt -s elevenlabs -w). 키는 저장소·로그·설정 파일에 남기지 않는다
+TALE_TTS = "elevenlabs"
+TALE_VOICE, TALE_RATE = "Yuna", 155  # say 엔진: macOS 한국어 목소리·빠르기(분당 낱말)
 TALE_LEAD, TALE_GAP, TALE_TAIL = 0.8, 0.7, 1.2  # 첫 문장 전·문장 사이·끝 무음 (초)
 TALE_SILENCE = 0.01  # TTS 앞뒤 무음을 자르는 소리 크기 (문장 시작·끝 시간을 정확히)
+TALE_SR = 44100  # 내레이션 song.wav 표본율 (엔진마다 다른 소리를 이 값으로 맞춘다)
+ELEVEN = "https://api.elevenlabs.io/v1"
+ELEVEN_KEYCHAIN = ("kidsyt", "elevenlabs")  # (계정, 서비스) 키체인 항목
+# multilingual_v2: 한국어, 앞뒤 문장을 함께 보내 이어 읽기(previous_text·next_text)가 된다. v3는 표현(감정 태그)이 크지만 이어 읽기가 없다
+ELEVEN_MODEL = "eleven_multilingual_v2"
+ELEVEN_SETTINGS = {"stability": 0.5, "similarity_boost": 0.75, "style": 0.0, "use_speaker_boost": True, "speed": 1.0}
+ELEVEN_FORMAT = "mp3_44100_128"  # 모든 요금제에서 되는 형식 (44.1kHz PCM·WAV는 Pro부터)
+# 기본 내레이터 (settings.json에 voice가 없을 때): 계정에 있는 한국어 라이브러리 목소리 (유료 요금제에서 API로 쓴다)
+ELEVEN_VOICE = {"id": "uyVNoMrnUku1dZyVEXwD", "name": "Anna Kim - Tender, Calm and Clear", "owner": None}
+RETIME_SLACK = 0.5  # 목소리만 바꿔 씬이 길어질 때 지금 영상을 마지막 화면으로 늘려 쓰는 한도 (초). 넘으면 그 씬 영상만 다시 만든다
+TTS_DIR = "tts"  # 프로젝트 안 문장별 음성. 같은 문장·앞뒤 문장·목소리·설정이면 다시 만들지 않는다 (크레딧)
+NARRATION_META = "narration.json"  # song.wav를 TTS로 만들었다는 표시. 없는데 song.*이 있으면 사람이 녹음한 내레이션
 
 
 def tale(proj):
     return settings(proj).get("mode") == "tale"
 
 
-def narrate(proj):
-    """내레이션 대본을 문장마다 TTS로 읽어 이어 붙인 song.wav와, 문장·글자 시간(align.json)을 만든다. 글자 시간은 문장 안에서 고르게."""
-    import tempfile
+def tts_engine(proj):
+    return settings(proj).get("tts", TALE_TTS)
 
+
+def tale_voice(proj):
+    """프로젝트의 ElevenLabs 목소리 (고르지 않았으면 기본 내레이터 ELEVEN_VOICE)."""
+    v = settings(proj).get("voice") or {}
+    return v if v.get("id") else ELEVEN_VOICE
+
+
+def eleven_key():
+    """ElevenLabs API 키: 환경 변수, 없으면 macOS 키체인. 없으면 저장 방법을 알려 주며 멈춘다."""
+    if key := os.environ.get("ELEVENLABS_API_KEY", "").strip():
+        return key
+    r = subprocess.run(["security", "find-generic-password", "-a", ELEVEN_KEYCHAIN[0], "-s", ELEVEN_KEYCHAIN[1], "-w"],
+                       capture_output=True, text=True)
+    if r.returncode == 0 and r.stdout.strip():
+        return r.stdout.strip()
+    raise RuntimeError("ElevenLabs API 키가 없습니다. 터미널에서 `security add-generic-password -a kidsyt -s elevenlabs -w`를 "
+                       "실행해 키를 저장하세요 (또는 환경 변수 ELEVENLABS_API_KEY).")
+
+
+def eleven(method, path, **kw):
+    """ElevenLabs API 요청. 실패하면 상태 코드와 이유로 멈춘다 (키는 메시지에 넣지 않는다)."""
+    r = httpx.request(method, ELEVEN + path, headers={"xi-api-key": eleven_key()}, timeout=120, **kw)
+    if r.status_code >= 400:
+        try:
+            detail = r.json().get("detail")
+            detail = detail.get("message", detail) if isinstance(detail, dict) else detail
+        except ValueError:
+            detail = r.text[:200]
+        hint = " (무료 요금제는 API로 라이브러리 목소리를 쓸 수 없다: Starter 이상으로 올리거나 기본 목소리를 고른다)" \
+            if r.status_code == 402 else ""
+        raise RuntimeError(f"ElevenLabs {r.status_code}: {detail}{hint}")
+    return r
+
+
+VOICE_TAGS = {"female": "여성", "male": "남성", "neutral": "중성", "young": "젊은", "middle_aged": "중년", "old": "노년"}
+
+
+def eleven_voices(language="ko", limit=40):
+    """고를 수 있는 목소리 [{"id", "name", "owner", "label", "preview"}]. 순서: 그 언어의 내 계정 목소리(바로 쓴다) → 공유 라이브러리의
+    그 언어 목소리(많이 쓰인 순. 처음 쓸 때 계정에 추가되어 목소리 슬롯을 하나 쓴다) → 다른 언어 기본 목소리(억양이 섞일 수 있다).
+    같은 목소리는 한 번만 (계정에 이미 있는 공유 목소리는 계정 쪽으로). 무료 요금제면 API로 못 쓰는 라이브러리 목소리에 표시한다."""
+    try:
+        free = eleven("GET", "/user/subscription").json().get("tier") == "free"
+    except RuntimeError:  # 키에 계정 읽기 권한이 없으면 모른다
+        free = False
+    paid = " · 유료 요금제 필요" if free else ""
+
+    def label(name, *tags):
+        return " · ".join(x for x in (name.strip(), *(VOICE_TAGS.get(t, t) for t in tags if t)) if x)
+
+    mine, others, seen = [], [], set()
+    for v in eleven("GET", "/voices").json().get("voices", []):
+        lb = v.get("labels") or {}
+        item = {"id": v["voice_id"], "name": v["name"].strip(), "owner": None, "preview": v.get("preview_url")}
+        if lb.get("language") == language or (v.get("category") in ("cloned", "generated") and not lb.get("language")):
+            mine.append({**item, "label": label(v["name"], lb.get("gender"), lb.get("use_case"), "바로 사용")
+                         + (paid if v.get("category") == "professional" else "")})
+        else:
+            others.append({**item, "label": label(v["name"], lb.get("language"), "다른 언어 목소리")})
+        seen.add(v["voice_id"])
+    shared = eleven("GET", "/shared-voices", params={"language": language, "page_size": limit,
+                                                      "sort": "usage_character_count_1y"}).json().get("voices", [])
+    shared = [{"id": v["voice_id"], "name": v["name"].strip(), "owner": v.get("public_owner_id"), "preview": v.get("preview_url"),
+               "label": label(v["name"], v.get("gender"), v.get("age"), v.get("use_case"), v.get("descriptive"), "계정에 추가") + paid}
+              for v in shared if v["voice_id"] not in seen]
+    return mine + shared + others
+
+
+def eleven_tts(voice, text, prev="", nxt=""):
+    """한 문장을 ElevenLabs로 읽은 mp3. 앞뒤 문장을 함께 보내 이어지는 억양으로 읽게 한다. 공유 라이브러리 목소리가 계정에
+    없어서 못 찾으면 한 번 계정에 추가하고 다시 부른다."""
+    body = {"text": text, "model_id": ELEVEN_MODEL, "voice_settings": ELEVEN_SETTINGS}
+    if ELEVEN_MODEL != "eleven_v3":
+        body.update({k: v for k, v in (("previous_text", prev), ("next_text", nxt)) if v})
+    path = f"/text-to-speech/{voice['id']}"
+    try:
+        return eleven("POST", path, params={"output_format": ELEVEN_FORMAT}, json=body).content
+    except RuntimeError as e:
+        if not voice.get("owner") or not re.search(r"\b(?:400|404)\b", str(e)):
+            raise
+        eleven("POST", f"/voices/add/{voice['owner']}/{voice['id']}", json={"new_name": voice.get("name") or voice["id"]})
+        return eleven("POST", path, params={"output_format": ELEVEN_FORMAT}, json=body).content
+
+
+def tts_line(proj, text, prev="", nxt=""):
+    """한 문장 음성 파일 (tts/<해시>.mp3|aiff)과 새로 만들었는지. 같은 문장·앞뒤 문장·목소리·설정이면 저장한 것을 쓴다."""
+    engine = tts_engine(proj)
+    if engine == "say":
+        key, ext = [engine, TALE_VOICE, TALE_RATE, text], ".aiff"
+    else:
+        voice = tale_voice(proj)
+        key, ext = [engine, ELEVEN_MODEL, voice["id"], ELEVEN_SETTINGS, text, prev, nxt], ".mp3"
+    f = proj / TTS_DIR / (hashlib.sha1(json.dumps(key, ensure_ascii=False).encode()).hexdigest()[:16] + ext)
+    if f.exists():
+        return f, False
+    f.parent.mkdir(exist_ok=True)
+    part = f.with_name("part_" + f.name)
+    if engine == "say":
+        subprocess.run(["say", "-v", TALE_VOICE, "-r", str(TALE_RATE), "-o", str(part), text], check=True)
+    else:
+        part.write_bytes(eleven_tts(voice, text, prev, nxt))
+    part.rename(f)
+    return f, True
+
+
+def _pcm(path, sr=TALE_SR):
+    """음성 파일 → 모노 float32 (sr). 엔진마다 형식·표본율이 달라 ffmpeg로 맞춘다."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+                         capture_output=True, check=True).stdout
+    return np.frombuffer(raw, np.float32)
+
+
+def narrate(proj):
+    """내레이션 대본을 문장마다 TTS로 읽어 이어 붙인 song.wav와, 문장·글자 시간(align.json)을 만든다. 글자 시간은 문장 안에서 고르게.
+    문장별 음성은 tts/에 두고 다시 쓴다 (대본을 고치면 바뀐 문장과 그 앞뒤 문장만 새로 만든다)."""
     import soundfile as sf
 
-    lines, parts, out, t, sr = lyric_lines(proj), [], [], TALE_LEAD, 22050
-    with tempfile.TemporaryDirectory() as tmp:
-        for i, text in enumerate(lines):
-            f = Path(tmp) / f"{i}.aiff"
-            subprocess.run(["say", "-v", TALE_VOICE, "-r", str(TALE_RATE), "-o", str(f), text], check=True)
-            y, sr = sf.read(f, dtype="float32")
-            y = y.mean(axis=1) if y.ndim > 1 else y
-            loud = np.flatnonzero(np.abs(y) > TALE_SILENCE)
-            y = y[loud[0]:loud[-1] + 1] if len(loud) else y
-            dur = len(y) / sr
-            spoken = [c for c in text if c.strip()]
-            step_t, k, chars = dur / max(len(spoken), 1), 0, []
-            for c in text:
-                if c.strip():
-                    chars.append({"char": c, "start": round(t + k * step_t, 3), "end": round(t + (k + 1) * step_t, 3)})
-                    k += 1
-                else:
-                    chars.append({"char": c})
-            parts.append((t, y))
-            out.append({"text": text, "start": round(t, 3), "end": round(t + dur, 3), "chars": chars})
-            t += dur + TALE_GAP
+    lines, parts, out, t, made, chars_sent = lyric_lines(proj), [], [], TALE_LEAD, 0, 0
+    used = set()
+    for i, text in enumerate(lines):
+        f, new = tts_line(proj, text, lines[i - 1] if i else "", lines[i + 1] if i + 1 < len(lines) else "")
+        used.add(f.name)
+        made, chars_sent = made + new, chars_sent + (len(text) if new else 0)
+        y = _pcm(f)
+        loud = np.flatnonzero(np.abs(y) > TALE_SILENCE)
+        y = y[loud[0]:loud[-1] + 1] if len(loud) else y
+        dur = len(y) / TALE_SR
+        spoken = [c for c in text if c.strip()]
+        step_t, k, chars = dur / max(len(spoken), 1), 0, []
+        for c in text:
+            if c.strip():
+                chars.append({"char": c, "start": round(t + k * step_t, 3), "end": round(t + (k + 1) * step_t, 3)})
+                k += 1
+            else:
+                chars.append({"char": c})
+        parts.append((t, y))
+        out.append({"text": text, "start": round(t, 3), "end": round(t + dur, 3), "chars": chars})
+        t += dur + TALE_GAP
     total = t - TALE_GAP + TALE_TAIL
-    audio = np.zeros(math.ceil(total * sr), dtype="float32")
+    audio = np.zeros(math.ceil(total * TALE_SR), dtype="float32")
     for start, y in parts:
-        i = round(start * sr)
+        i = round(start * TALE_SR)
         audio[i:i + len(y)] = y
-    sf.write(proj / "song.wav", audio, sr)
+    for f in proj.glob("song.*"):  # TTS 결과가 song의 유일한 파일이어야 한다 (song()은 첫 파일을 쓴다)
+        f.unlink()
+    sf.write(proj / "song.wav", audio, TALE_SR)
+    for f in (proj / TTS_DIR).glob("*"):  # 대본에서 빠진 문장의 음성
+        if f.name not in used:
+            f.unlink()
+    engine = tts_engine(proj)
+    voice = tale_voice(proj)["name"] if engine != "say" else TALE_VOICE
+    _save(proj / NARRATION_META, {"engine": engine, "voice": voice, "model": ELEVEN_MODEL if engine != "say" else None})
     _save(proj / "align.json", {"duration": round(total, 3), "lines": out})
-    print(f"내레이션: {len(lines)}문장, {total:.1f}초 (TTS {TALE_VOICE})", flush=True)
+    print(f"내레이션: {len(lines)}문장, {total:.1f}초 ({'ElevenLabs' if engine != 'say' else 'macOS say'} {voice}). "
+          f"새로 만든 문장 {made}개" + (f", {chars_sent}자" if engine != "say" else ""), flush=True)
 
 
 def narration(proj):
-    """동화의 소리와 문장 시간: 녹음한 내레이션(song.*)이 있으면 보컬 분리 없이 정렬하고, 없으면 TTS로 만든다."""
-    if any(proj.glob("song.*")):
+    """동화의 소리와 문장 시간: 사람이 녹음한 내레이션(TTS 표시 없는 song.*)이 있으면 보컬 분리 없이 정렬하고, 아니면 TTS로 만든다."""
+    if any(proj.glob("song.*")) and not (proj / NARRATION_META).exists():
         _ffmpeg("-i", song(proj).name, "-ac", "1", "vocals.wav", cwd=proj)
         _sub("align", proj)
     else:
         narrate(proj)
 
 
-def split_tale(proj):
-    """동화: 내레이션 문장마다 씬 하나 (문장 시작부터 다음 문장 시작까지, 첫 씬은 0초부터, 마지막 씬은 끝까지).
+def tale_scenes(a):
+    """동화 씬 목록: 내레이션 문장마다 씬 하나 (문장 시작부터 다음 문장 시작까지, 첫 씬은 0초부터, 마지막 씬은 끝까지).
     SCENE_MAX보다 길면 같은 길이로 나눈다. 나뉜 씬은 part [몇 번째, 몇 개]로 표시해 기획이 행동과 반응·가까이 본 모습으로 나눈다."""
-    a = _load(proj / "align.json")
     lines = a["lines"]
     bounds = [0.0] + [ln["start"] for ln in lines[1:]] + [a["duration"]]
     scenes = []
@@ -456,7 +594,36 @@ def split_tale(proj):
         for j in range(n):
             scenes.append({"id": len(scenes), "start": round(st + (en - st) * j / n, 3),
                            "end": round(st + (en - st) * (j + 1) / n, 3), "lyrics": ln["text"], "part": [j + 1, n]})
-    _save(proj / "manifest.json", {"scenes": scenes, "mode": "tale"})
+    return scenes
+
+
+def split_tale(proj):
+    """동화 씬 분할 (tale_scenes) → manifest.json."""
+    _save(proj / "manifest.json", {"scenes": tale_scenes(_load(proj / "align.json")), "mode": "tale"})
+
+
+def retime_tale(proj):
+    """목소리만 바꾼 동화(manifest의 retime 표시): 기획·키프레임·영상은 두고 씬 시간만 새 내레이션에 맞춘다. 문장·나누기가 같아야 한다
+    (다르면 씬 분할부터 다시). 씬이 지금 영상보다 RETIME_SLACK 넘게 길어지면 그 씬 영상만 다시 만든다 (짧아지면 잘라 쓰고, 조금 길면
+    마지막 화면을 늘린다). 편집기에서 고친 자막 시간은 새 내레이션과 맞지 않아 지운다."""
+    m = _load(proj / "manifest.json")
+    new = tale_scenes(_load(proj / "align.json"))
+    if [(s["lyrics"], s.get("part")) for s in new] != [(s["lyrics"], s.get("part")) for s in m["scenes"]]:
+        print("새 내레이션으로 문장 나누기가 달라져 씬 분할부터 다시 합니다", flush=True)
+        reset_keyframes(proj)
+        split_tale(proj)
+        return
+    redo = []
+    for s, t in zip(m["scenes"], new):
+        had = min(gen_frames(scene_frames(s)), CLIP_FRAMES_MAX)  # 지금 영상이 가진 프레임 수
+        s["start"], s["end"] = t["start"], t["end"]
+        if scene_frames(s) > had + round(RETIME_SLACK * FPS) and (scene_dir(proj, s["id"]) / "clip.mp4").exists():
+            _clear(proj, s["id"])
+            redo.append(s["id"] + 1)
+    m.pop("retime", None)
+    m.pop("lyric_times", None)
+    _save(proj / "manifest.json", m)
+    print(f"씬 시간을 새 내레이션에 맞췄습니다. 다시 만들 영상: {', '.join(map(str, redo)) or '없음'}", flush=True)
 
 
 # ── 3b. 노래 분석 (동작을 박자·분위기에 맞추려고) ────────────────
@@ -3462,7 +3629,8 @@ def run(proj, until=None):
     if tale(proj):  # 동화: 내레이션(TTS나 녹음 정렬) → 문장별 씬. 보컬 분리·노래 분석 없음
         step("내레이션", (proj / "align.json").exists(), lambda: narration(proj))
         step("자막", (proj / "lyrics.ass").exists(), lambda: write_ass(proj))
-        step("씬 분할", (proj / "manifest.json").exists(), lambda: split_tale(proj))
+        m = _load(proj / "manifest.json")
+        step("씬 분할", bool(m) and not m.get("retime"), lambda: retime_tale(proj) if m else split_tale(proj))
     else:
         step("보컬 분리", (proj / "vocals.wav").exists(), lambda: separate(proj))
         step("가사 정렬", (proj / "align.json").exists(), lambda: _sub("align", proj))
@@ -3530,29 +3698,42 @@ PLAN_FIELDS = ("description", "background", "keyframe_prompt", "keyframe_cast", 
 
 def invalidate(proj, changed):
     """입력이 바뀌면 다시 만들어야 하는 결과를 지운다. 실행하면 지운 단계부터 이어서 한다 (있는 파일은 건너뛰므로).
-    changed: 바뀐 것 {"song", "lyrics", "plan"}. plan = 시나리오·캐릭터 (기획부터 다시).
+    changed: 바뀐 것 {"song", "lyrics", "voice", "plan"}. plan = 시나리오·캐릭터 (기획부터 다시). voice = 동화 내레이션 목소리
+    (가사와 같이 내레이션·씬 분할부터). 동화에서 song은 사람이 녹음한 내레이션으로 바꾼 것이라 TTS 표시를 지운다.
     몇 시간 걸려 만든 이전 완성 영상은 지우지 않고 final_이전_<시각>.mp4로 남긴다."""
     if not changed:
         return
-    redo = (["vocals.wav"] if "song" in changed else []) + (
-        ["align.json", "lyrics.ass", "manifest.json"] if changed & {"song", "lyrics"} else [])
+    voice_only = "voice" in changed and not changed & {"song", "lyrics"}  # 같은 대본을 다른 목소리로: 장면은 그대로, 시간만 맞춘다
+    redo = (["vocals.wav", NARRATION_META] if "song" in changed else []) + (
+        ["align.json", "lyrics.ass"] + ([] if voice_only else ["manifest.json"]) if changed & {"song", "lyrics", "voice"} else [])
     for f in redo:
         (proj / f).unlink(missing_ok=True)
     if changed & {"song", "lyrics"}:  # 씬 경계가 바뀌므로 씬 번호에 붙여 둔 뼈대 영상은 맞지 않는다
         shutil.rmtree(proj / DRIVE, ignore_errors=True)
-    if m := _load(proj / "manifest.json"):  # 기획만 다시: 씬 시간·가사는 두고 콘티·기획 내용만 지운다
-        m.pop("story", None)
-        for s in m["scenes"]:
-            for k in PLAN_FIELDS:
-                s.pop(k, None)
+    if m := _load(proj / "manifest.json"):
+        if voice_only:  # 실행하면 새 내레이션으로 씬 시간만 맞춘다 (retime_tale)
+            m["retime"] = True
+        if "plan" in changed:  # 기획만 다시: 씬 시간·가사는 두고 콘티·기획 내용만 지운다
+            m.pop("story", None)
+            for s in m["scenes"]:
+                for k in PLAN_FIELDS:
+                    s.pop(k, None)
         _save(proj / "manifest.json", m)
-    reset_keyframes(proj)
+    if voice_only and "plan" not in changed:
+        retire_final(proj)
+    else:
+        reset_keyframes(proj)
 
 
 def reset_keyframes(proj):
     """모든 컷의 키프레임과 그 뒤 결과(영상)를 지운다. 기획(프롬프트)은 그대로 둔다.
     영상은 키프레임에서 시작하므로 키프레임이 바뀌면 함께 다시 만들어야 한다. 이전 완성 영상은 final_이전_<시각>.mp4로 남긴다."""
     shutil.rmtree(proj / "scenes", ignore_errors=True)
+    retire_final(proj)
+
+
+def retire_final(proj):
+    """완성 영상은 지우지 않고 final_이전_<시각>.mp4로 남기고, 미리보기는 지운다 (지금 입력과 맞지 않는다)."""
     if (proj / "final.mp4").exists():
         (proj / "final.mp4").rename(proj / f"final_이전_{time.strftime('%Y%m%d_%H%M%S')}.mp4")
     (proj / PREVIEW["file"]).unlink(missing_ok=True)
