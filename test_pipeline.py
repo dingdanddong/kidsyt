@@ -130,7 +130,8 @@ m = p._load(d / "manifest.json")
 # 콘티 1 + 씬 7 + 둘이 나오는 컷(1·3·5번 씬)의 캐릭터별 설명 3 + 화면 그래픽 1
 assert asked[0] == ["characters", "chorus_dance", "locations", "moves", "scenes"] and len(asked) == 12 and asked.count(["cast"]) == 3
 assert asked[-1] == ["scenes"] and not p.needs_fx(m)
-assert [(s["overlay_text"], s["effect"], s["transition"]) for s in m["scenes"][:2]] == [("", "stars", "cut"), ("", "none", "cut")]
+# 효과는 LLM이 골라도 넣지 않는다 (사람이 편집기에서 넣는다)
+assert [(s["overlay_text"], s["effect"], s["transition"]) for s in m["scenes"][:2]] == [("", "none", "cut"), ("", "none", "cut")]
 # 새 컷은 첫 장면, 이어지는 씬도 시작 장면(FLF)을 키프레임 프롬프트로 받는다. 기획 요청마다 둘 다 받는다
 assert all("keyframe_prompt" in s for s in m["scenes"])
 assert [a for a in asked[1:-1] if a != ["cast"]] == [["keyframe_prompt", "motion_prompt"]] * 7
@@ -934,19 +935,20 @@ ds = {"keyframe_prompt": "An extreme close-up of the T-rex's teeth.", "backgroun
 assert "only one part of the character's body fills the whole frame" in p.keyframe_text(ds)
 assert "middle of the picture" not in p.keyframe_text(ds) and not p.detail({}) and not p.detail(None)
 
-# 화면 그래픽 기획: 정해진 값만, 화면 글자는 넣지 않는다(LLM이 써도 버림, 사람이 편집기에서 넣는다), 전환은 새 컷의 첫 씬에만 (1번 씬 제외),
-# 빠진 씬은 없음
+# 화면 그래픽 기획: 전환만 정한다 (정해진 값만, 새 컷의 첫 씬에만, 1번 씬 제외). 화면 글자·효과는 넣지 않는다(LLM이 써도 버림:
+# 하트·느낌표가 장면과 상관없이 떠다녔다. 사람이 편집기에서 넣는다), 빠진 씬은 없음
 fs = [{"id": 0, "shot": True}, {"id": 1, "shot": False}, {"id": 2, "shot": True}, {"id": 3, "shot": True}]
 fx = p.fix_fx({"scenes": [{"scene": 1, "text": '"출발!"', "effect": "stars", "transition": "cloud"},
                           {"scene": 2, "text": "", "effect": "boom", "transition": "cloud"},
                           {"scene": 3, "text": "3/2/1", "effect": "none", "transition": "iris"}]}, fs)
-assert fx == [{"overlay_text": "", "effect": "stars", "transition": "cut"},
+assert fx == [{"overlay_text": "", "effect": "none", "transition": "cut"},
               {"overlay_text": "", "effect": "none", "transition": "cut"},
               {"overlay_text": "", "effect": "none", "transition": "iris"},
               {"overlay_text": "", "effect": "none", "transition": "cut"}], fx
 assert p.fix_fx(None, fs)[0] == {"overlay_text": "", "effect": "none", "transition": "cut"}
 assert p.needs_fx({"story": {}, "scenes": [{"effect": "none"}, {}]}) and not p.needs_fx({"scenes": [{}]})
-assert "text" not in p.FX_SCHEMA["properties"]["scenes"]["items"]["properties"] and "글자" not in p.FX_PROMPT
+assert set(p.FX_SCHEMA["properties"]["scenes"]["items"]["properties"]) == {"scene", "transition"}
+assert "글자" not in p.FX_PROMPT and "hearts" not in p.FX_PROMPT and "exclamation" not in p.FX_PROMPT
 assert {"overlay_text", "effect", "transition"} <= set(p.PLAN_FIELDS)  # 기획부터 다시 하면 그래픽도 다시 정한다
 
 # 씬 그래픽: 전환은 새 컷으로 들어올 때(trans_in)와 다음 씬이 새 컷일 때(trans_out). 타이틀이 떠 있는 동안 시작하는 씬은 글자를 뺀다.
@@ -1502,28 +1504,41 @@ def fake_request(method, url, headers=None, timeout=None, params=None, json=None
     return SimpleNamespace(status_code=200, content=tone.read_bytes(), json=lambda: {}, text="")
 
 
-real_httpx, real_key = p.httpx, p.eleven_key
+real_httpx, real_key, real_plan = p.httpx, p.eleven_key, p.narration_plan
 p.httpx, p.eleven_key = SimpleNamespace(request=fake_request), lambda: "sk-test"
+TONES4 = ["밝게", "신나게", "궁금하게", "다정하게"]  # 기획 LLM이 고른 말투 (가짜)
+p.narration_plan = lambda proj, texts: {"tones": TONES4[:len(texts)], "music": "soft piano"}
 assert p.tts_engine(d) == "elevenlabs"
 p.narration(d)  # song이 없으니 TTS
 tts_calls = [c for c in calls if "/text-to-speech/" in c[1]]
 assert [c[1] for c in calls[:3]] == ["/text-to-speech/v1", "/voices/add/o1/v1", "/text-to-speech/v1"], [c[1] for c in calls[:3]]
 assert len(tts_calls) == 5 and all(c[2] == {"output_format": p.ELEVEN_FORMAT} and c[4] == {"xi-api-key": "sk-test"} for c in tts_calls)
 b0, b1, b3 = tts_calls[1][3], tts_calls[2][3], tts_calls[4][3]
-assert b0["text"] == "하나예요." and "previous_text" not in b0 and b0["next_text"] == "둘이에요." and b0["model_id"] == p.ELEVEN_MODEL
-assert b1["previous_text"] == "하나예요." and b1["next_text"] == "셋이에요." and b3["previous_text"] == "셋이에요." and "next_text" not in b3
+# 말투는 감정 태그로 문장 앞에 (앞뒤 문장은 태그 없이), v4는 목소리에 저장된 설정 그대로
+assert b0["text"] == "[cheerfully] 하나예요." and "previous_text" not in b0 and b0["next_text"] == "둘이에요." and b0["model_id"] == "eleven_v4"
+assert b1["text"] == "[excited] 둘이에요." and b1["previous_text"] == "하나예요." and b1["next_text"] == "셋이에요."
+assert b3["text"] == "[warmly] 넷이에요." and b3["previous_text"] == "셋이에요." and "next_text" not in b3 and "voice_settings" not in b0
 al = p._load(d / "align.json")
-assert [x["text"] for x in al["lines"]] == lines4 and al["lines"][0]["start"] == p.TALE_LEAD
+assert [x["text"] for x in al["lines"]] == lines4 and al["lines"][0]["start"] == p.TALE_LEAD and [x["tone"] for x in al["lines"]] == TONES4
 assert all(0.6 < x["end"] - x["start"] < 1.0 for x in al["lines"])  # 앞 무음(0.2초)을 잘라 문장 시간이 소리 길이와 같다
 assert abs(sf.info(d / "song.wav").duration - al["duration"]) < 0.01 and len(list((d / p.TTS_DIR).glob("*.mp3"))) == 4
-assert p._load(d / p.NARRATION_META) == {"engine": "elevenlabs", "voice": "지수", "model": p.ELEVEN_MODEL}
+assert p._load(d / p.NARRATION_META) == {"engine": "elevenlabs", "voice": "지수", "model": p.ELEVEN_MODEL, "tones": TONES4}
 calls.clear()
 (d / "align.json").unlink()
 p.narration(d)  # TTS로 만든 song.wav(표시 있음)는 녹음이 아니다: 다시 TTS, 저장한 문장을 써서 요청 없음
 assert calls == [] and (d / "align.json").exists()
 (d / "lyrics.txt").write_text("하나예요.\n두울이에요.\n셋이에요.\n넷이에요.\n")
 p.narrate(d)  # 2번 문장을 고침: 그 문장과 앞뒤(앞뒤 문장 글이 바뀜)만 새로, 4번은 그대로. 안 쓰는 예전 음성은 지운다
-assert [c[3]["text"] for c in calls] == ["하나예요.", "두울이에요.", "셋이에요."] and len(list((d / p.TTS_DIR).glob("*.mp3"))) == 4
+assert [c[3]["text"] for c in calls] == ["[cheerfully] 하나예요.", "[excited] 두울이에요.", "[curious] 셋이에요."]
+assert len(list((d / p.TTS_DIR).glob("*.mp3"))) == 4
+# 대본에 적은 말투가 먼저 ([신나게] → 태그, 영어로 적으면 그대로). 자막·씬에는 표시를 뗀 문장만. 말투만 바꿔도 그 문장을 다시 읽는다
+calls.clear()
+(d / "lyrics.txt").write_text("하나예요.\n[놀라서] 두울이에요.\n셋이에요.\n[happily]넷이에요.\n")
+assert p.lyric_lines(d) == ["하나예요.", "두울이에요.", "셋이에요.", "넷이에요."]
+assert p.script_lines(d)[1] == ("놀라서", "두울이에요.") and p.script_lines(d)[3] == ("happily", "넷이에요.")
+p.narrate(d)
+assert [c[3]["text"] for c in calls] == ["[surprised] 두울이에요.", "[happily] 넷이에요."], [c[3]["text"] for c in calls]
+assert [x["tone"] for x in p._load(d / "align.json")["lines"]] == ["밝게", "놀라서", "궁금하게", "happily"]
 # 사람이 녹음한 내레이션으로 바꾸면(invalidate song) TTS 표시를 지워 녹음을 정렬한다
 p.invalidate(d, {"song"})
 assert not (d / p.NARRATION_META).exists() and not (d / "align.json").exists()
@@ -1578,7 +1593,7 @@ try:
     raise AssertionError("402면 멈춘다")
 except RuntimeError as e:
     assert "Starter 이상" in str(e)
-p.httpx, p.eleven_key = real_httpx, real_key
+p.httpx, p.eleven_key, p.narration_plan = real_httpx, real_key, real_plan
 # 목소리만 바꾼 뒤 실행: 씬 시간만 새 내레이션에 맞추고, 지금 영상보다 RETIME_SLACK 넘게 길어진 씬만 영상을 다시 만든다
 d = Path(tempfile.mkdtemp())
 old = {"duration": 12.0, "lines": [{"text": "가", "start": 0.8, "end": 3.0}, {"text": "나", "start": 3.8, "end": 6.5},

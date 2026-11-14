@@ -182,6 +182,17 @@ def voice_picker(key, current=None):
     return {"id": voices[i]["id"], "name": voices[i]["name"], "owner": voices[i].get("owner")}
 
 
+TONE_HELP = ("문장 앞에 [신나게]처럼 말투를 적으면 그대로 읽습니다. 말투: " + ", ".join(p.NARRATION_TONES)
+             + ". 적지 않은 문장은 실행할 때 기획 LLM이 줄거리를 보고 고릅니다 (유아 동화 구연)")
+
+
+def tone_caption(proj):
+    """문장마다 정해진 말투 한 줄 (내레이션을 만든 뒤)."""
+    lines = (p._load(proj / "align.json") or {}).get("lines", [])
+    tones = [f"{i}. {ln['tone']}" for i, ln in enumerate(lines, 1) if ln.get("tone")]
+    return "말투: " + " · ".join(tones) if tones else ""
+
+
 def narration_caption(proj):
     """동화 프로젝트의 내레이션이 무엇인지 한 줄."""
     meta, voice = p._load(proj / p.NARRATION_META), p.tale_voice(proj)["name"]
@@ -213,7 +224,7 @@ with st.sidebar:
                                 key=f"scenario_{fv}")
         voice = None
         if tale:
-            lyrics = st.text_area("내레이션 대본 (한 줄에 한 문장)", height=200, key=f"lyrics_{fv}")
+            lyrics = st.text_area("내레이션 대본 (한 줄에 한 문장)", height=200, key=f"lyrics_{fv}", help=TONE_HELP)
             voice = voice_picker(f"voice_{fv}", p.ELEVEN_VOICE)
             song = st.file_uploader("녹음한 내레이션 (선택: 넣으면 목소리 대신 이 녹음을 쓴다)", type=["mp3", "wav", "m4a", "flac"],
                                     key=f"song_{fv}")
@@ -272,6 +283,8 @@ with st.sidebar:
                 st.audio(str(p.song(proj)))
             st.text_area("내레이션 대본 (한 줄에 한 문장)" if tale else "가사 (한 줄에 한 소절)", (proj / "lyrics.txt").read_text(),
                          height=200, disabled=True, key=f"v_lyrics_{project}_{ev}")
+            if tale and (tc := tone_caption(proj)):
+                st.caption(tc)
             for k, (img, desc) in enumerate(chars, 1):
                 with st.container(border=True):
                     cname = p.char_name(proj, k)
@@ -326,7 +339,8 @@ with st.sidebar:
             song = st.file_uploader("녹음한 내레이션으로 바꾸기 (선택)" if tale else "음원 교체", type=["mp3", "wav", "m4a", "flac"],
                                     key=f"e_song_{project}_{ev}")
             lyrics = st.text_area("내레이션 대본 (한 줄에 한 문장)" if tale else "가사 (한 줄에 한 소절)",
-                                  (proj / "lyrics.txt").read_text(), height=200, key=f"e_lyrics_{project}_{ev}")
+                                  (proj / "lyrics.txt").read_text(), height=200, key=f"e_lyrics_{project}_{ev}",
+                                  help=TONE_HELP if tale else None)
             edited = []  # 칸마다 char_slot 결과 {"old", "lib", "img", "photo", "desc"}
             for k, slot in enumerate(st.session_state.slots, 1):
                 with st.container(border=True):

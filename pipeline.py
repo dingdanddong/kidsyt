@@ -230,6 +230,9 @@ def separate(proj):
 
 
 def lyric_lines(proj):
+    """가사 줄 (동화는 내레이션 문장: 문장 앞에 적은 [말투] 표시를 뗀다, script_lines)."""
+    if tale(proj):
+        return [t for _, t in script_lines(proj)]
     return [line.strip() for line in (proj / "lyrics.txt").read_text().splitlines() if line.strip()]
 
 
@@ -398,9 +401,29 @@ TALE_SILENCE = 0.01  # TTS 앞뒤 무음을 자르는 소리 크기 (문장 시�
 TALE_SR = 44100  # 내레이션 song.wav 표본율 (엔진마다 다른 소리를 이 값으로 맞춘다)
 ELEVEN = "https://api.elevenlabs.io/v1"
 ELEVEN_KEYCHAIN = ("kidsyt", "elevenlabs")  # (계정, 서비스) 키체인 항목
-# multilingual_v2: 한국어, 앞뒤 문장을 함께 보내 이어 읽기(previous_text·next_text)가 된다. v3는 표현(감정 태그)이 크지만 이어 읽기가 없다
-ELEVEN_MODEL = "eleven_multilingual_v2"
-ELEVEN_SETTINGS = {"stability": 0.5, "similarity_boost": 0.75, "style": 0.0, "use_speaker_boost": True, "speed": 1.0}
+# eleven_v4: 한국어, 감정 태그([excited] 등)로 문장마다 말투를 연기하고 앞뒤 문장 이어 읽기(previous_text·next_text)도 된다.
+# 같은 동화 8문장(Anna Kim) 실측: multilingual_v2 기본보다 문장마다 크기 차 1.46→3.43dB, 높이 차 1.79→2.62반음, 문장 안 억양 폭
+# 13.6→17.8반음, 빠르기 5.6→4.6음절/초 (유아용으로 느긋하게). v2에서 설정만 바꾸면 거의 차이 없었고, v3는 이어 읽기가 안 된다
+ELEVEN_MODEL = "eleven_v4"
+ELEVEN_SETTINGS = None  # 목소리에 저장된 설정 그대로 (v4는 style을 쓰지 않는다)
+TAGGED_MODELS = ("eleven_v3", "eleven_v4", "eleven_v4_turbo")  # 감정 태그를 알아듣는 모델
+# 내레이션 말투 (유아 동화): 한국어 이름 → v4 감정 태그. 대본 문장 앞에 [신나게]처럼 적으면 그대로, 없으면 기획 LLM이 고른다.
+# 속삭임([whispers])은 빼 두었다: 유아에게 덜 또렷하다 (실측: 속삭인 문장의 '커다란'을 '거발한'으로 받아썼다)
+NARRATION_TONES = {"밝게": "[cheerfully]", "신나게": "[excited]", "기쁘게": "[delighted]", "궁금하게": "[curious]",
+                   "놀라서": "[surprised]", "다정하게": "[warmly]", "장난스럽게": "[playfully]", "차분하게": "[calmly]",
+                   "부드럽게": "[softly]", "아쉽게": "[a little sadly]", "킥킥": "[giggles]"}
+TONE_DEFAULT = "다정하게"
+# 문장에 기분을 말하는 낱말이 있으면 그 말투로 정한다 (위에서부터 처음 맞는 것). 기획 LLM은 규칙을 줘도 '신나게 뛰어놀았어요'에
+# 차분하게를 골랐다 (qwen3:14b). 낱말이 없는 문장만 LLM이 고른다
+TONE_HINTS = [(r"짠|깜짝|앗|어머나|어라", "놀라서"), (r"신나|즐겁|즐거|재미있", "신나게"), (r"반갑|기뻐|기쁘", "기쁘게"),
+              (r"궁금|누굴까|무엇일까|뭘까|살금", "궁금하게"), (r"쿨쿨|졸려|자장|잠이 들|잠들", "차분하게"), (r"아쉬|슬퍼|훌쩍", "아쉽게"),
+              (r"킥킥|깔깔", "킥킥")]
+
+
+def tone_hint(text):
+    """문장 속 기분 낱말이 정하는 말투 (TONE_HINTS), 없으면 None."""
+    return next((tone for rx, tone in TONE_HINTS if re.search(rx, text)), None)
+TONE_MARK = re.compile(r"^\s*\[([^\]\n]{1,30})\]\s*")  # 대본 문장 앞 말투 표시
 ELEVEN_FORMAT = "mp3_44100_128"  # 모든 요금제에서 되는 형식 (44.1kHz PCM·WAV는 Pro부터)
 # 기본 내레이터 (settings.json에 voice가 없을 때): 계정에 있는 한국어 라이브러리 목소리 (유료 요금제에서 API로 쓴다)
 ELEVEN_VOICE = {"id": "uyVNoMrnUku1dZyVEXwD", "name": "Anna Kim - Tender, Calm and Clear", "owner": None}
@@ -411,6 +434,73 @@ NARRATION_META = "narration.json"  # song.wav를 TTS로 만들었다는 표시. 
 
 def tale(proj):
     return settings(proj).get("mode") == "tale"
+
+
+def script_lines(proj):
+    """동화 대본 [(대본에 적은 말투 또는 None, 문장)]. 문장 앞 [신나게]·[excited] 같은 표시는 말투로 떼어 낸다 (자막·씬에는 문장만)."""
+    out = []
+    for line in (proj / "lyrics.txt").read_text().splitlines():
+        mt = TONE_MARK.match(line)
+        text = (line[mt.end():] if mt else line).strip()
+        if text:
+            out.append((mt[1].strip() if mt else None, text))
+    return out
+
+
+def tone_tag(tone):
+    """말투 → v4 감정 태그. 목록의 한국어 이름이면 그 태그, 아니면 적은 그대로 ([happily]처럼 영어로 적어도 된다)."""
+    return NARRATION_TONES.get(tone) or (f"[{tone}]" if tone else "")
+
+
+NARRATION_PROMPT = """너는 유아(만 1~5세) 동화 구연가다. 아래 동화를 화면 밖 내레이터가 한 문장씩 읽는다. 아이가 이야기에 빠져들도록
+문장마다 읽는 말투를 하나씩 정하고, 이 동화의 배경음악 설명도 쓴다.
+
+줄거리
+{scenario}
+
+대본 (번호. 문장)
+{lines}
+
+필드
+- tones: 문장마다(1번부터 {n}번까지, 같은 순서로 {n}개) 말투 하나. 고를 수 있는 값: {tones}
+  문장에 기분을 말하는 낱말이 있으면 그 기분을 먼저 따른다 (신나게·즐겁게 → 신나게, 반갑게·기뻐 → 기쁘게, 짠!·깜짝·앗 → 놀라서,
+  살금살금·쉿 → 궁금하게, 아쉽게 → 아쉽게). 없으면 문장이 말하는 일과 마음에 맞게 고른다 (무엇일까·누굴까·들려요 → 궁금하게,
+  함께 놀기·공 주고받기 → 신나게·장난스럽게, 인사·마무리 → 다정하게·부드럽게). 차분하게는 잠·쉬기·조용한 장면에만.
+  이야기 흐름이 말투로 들리게, 같은 말투가 세 문장 넘게 이어지지 않게 한다.
+  첫 문장은 밝게나 다정하게, 마지막 문장은 다정하게나 부드럽게. 킥킥(웃음소리)은 정말 웃긴 장면에만, 동화 전체에 한 번까지.
+  무섭거나 슬픈 말투로 과장하지 않는다.
+- music: 이 동화의 배경음악 설명, 영어 한두 문장. 유아 그림책 분위기에 맞는 악기·빠르기·느낌
+  (예: soft piano, celesta, glockenspiel, light pizzicato strings, warm and cozy, medium-slow tempo). 노래·가사·드럼은 넣지 않는다."""
+
+
+def narration_plan(proj, texts):
+    """문장마다 말투와 배경음악 설명 {"tones", "music"} (기획 LLM, 기분 낱말이 있는 문장은 tone_hint가 먼저).
+    대본·줄거리가 같으면 narration_plan.json을 다시 쓴다.
+    LLM이 답을 못 하면 모두 TONE_DEFAULT, 음악은 BGM_DEFAULT (실행은 멈추지 않는다)."""
+    scenario = (proj / "scenario.txt").read_text().strip() if (proj / "scenario.txt").exists() else ""
+    key = hashlib.sha1(json.dumps([texts, scenario, NARRATION_PROMPT, list(NARRATION_TONES), TONE_HINTS],
+                                  ensure_ascii=False).encode()).hexdigest()
+    cached = _load(proj / "narration_plan.json") or {}
+    if cached.get("key") == key:
+        return cached
+    prompt = NARRATION_PROMPT.format(scenario=scenario or "-", n=len(texts), tones=", ".join(NARRATION_TONES),
+                                     lines="\n".join(f"{i}. {t}" for i, t in enumerate(texts, 1)))
+    schema = {"type": "object", "properties": {"tones": {"type": "array", "items": {"type": "string", "enum": list(NARRATION_TONES)}},
+                                               "music": {"type": "string"}}, "required": ["tones", "music"]}
+    plan = None
+    try:
+        with llm(PLAN_MODEL):
+            for _ in range(3):
+                raw = _ask(prompt, schema, 8192)
+                if len(raw.get("tones", [])) == len(texts):
+                    plan = {"tones": raw["tones"], "music": raw.get("music", "").strip() or BGM_DEFAULT}
+                    break
+    except Exception as e:  # noqa: BLE001  Ollama가 꺼져 있어도 내레이션은 만든다
+        print(f"내레이션 말투를 정하지 못해 모두 '{TONE_DEFAULT}'로 읽습니다: {e}", flush=True)
+    plan = plan or {"tones": [TONE_DEFAULT] * len(texts), "music": BGM_DEFAULT}
+    plan["tones"] = [tone_hint(t) or tone for t, tone in zip(texts, plan["tones"])]
+    _save(proj / "narration_plan.json", {"key": key, **plan})
+    return {"key": key, **plan}
 
 
 def tts_engine(proj):
@@ -487,8 +577,8 @@ def eleven_voices(language="ko", limit=40):
 def eleven_tts(voice, text, prev="", nxt=""):
     """한 문장을 ElevenLabs로 읽은 mp3. 앞뒤 문장을 함께 보내 이어지는 억양으로 읽게 한다. 공유 라이브러리 목소리가 계정에
     없어서 못 찾으면 한 번 계정에 추가하고 다시 부른다."""
-    body = {"text": text, "model_id": ELEVEN_MODEL, "voice_settings": ELEVEN_SETTINGS}
-    if ELEVEN_MODEL != "eleven_v3":
+    body = {"text": text, "model_id": ELEVEN_MODEL} | ({"voice_settings": ELEVEN_SETTINGS} if ELEVEN_SETTINGS else {})
+    if ELEVEN_MODEL != "eleven_v3":  # v3는 앞뒤 문장 이어 읽기를 받지 않는다 (400)
         body.update({k: v for k, v in (("previous_text", prev), ("next_text", nxt)) if v})
     path = f"/text-to-speech/{voice['id']}"
     try:
@@ -500,14 +590,15 @@ def eleven_tts(voice, text, prev="", nxt=""):
         return eleven("POST", path, params={"output_format": ELEVEN_FORMAT}, json=body).content
 
 
-def tts_line(proj, text, prev="", nxt=""):
-    """한 문장 음성 파일 (tts/<해시>.mp3|aiff)과 새로 만들었는지. 같은 문장·앞뒤 문장·목소리·설정이면 저장한 것을 쓴다."""
+def tts_line(proj, text, prev="", nxt="", tag=""):
+    """한 문장 음성 파일 (tts/<해시>.mp3|aiff)과 새로 만들었는지. 같은 문장·말투(감정 태그)·앞뒤 문장·목소리·설정이면 저장한 것을 쓴다.
+    tag: v4 감정 태그 ([excited] 등). 문장 앞에 붙여 보내고, 앞뒤 문장은 태그 없이 보낸다. say 엔진은 태그를 쓰지 않는다."""
     engine = tts_engine(proj)
     if engine == "say":
         key, ext = [engine, TALE_VOICE, TALE_RATE, text], ".aiff"
     else:
         voice = tale_voice(proj)
-        key, ext = [engine, ELEVEN_MODEL, voice["id"], ELEVEN_SETTINGS, text, prev, nxt], ".mp3"
+        key, ext = [engine, ELEVEN_MODEL, voice["id"], ELEVEN_SETTINGS, text, prev, nxt] + ([tag] if tag else []), ".mp3"
     f = proj / TTS_DIR / (hashlib.sha1(json.dumps(key, ensure_ascii=False).encode()).hexdigest()[:16] + ext)
     if f.exists():
         return f, False
@@ -516,7 +607,7 @@ def tts_line(proj, text, prev="", nxt=""):
     if engine == "say":
         subprocess.run(["say", "-v", TALE_VOICE, "-r", str(TALE_RATE), "-o", str(part), text], check=True)
     else:
-        part.write_bytes(eleven_tts(voice, text, prev, nxt))
+        part.write_bytes(eleven_tts(voice, f"{tag} {text}" if tag else text, prev, nxt))
     part.rename(f)
     return f, True
 
@@ -530,13 +621,18 @@ def _pcm(path, sr=TALE_SR):
 
 def narrate(proj):
     """내레이션 대본을 문장마다 TTS로 읽어 이어 붙인 song.wav와, 문장·글자 시간(align.json)을 만든다. 글자 시간은 문장 안에서 고르게.
+    문장마다 말투(감정 태그)를 붙여 읽는다: 대본에 적은 말투가 먼저, 없으면 기획 LLM이 고른 말투 (narration_plan, 감정 태그를 아는 모델만).
     문장별 음성은 tts/에 두고 다시 쓴다 (대본을 고치면 바뀐 문장과 그 앞뒤 문장만 새로 만든다)."""
     import soundfile as sf
 
-    lines, parts, out, t, made, chars_sent = lyric_lines(proj), [], [], TALE_LEAD, 0, 0
+    script = script_lines(proj)
+    lines, parts, out, t, made, chars_sent = [x for _, x in script], [], [], TALE_LEAD, 0, 0
+    tagged = tts_engine(proj) != "say" and ELEVEN_MODEL in TAGGED_MODELS
+    planned = narration_plan(proj, lines)["tones"] if tagged and any(tone is None for tone, _ in script) else [None] * len(lines)
+    tones = [(tone or plan) if tagged else None for (tone, _), plan in zip(script, planned)]
     used = set()
     for i, text in enumerate(lines):
-        f, new = tts_line(proj, text, lines[i - 1] if i else "", lines[i + 1] if i + 1 < len(lines) else "")
+        f, new = tts_line(proj, text, lines[i - 1] if i else "", lines[i + 1] if i + 1 < len(lines) else "", tone_tag(tones[i]))
         used.add(f.name)
         made, chars_sent = made + new, chars_sent + (len(text) if new else 0)
         y = _pcm(f)
@@ -552,7 +648,8 @@ def narrate(proj):
             else:
                 chars.append({"char": c})
         parts.append((t, y))
-        out.append({"text": text, "start": round(t, 3), "end": round(t + dur, 3), "chars": chars})
+        out.append({"text": text, "start": round(t, 3), "end": round(t + dur, 3), "chars": chars}
+                   | ({"tone": tones[i]} if tones[i] else {}))
         t += dur + TALE_GAP
     total = t - TALE_GAP + TALE_TAIL
     audio = np.zeros(math.ceil(total * TALE_SR), dtype="float32")
@@ -567,7 +664,8 @@ def narrate(proj):
             f.unlink()
     engine = tts_engine(proj)
     voice = tale_voice(proj)["name"] if engine != "say" else TALE_VOICE
-    _save(proj / NARRATION_META, {"engine": engine, "voice": voice, "model": ELEVEN_MODEL if engine != "say" else None})
+    _save(proj / NARRATION_META, {"engine": engine, "voice": voice, "model": ELEVEN_MODEL if engine != "say" else None}
+          | ({"tones": tones} if tagged else {}))
     _save(proj / "align.json", {"duration": round(total, 3), "lines": out})
     print(f"내레이션: {len(lines)}문장, {total:.1f}초 ({'ElevenLabs' if engine != 'say' else 'macOS say'} {voice}). "
           f"새로 만든 문장 {made}개" + (f", {chars_sent}자" if engine != "say" else ""), flush=True)
@@ -595,6 +693,102 @@ def tale_scenes(a):
             scenes.append({"id": len(scenes), "start": round(st + (en - st) * j / n, 3),
                            "end": round(st + (en - st) * (j + 1) / n, 3), "lyrics": ln["text"], "part": [j + 1, n]})
     return scenes
+
+
+# ── 동화 배경음악 ──
+# ElevenLabs 음악 생성으로 내레이션 길이 + 3초 연주곡을 만들고(force_instrumental), 합성할 때 내레이션 문장 시간(align.json)에 맞춰
+# 문장 동안만 음악을 낮춘다 (소리를 감지해 줄이는 사이드체인 압축과 달리 출렁이지 않는다). 크기는 settings.json "bgm" (편집 화면).
+# 문장 사이 쉼(TALE_GAP 0.7초)이 짧아 내레이션이 이어지는 동안은 음악이 거의 올라오지 않고 낮게 깔린다 (방송 내레이션처럼).
+# 처음·끝과 1.2초 넘게 쉬는 곳에서만 BGM_LEVELS 크기가 된다. 테스트 동화: 문장 중간 음악 −40dB RMS, 받아쓰기 오류 1.4% 그대로
+BGM_LEVELS = {"off": None, "tiny": -14.0, "small": -11.0, "normal": -8.0, "big": -5.0}  # 쉬는 곳 음악 크기 (내레이션 대비 dB)
+BGM_DUCK_DB = -12.0  # 문장 동안 더 낮추는 양
+BGM_PRE, BGM_POST, BGM_RAMP = 0.25, 0.35, 0.3  # 문장 시작 전·끝난 뒤 여유, 내려가고 올라오는 시간 (초)
+BGM_FADE_IN, BGM_FADE_OUT, BGM_XFADE = 1.0, 2.5, 2.0  # 시작·끝, 곡이 모자라 반복할 때 이음매 겹침 (초)
+BGM_MODEL = "music_v2"
+BGM_DIR = "bgm"
+BGM_DEFAULT = ("Gentle, warm children's picture-book background music. Soft piano, celesta, glockenspiel and light pizzicato strings, "
+               "playful and cozy, simple sweet melody, medium-slow tempo around 85 BPM.")
+
+
+def bgm_level(proj):
+    """배경음악 크기 (BGM_LEVELS의 키). 동화만, 기본 보통."""
+    return settings(proj).get("bgm", "normal") if tale(proj) else "off"
+
+
+def bgm_prompt(proj):
+    """배경음악 설명: 사람이 적은 것(settings bgm_prompt) → 내레이션 말투를 정할 때 기획 LLM이 쓴 것 → 기본."""
+    return (settings(proj).get("bgm_prompt") or (_load(proj / "narration_plan.json") or {}).get("music") or BGM_DEFAULT).strip()
+
+
+def bgm_music(proj, need):
+    """need초 이상인 배경음악 파일 (bgm/<설명·회차 해시>_<초>.mp3). 같은 설명·회차(다른 곡으로: settings bgm_take)로 만든 곡이 충분히 길면
+    다시 쓰고, 아니면 need + 3초로 새로 만든다 (내레이션을 조금 고쳐도 크레딧을 다시 쓰지 않게)."""
+    key = hashlib.sha1(json.dumps([bgm_prompt(proj), settings(proj).get("bgm_take", 0), BGM_MODEL]).encode()).hexdigest()[:12]
+    d = proj / BGM_DIR
+    have = sorted(d.glob(f"{key}_*.mp3"), key=lambda f: int(f.stem.split("_")[1])) if d.exists() else []
+    if have and int(have[-1].stem.split("_")[1]) >= need:
+        return have[-1]
+    sec = min(max(math.ceil(need + 3), 10), 600)
+    print(f"배경음악 만드는 중 ({sec}초): {bgm_prompt(proj)[:80]}", flush=True)
+    r = eleven("POST", "/music", json={"prompt": bgm_prompt(proj), "music_length_ms": sec * 1000, "force_instrumental": True,
+                                       "model_id": BGM_MODEL})
+    d.mkdir(exist_ok=True)
+    out = d / f"{key}_{sec}.mp3"
+    out.write_bytes(r.content)
+    for f in d.glob("*.mp3"):  # 예전 설명·회차의 곡
+        if not f.name.startswith(key):
+            f.unlink()
+    return out
+
+
+def _lufs(proj, path):
+    got = measure_loudness(proj, ["-i", str(Path(path).resolve())], "[0:a]anull")
+    try:
+        return float(got["input_i"]) if got else None
+    except ValueError:
+        return None
+
+
+def bgm_envelope(lines, dur, sr):
+    """배경음악 크기 곡선 (배수): 문장 동안 BGM_DUCK_DB만큼 내려가고(앞뒤 여유·경사), 처음은 서서히 커지고 끝은 서서히 작아진다."""
+    t = np.arange(round(dur * sr)) / sr
+    db = np.zeros(len(t))
+    for ln in lines:
+        a, b = ln["start"] - BGM_PRE, ln["end"] + BGM_POST
+        down = np.clip((t - (a - BGM_RAMP)) / BGM_RAMP, 0, 1) * np.clip(((b + BGM_RAMP) - t) / BGM_RAMP, 0, 1)
+        db = np.minimum(db, BGM_DUCK_DB * down)
+    return 10 ** (db / 20) * np.clip(t / BGM_FADE_IN, 0, 1) * np.clip((dur - t) / BGM_FADE_OUT, 0, 1)
+
+
+def bgm_track(proj, fx_dir, sr=48000):
+    """합성에 까는 배경음악 트랙 (fx/<높이>p/bgm_<해시>.wav, 스테레오, 영상 길이) 또는 None (노래 프로젝트·끔). 음악을 내레이션 대비
+    BGM_LEVELS 크기로 맞추고, 문장 시간대로 낮추고, 모자라면 이음매를 겹쳐 반복한다."""
+    level = BGM_LEVELS.get(bgm_level(proj))
+    if level is None or not (proj / "align.json").exists():
+        return None
+    al = _load(proj / "align.json")
+    dur = al["duration"]
+    music = bgm_music(proj, dur)
+    l_narr, l_music = _lufs(proj, song(proj)), _lufs(proj, music)
+    gain_db = (l_narr + level - l_music) if l_narr is not None and l_music is not None else level
+    times = [[ln["start"], ln["end"]] for ln in al["lines"]]
+    key = hashlib.sha1(json.dumps([music.name, times, dur, round(gain_db, 2), BGM_DUCK_DB, BGM_PRE, BGM_POST, BGM_RAMP,
+                                   BGM_FADE_IN, BGM_FADE_OUT, BGM_XFADE, sr]).encode()).hexdigest()[:12]
+    out = fx_dir / f"bgm_{key}.wav"
+    if out.exists():
+        return out
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(music), "-ac", "2", "-ar", str(sr), "-f", "f32le", "-"],
+                         capture_output=True, check=True).stdout
+    y = np.frombuffer(raw, np.float32).reshape(-1, 2)
+    n, x = round(dur * sr), round(BGM_XFADE * sr)
+    while len(y) < n:  # 짧으면 이음매를 겹쳐 이어 붙인다 (올린 짧은 곡 등)
+        w = np.linspace(0, 1, x)[:, None]
+        y = np.concatenate([y[:-x], y[-x:] * (1 - w) + y[:x] * w, y[x:]])
+    bed = y[:n] * (10 ** (gain_db / 20)) * bgm_envelope(al["lines"], dur, sr)[:, None]
+    fx_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "f32le", "-ar", str(sr), "-ac", "2", "-i", "-", str(out)],
+                   input=bed.astype(np.float32).tobytes(), check=True)
+    return out
 
 
 def split_tale(proj):
@@ -1753,14 +1947,13 @@ FX_SCHEMA = {
     "properties": {"scenes": {"type": "array", "items": {
         "type": "object",
         "properties": {"scene": {"type": "integer"},
-                       "effect": {"type": "string", "enum": list(overlays.EFFECTS)},
                        "transition": {"type": "string", "enum": list(overlays.TRANSITIONS)}},
-        "required": ["scene", "effect", "transition"],
+        "required": ["scene", "transition"],
     }}},
     "required": ["scenes"],
 }
 
-FX_PROMPT = """너는 유아용 동요 3D 애니메이션 편집자다. 콘티가 정해졌고, 영상 위에 얹을 효과와 컷 전환을 정한다.
+FX_PROMPT = """너는 유아용 3D 애니메이션 편집자다. 콘티가 정해졌고, 컷이 바뀔 때의 전환을 정한다.
 
 시나리오
 {scenario}
@@ -1770,9 +1963,6 @@ FX_PROMPT = """너는 유아용 동요 3D 애니메이션 편집자다. 콘티�
 
 필드: scenes — 씬마다 하나씩, 1번부터 {total}번까지 빠짐없이.
 - scene: 씬 번호
-- effect: 캐릭터 둘레에 얹을 효과. 대부분 none. sparkles(반짝이: 멋진 것·새로운 것을 보여 줄 때), hearts(좋아함·사랑),
-  stars(신남·성공), notes(음표: 노래·춤), confetti(색종이: 축하·파티), question(물음표: 궁금함·찾기), exclamation(느낌표: 놀람).
-  영상 전체에서 씬의 3분의 1 이하.
 - transition: [새 컷]으로 시작하는 씬에 들어올 때의 전환. 대부분 cut(바로 바뀜). 장소가 바뀔 때 cloud(구름 펑),
   시간이 흐르거나 분위기가 바뀔 때 flash(흰 빛)나 rainbow(무지개 쓸기), 이야기가 끝날 때 iris(동그랗게 닫힘).
   잔잔한 대목에서 부드럽게 넘어갈 때 fade(겹쳐 바뀜), 밤이 되거나 잠들 때·한 이야기가 끝나고 새 이야기가 시작될 때
@@ -1788,15 +1978,14 @@ def needs_fx(m):
 
 
 def fix_fx(raw, scenes):
-    """LLM이 정한 그래픽을 규칙에 맞게: 정해진 값만, 전환은 새 컷의 첫 씬에만 (1번 씬 제외), 화면 글자는 비운다 (사람이 넣는다).
-    빠진 씬은 없음으로 둔다 (그래픽은 없어도 영상이 된다)."""
+    """LLM이 정한 전환을 규칙에 맞게: 정해진 값만, 새 컷의 첫 씬에만 (1번 씬 제외). 화면 글자와 효과(하트·느낌표·별·반짝이 등)는
+    비운다: 자동으로 넣으면 장면과 상관없이 떠다녀서 사람이 편집 화면(화면 그래픽)에서 넣는다. 빠진 씬은 없음으로 둔다."""
     by_id = {x.get("scene"): x for x in (raw or {}).get("scenes", []) if isinstance(x, dict)}
     out = []
     for s in scenes:
         x = by_id.get(s["id"] + 1, {})
-        effect = x.get("effect") if x.get("effect") in overlays.EFFECTS else "none"
         trans = x.get("transition") if x.get("transition") in overlays.TRANSITIONS else "cut"
-        out.append({"overlay_text": "", "effect": effect,
+        out.append({"overlay_text": "", "effect": "none",
                     "transition": trans if is_shot(s) and s["id"] > 0 else "cut"})
     return out
 
@@ -3460,19 +3649,25 @@ def measure_loudness(proj, audio_inputs, chain):
     return got if got and all(k in got for k in ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")) else None
 
 
-def _audio(song_i, sfx_i):
-    """노래(+효과음) 섞기: 스테레오로 맞추고, 효과음은 노래 밑에 그대로 더한다 (amix가 소리를 줄이지 않게 normalize=0)."""
+def _audio(song_i, *mix_i):
+    """노래(+효과음·배경음악) 섞기: 스테레오로 맞추고, 나머지는 노래 밑에 그대로 더한다 (amix가 소리를 줄이지 않게 normalize=0).
+    mix_i: 더할 입력 번호 (None은 건너뛴다)."""
     st = f"[{song_i}:a]aformat=channel_layouts=stereo"
-    return f"{st}[song];[song][{sfx_i}:a]amix=inputs=2:normalize=0:duration=first" if sfx_i is not None else st
+    mix_i = [i for i in mix_i if i is not None]
+    if not mix_i:
+        return st
+    return f"{st}[song];[song]" + "".join(f"[{i}:a]" for i in mix_i) + f"amix=inputs={len(mix_i) + 1}:normalize=0:duration=first"
 
 
 
 
 
 def fresh(proj, q):
-    """미리보기(PREVIEW)·최종(FINAL) 영상이 지금 편집 상태로 합성된 것인지 (manifest보다 나중에 만들었는지)."""
-    f = proj / q["file"]
-    return f.exists() and f.stat().st_mtime >= (proj / "manifest.json").stat().st_mtime
+    """미리보기(PREVIEW)·최종(FINAL) 영상이 지금 편집 상태로 합성된 것인지 (manifest·settings.json보다 나중에 만들었는지).
+    설정(효과음·배경음악 크기 등)만 바꿔도 다시 합성해야 반영된다."""
+    f, st = proj / q["file"], proj / "settings.json"
+    newest = max((proj / "manifest.json").stat().st_mtime, st.stat().st_mtime if st.exists() else 0)
+    return f.exists() and f.stat().st_mtime >= newest
 
 
 def drop_videos(proj):
@@ -3584,18 +3779,20 @@ def compose(proj, quality=None):
         chain += f"[c1];[c1][{k}:v]overlay=x={margin}:y={margin}:format=gbrp"
         k += 1
     track = sfx_track(proj, scenes, specs, title, fx_dir)  # 효과음 (그래픽에 맞춘 시각)
-    if track:
-        used.add(track.name)
+    bed = bgm_track(proj, fx_dir)  # 동화 배경음악 (내레이션 문장 동안 낮춘 트랙)
+    extra = [x for x in (track, bed) if x]
+    for x in extra:
+        used.add(x.name)
     for f in fx_dir.glob("*") if fx_dir.exists() else []:
         if f.name not in used:  # 내용이 바뀌어 안 쓰는 예전 그래픽·효과음 (다른 화질의 것은 그대로)
             f.unlink()
     fonts = os.path.relpath(FONTS, proj)
     # 소리: 노래 + 효과음 → 유튜브 기준 음량(-14 LUFS)으로 2패스 맞추기 (먼저 재고, 그 값으로 한 번에 고르게)
-    audio_in = ["-i", song(proj).name] + (["-i", str(track.relative_to(proj))] if track else [])
-    got = measure_loudness(proj, audio_in, _audio(0, 1 if track else None))
+    audio_in = ["-i", song(proj).name] + [a for x in extra for a in ("-i", str(x.relative_to(proj)))]
+    got = measure_loudness(proj, audio_in, _audio(0, *range(1, len(extra) + 1)))
     norm = (f"loudnorm={LOUD}:measured_I={got['input_i']}:measured_TP={got['input_tp']}:measured_LRA={got['input_lra']}:"
             f"measured_thresh={got['input_thresh']}:offset={got['target_offset']}:linear=true" if got else f"loudnorm={LOUD}")
-    audio = f"{_audio(k, k + 1 if track else None)},{norm},aresample=48000[aout]"
+    audio = f"{_audio(k, *range(k + 1, k + 1 + len(extra)))},{norm},aresample=48000[aout]"
     graph = (";".join(parts) + f";{chain},ass=lyrics.ass:fontsdir={fonts},"
              f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[out];{audio}")
     video = (["-c:v", "libx264", *q["x264"]] if q.get("x264") and _has_encoder("libx264")

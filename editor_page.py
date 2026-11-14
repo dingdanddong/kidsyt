@@ -92,7 +92,12 @@ def render(proj, project, running, editing):
     for line in notes:
         st.caption(line)
 
-    t_memo, t_fx, t_copy, t_up, t_sub, t_back = st.tabs(["메모", "화면 그래픽", "복사·붙여넣기", "내 영상", "자막", "원래대로"])
+    tale = p.tale(proj)
+    tabs = st.tabs(["메모", "화면 그래픽", "복사·붙여넣기", "내 영상", "자막", "원래대로"] + (["배경음악"] if tale else []))
+    t_memo, t_fx, t_copy, t_up, t_sub, t_back = tabs[:6]
+    if tale:
+        with tabs[6]:
+            _bgm_tab(proj, project, dis)
     with t_memo:
         _memo_form(proj, project, a, b, memo, dis)
     with t_fx:
@@ -220,6 +225,43 @@ def _fx_tab(proj, project, scenes, dis):
         else:
             c2.caption("전환은 새 컷의 첫 씬에만 넣습니다.")
     st.caption("화면 위쪽 큰 글자는 /로 나누면 차례로 바뀝니다 (예: 3/2/1/출발!). 바꾸면 영상은 그대로 두고 재생성 때 합성만 다시 합니다.")
+
+
+BGM_LABELS = {"off": "끄기", "tiny": "아주 작게", "small": "작게", "normal": "보통", "big": "크게"}
+
+
+def _bgm_tab(proj, project, dis):
+    """동화 배경음악: 크기, 지금 곡 듣기, 음악 설명 고치기, 다른 곡으로. 바꾸면 영상은 그대로 두고 재생성 때 합성만 다시 한다
+    (곡을 새로 만들 때만 ElevenLabs 크레딧을 쓴다)."""
+    cur = p.bgm_level(proj)
+    lv = {k: v for k, v in p.BGM_LEVELS.items() if v is not None}
+    new = st.segmented_control("배경음악 크기", list(BGM_LABELS), format_func=BGM_LABELS.get, default=cur, key=f"bgm_lv_{project}",
+                               disabled=dis, help="처음·끝과 내레이션이 쉬는 곳의 음악 크기 (내레이션 대비): "
+                               + ", ".join(f"{BGM_LABELS[k]} {v:+.0f}dB" for k, v in lv.items())
+                               + f". 내레이션이 이어지는 동안은 {abs(p.BGM_DUCK_DB):.0f}dB 더 낮게 깔리고, 크기를 바꾸면 함께 움직입니다")
+    if new and new != cur:
+        p.set_setting(proj, "bgm", new)
+        _flash(project, f"배경음악 크기를 '{BGM_LABELS[new]}'(으)로 바꿨습니다. 재생성하면 영상에 반영됩니다.")
+        st.rerun()
+    songs = sorted((proj / p.BGM_DIR).glob("*.mp3"), key=lambda f: f.stat().st_mtime) if (proj / p.BGM_DIR).exists() else []
+    if songs:
+        st.caption("지금 곡")
+        st.audio(str(songs[-1]))
+    else:
+        st.caption("아직 곡이 없습니다. 재생성하면 아래 설명대로 만듭니다.")
+    prompt = st.text_area("음악 설명 (영어가 잘 맞습니다. 노래·가사는 넣지 않습니다)", p.bgm_prompt(proj), height=90,
+                          key=f"bgm_prompt_{project}", disabled=dis)
+    c1, c2 = st.columns(2)
+    if c1.button("이 설명으로 다시 만들기", key=f"bgm_redo_{project}", width="stretch",
+                 disabled=dis or not prompt.strip() or prompt.strip() == p.bgm_prompt(proj)):
+        p.set_setting(proj, "bgm_prompt", prompt.strip())
+        _flash(project, "음악 설명을 바꿨습니다. 재생성하면 새 곡을 만들어 넣습니다.")
+        st.rerun()
+    if c2.button("같은 설명으로 다른 곡", key=f"bgm_take_{project}", width="stretch", disabled=dis):
+        p.set_setting(proj, "bgm_take", p.settings(proj).get("bgm_take", 0) + 1)
+        _flash(project, "재생성하면 같은 설명으로 다른 곡을 만들어 넣습니다.")
+        st.rerun()
+    st.caption("곡을 새로 만들면 ElevenLabs 크레딧을 씁니다 (1분에 약 900자). 크기만 바꾸면 크레딧 없이 합성만 다시 합니다.")
 
 
 def _subtitle_tab(proj, project, m, t0, t1, dis):

@@ -305,4 +305,99 @@ assert not g0.exists() and [f.name for f in (d / p.GRADED).iterdir()] == [Path(g
 p.GRADE_ON = False
 assert p.grade_clips(d, sc) == {} and p.graded_path(d, sc[0]) is None
 p.GRADE_ON = True
+
+# ── 동화 내레이션 말투 (기획 LLM) ─────────────────────────────────
+import contextlib  # noqa: E402
+
+import soundfile as sf  # noqa: E402
+
+d = Path(tempfile.mkdtemp())
+p.set_setting(d, "mode", "tale")
+(d / "scenario.txt").write_text("퐁퐁이가 공룡 마을에 놀러 간다")
+asked, answers = [], iter([{"tones": ["밝게"], "music": ""}, {"tones": ["밝게", "놀라서"], "music": "soft piano, celesta"}])
+real_llm, real_ask = p.llm, p._ask
+p.llm, p._ask = (lambda model: contextlib.nullcontext()), (lambda prompt, schema, n: (asked.append(prompt), next(answers))[1])
+plan = p.narration_plan(d, ["안녕.", "짠!"])  # 문장 수가 안 맞으면 다시 묻는다
+assert plan["tones"] == ["밝게", "놀라서"] and plan["music"] == "soft piano, celesta" and len(asked) == 2
+assert "1. 안녕.\n2. 짠!" in asked[0] and "킥킥" in asked[0] and "속삭" not in "".join(p.NARRATION_TONES)
+assert p.narration_plan(d, ["안녕.", "짠!"])["tones"] == ["밝게", "놀라서"] and len(asked) == 2  # 같은 대본·줄거리면 다시 묻지 않는다
+p._ask = lambda *a: (_ for _ in ()).throw(RuntimeError("ollama 꺼짐"))
+assert p.narration_plan(d, ["새 문장."]) ["tones"] == [p.TONE_DEFAULT] and p.bgm_prompt(d) == p.BGM_DEFAULT  # 실패해도 멈추지 않는다
+p.llm, p._ask = real_llm, real_ask
+assert p.tone_tag("신나게") == "[excited]" and p.tone_tag("happily") == "[happily]" and p.tone_tag(None) == ""
+# 문장 속 기분 낱말이 LLM보다 먼저 ('신나게 뛰어놀았어요'에 LLM이 차분하게를 골랐다)
+p.llm, p._ask = (lambda model: contextlib.nullcontext()), (lambda *a: {"tones": ["차분하게", "차분하게", "다정하게"], "music": "m"})
+assert p.narration_plan(d, ["신나게 뛰어놀았어요.", "짠! 반갑게 인사해요.", "공을 굴려요."])["tones"] == ["신나게", "놀라서", "다정하게"]
+p.llm, p._ask = real_llm, real_ask
+
+# ── 동화 배경음악 ─────────────────────────────────────────────────
+# 내레이션: 1~3초·5~7초에 말소리(사인파), 음악: 계속 나는 소리. 문장 동안 음악이 BGM_DUCK_DB만큼 내려가고 처음은 서서히 커진다
+p.set_setting(d, "bgm_prompt", "soft piano")
+p._save(d / "align.json", {"duration": 9.0, "lines": [{"text": "가", "start": 1.0, "end": 3.0}, {"text": "나", "start": 5.0, "end": 7.0}]})
+subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=9", "-af",
+                "volume='if(between(t,1,3)+between(t,5,7),0.5,0)':eval=frame", "-ar", "44100", str(d / "song.wav")], check=True)
+music = d / "music.mp3"
+subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=12:c=pink:a=0.3", "-ac", "2", str(music)], check=True)
+made = []
+
+
+def fake_eleven(method, path, **kw):
+    made.append(kw["json"])
+    return SimpleNamespace(content=music.read_bytes(), headers={})
+
+
+real_eleven = p.eleven
+p.eleven = fake_eleven
+f1 = p.bgm_music(d, 9.0)
+assert made[0]["force_instrumental"] and made[0]["music_length_ms"] == 12000 and made[0]["prompt"] == "soft piano"
+assert p.bgm_music(d, 8.5) == f1 and len(made) == 1  # 충분히 긴 곡이 있으면 다시 쓴다 (크레딧)
+p.set_setting(d, "bgm_take", 1)  # 다른 곡으로: 새로 만들고 예전 곡은 지운다
+f2 = p.bgm_music(d, 9.0)
+assert len(made) == 2 and f2 != f1 and not f1.exists()
+fx = d / "fx" / "720p"
+bed = p.bgm_track(d, fx)
+y, sr = sf.read(bed)
+rms = lambda a, b: 20 * np.log10(np.sqrt(np.mean(y[int(a * sr):int(b * sr)] ** 2)) + 1e-12)  # noqa: E731
+gap, duck = rms(3.8, 4.3), rms(1.5, 2.5)
+assert abs((duck - gap) - p.BGM_DUCK_DB) < 1.5 and rms(0, 0.2) < gap - 6 and rms(8.6, 9.0) < gap - 6, (gap, duck)
+assert len(y) == round(9.0 * sr) and y.shape[1] == 2
+assert p.bgm_track(d, fx) == bed  # 같으면 다시 만들지 않는다
+p.set_setting(d, "bgm", "small")
+small = p.bgm_track(d, fx)
+ys, _ = sf.read(small)
+assert small != bed and abs(20 * np.log10(np.sqrt(np.mean(ys[int(3.8 * sr):int(4.3 * sr)] ** 2)) / 10 ** (gap / 20))
+                            - (p.BGM_LEVELS["small"] - p.BGM_LEVELS["normal"])) < 0.5
+p.set_setting(d, "bgm", "off")
+assert p.bgm_track(d, fx) is None
+# 곡이 영상보다 짧으면 이음매를 겹쳐 반복한다 (끊기는 무음 없음)
+p.set_setting(d, "bgm", "normal")
+short = d / "bgm" / "short.mp3"
+subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=4:c=pink:a=0.3", "-ac", "2", str(short)], check=True)
+real_music = p.bgm_music
+p.bgm_music = lambda proj, need: short
+y, sr = sf.read(p.bgm_track(d, fx))
+assert len(y) == round(9.0 * sr) and min(np.sqrt(np.mean(y[int(t * sr):int((t + 0.1) * sr)] ** 2)) for t in np.arange(3.5, 4.5, 0.1)) > 1e-4
+p.bgm_music = real_music
+# 노래 프로젝트에는 깔지 않는다
+p.set_setting(d, "mode", None)
+assert p.bgm_track(d, fx) is None
+p.set_setting(d, "mode", "tale")
+# 합성: 배경음악 트랙을 노래(내레이션) 밑에 더한다 (효과음을 끄면 내레이션 + 배경음악)
+p._save(d / "manifest.json", {"scenes": [{"id": 0, "start": 0, "end": 9.0, "shot": True}], "mode": "tale"})
+p.set_setting(d, "sfx", "off")
+args, real_ff = [], p._ffmpeg
+p._ffmpeg = lambda *a, **kw: (args.append(a), (d / a[-1]).write_text("x"))
+p.compose(d)
+a = args[0]
+graph = a[a.index("-filter_complex") + 1]
+assert any(str(x).startswith("fx/720p/bgm_") for x in a) and "[1:a]aformat=channel_layouts=stereo[song];[song][2:a]amix=inputs=2" in graph
+assert p._audio(0, 1, None, 2) == "[0:a]aformat=channel_layouts=stereo[song];[song][1:a][2:a]amix=inputs=3:normalize=0:duration=first"
+assert p._audio(0) == p._audio(0, None) == "[0:a]aformat=channel_layouts=stereo"
+# 설정(배경음악·효과음 크기)을 바꾸면 미리보기가 지금 편집을 담지 않은 것으로 본다 (재생성 때 다시 합성)
+assert p.fresh(d, p.PREVIEW)
+import time as _t  # noqa: E402
+_t.sleep(0.01)
+p.set_setting(d, "bgm", "small")
+assert not p.fresh(d, p.PREVIEW)
+p._ffmpeg, p.eleven = real_ff, real_eleven
 print("ok")
