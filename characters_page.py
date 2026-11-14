@@ -30,16 +30,24 @@ def label(name):
         else "")
 
 
+def show(where, path, **kw):
+    """그림 한 장. 못 읽으면(생성 중 잘린 파일 등) 페이지 전체를 멈추지 않고 그 칸에만 안내를 띄운다."""
+    try:
+        where.image(str(path), **kw)
+    except (OSError, SyntaxError, ValueError):
+        label = kw.get("caption")
+        where.caption((f"{label}: " if label else "") + "읽는 중입니다. 만드는 중이면 잠시 뒤 새로고침하세요.")
+
+
 def base_grid(key, cands, on_pick, disabled, original=None):
     """3D 기준 그림 후보를 한 줄에 4장씩 (original이 있으면 맨 앞에 원본). '이 그림으로'를 누르면 on_pick(후보 파일 이름)."""
     tiles = ([None] if original else []) + list(cands)
     for row in range(0, len(tiles), 4):
         for col, f in zip(st.columns(4), tiles[row:row + 4]):
             if f is None:
-                col.image(str(original), caption="원본")
+                show(col, original, caption="원본")
                 continue
-            model = f.stem.rsplit("_", 1)[-1]
-            col.image(str(f), caption=f"후보 · {p.KF_MODEL_NAMES.get(model, model)}")
+            show(col, f, caption="후보")
             col.button("이 그림으로", key=f"{key}_{f.name}", on_click=on_pick, args=(f.name,), disabled=disabled,
                        width="stretch")
 
@@ -93,7 +101,7 @@ def render():
     info = lib.lora(name)
     st.header(name)
     left, right = st.columns([1, 3])
-    left.image(str(d / "image.png"))
+    show(left, d / "image.png")
     desc = lib.meta(name)["desc"]
     right.write(desc)
     with right.popover("설명 수정"):
@@ -176,13 +184,13 @@ def render():
     for row in range(0, len(tiles), 4):
         for col, it in zip(st.columns(4), tiles[row:row + 4]):
             if it is None:
-                col.image(str(orig if orig.exists() else lib.base(name) or d / "image.png"), caption="00 3D 기준 그림")
+                show(col, orig if orig.exists() else lib.base(name) or d / "image.png", caption="00 3D 기준 그림")
                 continue
             if it["state"] == "missing":
                 col.caption(f"{it['no']} {it['name']}: "
                             + (":orange[만드는 중…]" if current.get("scene") == it["no"] else "아직 없음"))
             else:
-                col.image(str(it["path"]), caption=f"{it['no']} {it['name']}")
+                show(col, it["path"], caption=f"{it['no']} {it['name']}")
                 col.markdown({"ok": f"유사도 {it['sim']}", "low": f":red[● 기준 미달 · 유사도 {it['sim']}]",
                               "uploaded": ":blue[직접 올림 (유사도 검사 안 함)]"}[it["state"]])
             with col.popover("다시 올리기", disabled=running):
@@ -197,11 +205,11 @@ def render():
         st.subheader("학습 중 확인용 그림 (마지막)")
         samples = sorted((d / "samples").glob("*"))[-3:]
         for col, f in zip(st.columns(3), samples):
-            col.image(str(f))
+            show(col, f)
 
 
 def base_section(name, running):
-    """3D 기준 그림: 원본으로 후보(klein·Qwen)를 만들어 하나를 고른다. 학습 이미지와 프로젝트의 캐릭터 그림이 모두 이 그림을 쓴다."""
+    """3D 기준 그림: 원본으로 후보를 만들어 하나를 고른다. 학습 이미지와 프로젝트의 캐릭터 그림이 모두 이 그림을 쓴다."""
     d, b, cands = lib.char_dir(name), lib.base(name), lib.base_candidates(name)
     pick = partial(lib.set_base, name)
     st.subheader("3D 기준 그림" + ("" if b else " (먼저 고르세요)"))
@@ -209,8 +217,8 @@ def base_section(name, running):
                "영상의 모든 컷이 그 그림을 참조합니다. 원본 그대로 14장을 3D로 그리면 장마다 털·재질이 달라져 LoRA가 흔들립니다.")
     if b:
         x, y, _ = st.columns([1, 1, 2])
-        x.image(str(d / "image.png"), caption="원본")
-        y.image(str(b), caption="3D 기준 그림")
+        show(x, d / "image.png", caption="원본")
+        show(y, b, caption="3D 기준 그림")
         with st.expander("기준 그림 바꾸기"):
             st.warning("바꾸면 학습 이미지를 지우고 다시 만들어야 하고, LoRA도 다시 학습해야 합니다. "
                        "이 캐릭터를 쓰는 기존 프로젝트는 그 프로젝트 화면에서 다시 고릅니다.")
@@ -221,9 +229,9 @@ def base_section(name, running):
     if cands:
         base_grid(f"libbase_{name}", cands, pick, running, original=d / "image.png")
     else:
-        st.image(str(d / "image.png"), width=200, caption="원본")
+        show(st, d / "image.png", width=200, caption="원본")
     st.button("후보 다시 만들기" if cands else f"3D 후보 {p.BASE_CANDS}장 만들기", key=f"libbase_make_{name}", type="primary",
-              on_click=lib.start, args=(name, "base"), disabled=running, help="klein 2장 + Qwen 2장 (몇 분)")
+              on_click=lib.start, args=(name, "base"), disabled=running, help="몇 분 걸립니다")
     base_upload(f"libbase_up_{name}", partial(lib.set_base, name, None), running)
 
 

@@ -3,7 +3,7 @@
 library/<이름>/
   meta.json      {"id": 영문 고유 id, "desc": 설명}. id로 Kaggle 이름·트리거 단어·LoRA 파일 이름을 만든다
   image.png      캐릭터 원본 (2D 그림이어도 된다)
-  base/          3D 기준 그림 후보 c_<번호>_<모델>.png (klein·Qwen)
+  base/          3D 기준 그림 후보 c_<번호>.png
   base.png       사람이 고른 3D 기준 그림. 학습 이미지와 프로젝트의 캐릭터 그림이 모두 이 그림을 쓴다
   training/      학습 이미지: 00.png(3D 기준 그림), <번호>.png(고른 것), <번호>_a<시도>.png(생성 시도), picked.json
   lora.json      학습 상태 {"state", "kernel"(Kaggle)·"pod"(RunPod), "url", "file", "trigger", "message", ...}
@@ -73,6 +73,21 @@ print(urllib.request.urlopen(req, timeout=60).read().decode())
 # ── 저장소 ───────────────────────────────────────────────────────
 
 
+def _save_png(img, path):
+    """그림을 한 번에 바꾼다: 옆 숨김 파일에 다 쓴 뒤 이름을 바꾼다. 생성이 돌 때 캐릭터 화면이 쓰는 중인 파일을 읽어 멈췄다
+    (잘린 PNG: 'unpack_from requires a buffer of at least 4 bytes', 학습 이미지 00.png)."""
+    part = path.with_name(f".{path.name}.part")
+    img.save(part, format="PNG")
+    os.replace(part, path)
+
+
+def _copy(src, dst):
+    """파일 복사도 한 번에 (_save_png와 같은 이유)."""
+    part = dst.with_name(f".{dst.name}.part")
+    shutil.copy(src, part)
+    os.replace(part, dst)
+
+
 def names():
     LIBRARY.mkdir(exist_ok=True)
     return sorted(d.name for d in LIBRARY.iterdir() if (d / "meta.json").exists())
@@ -94,9 +109,9 @@ def create(name, image, desc, base=None):
     """새 캐릭터를 저장소에 넣는다. image: 파일 경로나 업로드한 파일. base: 이미 고른 3D 기준 그림 (프로젝트에서 등록할 때)."""
     d = char_dir(name)
     d.mkdir(parents=True)
-    Image.open(image).save(d / "image.png")
+    _save_png(Image.open(image), d / "image.png")
     if base:
-        Image.open(base).save(d / "base.png")
+        _save_png(Image.open(base), d / "base.png")
     p._save(d / "meta.json", {"id": uuid.uuid4().hex[:8], "desc": desc})
 
 
@@ -201,7 +216,7 @@ def set_base(name, cand=None, data=None):
     """후보(cand: 파일 이름)나 직접 올린 3D 그림(data)을 기준 그림으로. 학습 이미지는 예전 기준 그림으로 만든 것이라 지운다
     (다시 만든다). 이미 학습한 LoRA는 남지만, 기준 그림이 바뀌었으니 다시 학습해야 맞다."""
     src = char_dir(name) / "base" / cand if cand else BytesIO(data)
-    ImageOps.exif_transpose(Image.open(src)).save(char_dir(name) / "base.png")
+    _save_png(ImageOps.exif_transpose(Image.open(src)), char_dir(name) / "base.png")
     shutil.rmtree(train_dir(name), ignore_errors=True)
 
 
@@ -244,7 +259,7 @@ def make_images(name, score=None):
     d, sp = train_dir(name), spec()
     d.mkdir(parents=True, exist_ok=True)
     ref = p._on_white(base(name))
-    ref.save(d / "00.png")  # 기준 그림도 학습에 넣는다 (2D 원본은 넣지 않는다: 화풍이 섞인다)
+    _save_png(ref, d / "00.png")  # 기준 그림도 학습에 넣는다 (2D 원본은 넣지 않는다: 화풍이 섞인다)
     picked = p._load(d / "picked.json") or {}
     scores = p._load(d / "scores.json") or {}
     todo = [it for it in sp["items"] if not current(picked.get(it["no"]), it)]
@@ -269,7 +284,7 @@ def make_images(name, score=None):
                 best, ok = best_attempt({f: v for f, v in scores.items() if f.startswith(f"{no}_a")})
                 if ok:
                     break
-            shutil.copy(d / best, d / f"{no}.png")
+            _copy(d / best, d / f"{no}.png")
             picked[no] = {"name": it["name"], "from": best, "sim": scores[best], "ok": ok, "style": p.STYLE_ID}
             p._save(d / "picked.json", picked)
             mark = "" if ok else f" ⚠ {1 + RETRIES}번 모두 {SIM_MIN} 미만"
@@ -284,7 +299,7 @@ def reupload(name, no, file):
     """직접 그린 이미지로 바꾼다. 직접 올린 이미지는 유사도를 재지 않는다."""
     d = train_dir(name)
     d.mkdir(parents=True, exist_ok=True)
-    p._on_white(file).save(d / f"{no}.png")
+    _save_png(p._on_white(file), d / f"{no}.png")
     picked = p._load(d / "picked.json") or {}
     picked[no] = {"name": next(it["name"] for it in spec()["items"] if it["no"] == no), "uploaded": True, "style": p.STYLE_ID}
     p._save(d / "picked.json", picked)

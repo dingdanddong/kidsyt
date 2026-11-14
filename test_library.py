@@ -56,26 +56,23 @@ def fake_score(f):
 
 p.comfy, p.comfy_free = fake_comfy, lambda: None
 
-# 3D 기준 그림: 고르기 전에는 학습 이미지를 만들지 않는다. 후보는 klein 반 + Qwen 반 (Qwen 노드가 없으면 모두 klein)
+# 3D 기준 그림: 고르기 전에는 학습 이미지를 만들지 않는다. 후보는 klein 4장
 try:
     lib.make_images("뽀삐", score=fake_score)
     raise AssertionError("기준 그림 없이 만들었다")
 except RuntimeError:
     pass
-used, real_has = [], p.comfy_has
+used = []
 p.comfy = lambda workflow, image, out, **v: (used.append((workflow, out.name, v["prompt"])), Image.new("RGB", (8, 8), "blue").save(out))
-p.comfy_has = lambda *a: True
 with contextlib.redirect_stdout(io.StringIO()):
     lib.make_base("뽀삐")
-assert [n for _, n, _ in used] == ["c_0_klein.png", "c_1_klein.png", "c_2_qwen.png", "c_3_qwen.png"]
-assert [w for w, _, _ in used] == ["keyframe.json"] * 2 + ["keyframe_qwen.json"] * 2 and p.STYLE in used[0][2]
-p.comfy_has = lambda *a: False
+assert [(w, n) for w, n, _ in used] == [("keyframe.json", f"c_{i}.png") for i in range(4)] and p.STYLE in used[0][2]
 used.clear()
 with contextlib.redirect_stdout(io.StringIO()):
     lib.make_base("뽀삐")  # 다시 만들기: 예전 후보는 지운다
-assert [n for _, n, _ in used] == [f"c_{i}_klein.png" for i in range(4)] and len(lib.base_candidates("뽀삐")) == 4
-p.comfy_has, p.comfy = real_has, fake_comfy
-lib.set_base("뽀삐", "c_2_klein.png")
+assert len(used) == 4 and len(lib.base_candidates("뽀삐")) == 4
+p.comfy = fake_comfy
+lib.set_base("뽀삐", "c_2.png")
 assert Image.open(lib.base("뽀삐")).getpixel((0, 0)) == (0, 0, 255)
 # 기준 그림을 고른 캐릭터를 프로젝트에 넣으면 기준 그림이 캐릭터 그림, 원본은 2d/에
 proj3 = tmp / "proj3"
@@ -533,4 +530,31 @@ assert not (cg / "2.name").exists() and (cg / "2.png").exists() and (cg / "2.txt
 assert (cg / "1.name").read_text() == "남길캐릭터" and p.char_name(p.PROJECTS / "가", 2) is None
 assert not (p.PROJECTS / "나" / "characters" / "1.name").exists() and lib.delete("지울캐릭터") == "없는 캐릭터입니다."
 p.PROJECTS = real_projects
+
+# 그림은 한 번에 바꾼다 (임시 파일에 다 쓴 뒤 이름 바꾸기): 생성 중 캐릭터 화면이 잘린 PNG를 읽어 멈췄다
+w = tmp / "atomic"
+w.mkdir()
+lib._save_png(Image.new("RGB", (32, 32), "blue"), w / "00.png")
+lib._copy(w / "00.png", w / "01.png")
+assert sorted(f.name for f in w.iterdir()) == ["00.png", "01.png"] and Image.open(w / "01.png").getpixel((0, 0)) == (0, 0, 255)
+# 캐릭터 화면: 못 읽는 그림(잘린 PNG)이 있어도 그 칸에만 안내를 띄우고 멈추지 않는다
+import characters_page  # noqa: E402
+
+(w / "02.png").write_bytes((w / "00.png").read_bytes()[:60])  # 잘린 파일
+shown = []
+
+
+class Where:
+    def image(self, path, **kw):
+        with Image.open(path) as im:
+            im.load()
+        shown.append(("image", Path(path).name))
+
+    def caption(self, text):
+        shown.append(("caption", text))
+
+
+characters_page.show(Where(), w / "00.png", caption="00 3D 기준 그림")
+characters_page.show(Where(), w / "02.png", caption="02 옆")
+assert shown[0] == ("image", "00.png") and shown[1][0] == "caption" and shown[1][1].startswith("02 옆: 읽는 중")
 print("ok")
