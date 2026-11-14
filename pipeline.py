@@ -383,6 +383,81 @@ def split_scenes(proj):
     _save(proj / "manifest.json", {"scenes": scenes})
 
 
+# ── 동화 모드 (settings.json의 mode가 "tale") ────────────────────
+# 노래 대신 내레이터가 읽는 동화. lyrics.txt가 내레이션 대본(한 줄에 한 문장)이다. 음원(song.*)이 없으면 문장마다 TTS로 읽어
+# song.wav를 만들고 문장 시간도 그때 정해진다 (정렬 없음). 녹음한 내레이션을 넣으면 말소리라 보컬 분리 없이 그대로 정렬한다.
+# 박자·노래 분석은 없고, 씬은 문장마다 하나(길면 나눔). 뒷단(키프레임·영상·검수·합성)은 노래와 같다.
+TALE_VOICE, TALE_RATE = "Yuna", 155  # macOS say 한국어 목소리·빠르기(분당 낱말). 시험용: 실제 영상은 녹음이나 더 좋은 TTS로
+TALE_LEAD, TALE_GAP, TALE_TAIL = 0.8, 0.7, 1.2  # 첫 문장 전·문장 사이·끝 무음 (초)
+TALE_SILENCE = 0.01  # TTS 앞뒤 무음을 자르는 소리 크기 (문장 시작·끝 시간을 정확히)
+
+
+def tale(proj):
+    return settings(proj).get("mode") == "tale"
+
+
+def narrate(proj):
+    """내레이션 대본을 문장마다 TTS로 읽어 이어 붙인 song.wav와, 문장·글자 시간(align.json)을 만든다. 글자 시간은 문장 안에서 고르게."""
+    import tempfile
+
+    import soundfile as sf
+
+    lines, parts, out, t, sr = lyric_lines(proj), [], [], TALE_LEAD, 22050
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, text in enumerate(lines):
+            f = Path(tmp) / f"{i}.aiff"
+            subprocess.run(["say", "-v", TALE_VOICE, "-r", str(TALE_RATE), "-o", str(f), text], check=True)
+            y, sr = sf.read(f, dtype="float32")
+            y = y.mean(axis=1) if y.ndim > 1 else y
+            loud = np.flatnonzero(np.abs(y) > TALE_SILENCE)
+            y = y[loud[0]:loud[-1] + 1] if len(loud) else y
+            dur = len(y) / sr
+            spoken = [c for c in text if c.strip()]
+            step_t, k, chars = dur / max(len(spoken), 1), 0, []
+            for c in text:
+                if c.strip():
+                    chars.append({"char": c, "start": round(t + k * step_t, 3), "end": round(t + (k + 1) * step_t, 3)})
+                    k += 1
+                else:
+                    chars.append({"char": c})
+            parts.append((t, y))
+            out.append({"text": text, "start": round(t, 3), "end": round(t + dur, 3), "chars": chars})
+            t += dur + TALE_GAP
+    total = t - TALE_GAP + TALE_TAIL
+    audio = np.zeros(math.ceil(total * sr), dtype="float32")
+    for start, y in parts:
+        i = round(start * sr)
+        audio[i:i + len(y)] = y
+    sf.write(proj / "song.wav", audio, sr)
+    _save(proj / "align.json", {"duration": round(total, 3), "lines": out})
+    print(f"내레이션: {len(lines)}문장, {total:.1f}초 (TTS {TALE_VOICE})", flush=True)
+
+
+def narration(proj):
+    """동화의 소리와 문장 시간: 녹음한 내레이션(song.*)이 있으면 보컬 분리 없이 정렬하고, 없으면 TTS로 만든다."""
+    if any(proj.glob("song.*")):
+        _ffmpeg("-i", song(proj).name, "-ac", "1", "vocals.wav", cwd=proj)
+        _sub("align", proj)
+    else:
+        narrate(proj)
+
+
+def split_tale(proj):
+    """동화: 내레이션 문장마다 씬 하나 (문장 시작부터 다음 문장 시작까지, 첫 씬은 0초부터, 마지막 씬은 끝까지).
+    SCENE_MAX보다 길면 같은 길이로 나눈다. 나뉜 씬은 part [몇 번째, 몇 개]로 표시해 기획이 행동과 반응·가까이 본 모습으로 나눈다."""
+    a = _load(proj / "align.json")
+    lines = a["lines"]
+    bounds = [0.0] + [ln["start"] for ln in lines[1:]] + [a["duration"]]
+    scenes = []
+    for k, ln in enumerate(lines):
+        st, en = bounds[k], bounds[k + 1]
+        n = math.ceil((en - st) / SCENE_MAX - 1e-9)
+        for j in range(n):
+            scenes.append({"id": len(scenes), "start": round(st + (en - st) * j / n, 3),
+                           "end": round(st + (en - st) * (j + 1) / n, 3), "lyrics": ln["text"], "part": [j + 1, n]})
+    _save(proj / "manifest.json", {"scenes": scenes, "mode": "tale"})
+
+
 # ── 3b. 노래 분석 (동작을 박자·분위기에 맞추려고) ────────────────
 # 기획 LLM은 가사 글자만으로는 노래가 빠른지·신나는지 몰라 '단순한 동작'을 썼고, 영상에서 캐릭터가 4초 내내 가만히 있는 씬이 생겼다.
 # 씬마다 빠르기·박자 수·신나는 정도·후렴(같은 가사 반복)을 붙여 기획에 넘긴다
@@ -516,7 +591,8 @@ EMOTIONS = {
 # 끝 프레임 고정(FLF)이 같은 구도에서 끝나므로 카메라를 움직이라는 말과도 맞지 않는다
 PACE = {"조용": ("아주 천천히, 부드럽게", "Very slow, soft and gentle movement."),
         "보통": ("천천히, 또렷하게", "Slow, gentle and smooth movement."),
-        "신남": ("박자에 맞춰 느긋하게 (두 박자에 한 번)", "Smooth, relaxed, rhythmic movement.")}
+        "신남": ("박자에 맞춰 느긋하게 (두 박자에 한 번)", "Smooth, relaxed, rhythmic movement."),
+        "동화": ("자연스럽게, 또렷하게", "Smooth, natural and clearly visible movement.")}  # 동화 모드: 박자 없이 이야기 속도대로
 CAMERA_STILL = "Static camera, the camera does not move."
 LYRIC_MIN = 0.4  # 씬에 이보다 짧게 걸친 가사 줄은 그 씬 가사로 보지 않는다 (정렬 오차로 앞뒤 씬에 살짝 걸친 줄)
 # 가사 낱말 힌트: 동요에 흔한 낱말 → 권하는 몸동작·표정. 콘티 프롬프트의 주 가사 옆에 붙인다 (lyric_hint, 위에서부터 처음 맞는 것).
@@ -697,6 +773,101 @@ MOTION_FIELD = """- motion_prompt: 이 씬 {dur:.0f}초 동안의 움직임 프�
   폴짝 뛰기는 가사가 뛰는 것을 말할 때만 쓰고, 빙글 돌기·뒤돌기는 쓰지 않는다 (캐릭터 얼굴이 늘 화면 쪽으로 보여야 한다).
   이 씬 가사가 노래·춤을 말하고 후렴 안무가 있으면 후렴 안무를 한다. '같은 가사를 부른 앞 씬의 움직임'이 있으면 그 동작을 그대로
   되풀이한다 (등장 캐릭터가 늘었으면 모두 같은 동작을 함께 한다).
+  표정·기분을 나타내는 말(smile, happy, joyful 등)과 카메라 움직임, 컷·장면 전환·새 인물 등장은 쓰지 않는다 (카메라는 고정이다)."""
+
+# 동화 모드 기획 프롬프트. 노래와 달리 박자·후렴이 없고, 내레이션 문장이 말하는 장면을 그대로 보여 준다. 화면 밖 내레이터가 읽으므로
+# 캐릭터는 말하지 않는다 (입 동작 금지는 노래와 같다). 컷 나누기·장소·표정·카메라 값·검수는 노래와 같은 코드를 쓴다
+TALE_STORY_PROMPT = """너는 어린이(만 3~7세)용 3D 애니메이션 동화 연출가다. 화면 밖 내레이터가 읽는 동화 한 편을 {total}개의 짧은 씬(2~5초)으로
+나눴다. 씬마다 그때 읽는 내레이션 문장이 있다. 동화 전체의 콘티를 짠다.
+아이는 내레이션이 말하는 장면이 화면에 그대로 보일 때 이야기를 따라온다. 그래서 씬마다 '그 문장이 말하는 장면·행동 하나'와
+'그때의 마음(표정)'을 정하는 것이 가장 중요하다.
+
+줄거리
+{scenario}
+
+캐릭터 (번호. 설명)
+{characters}
+
+씬 (번호. 길이: 내레이션 문장. 긴 문장은 여러 씬으로 나뉘어 [1/2], [2/2]처럼 표시된다)
+{scene_list}
+
+필드
+- characters: 캐릭터마다 짧은 영어 이름 (예: the fluffball, the t-rex). 위 번호 순서대로 {n_chars}개. 생김새·색은 넣지 않는다.
+- moves: 캐릭터마다(같은 순서로 {n_chars}개) 그 캐릭터가 할 수 있는 몸동작 3~5개, 영어 짧은 구절. 캐릭터 설명에 있는 몸 부위로만
+  (꼬리 흔들기, 고개 끄덕이기, 앞발 들기, 몸을 좌우로 흔들기 같은 것).
+- chorus_dance: 빈 문자열 (동화에는 후렴이 없다).
+- locations: 이야기에 나오는 장소마다 하나씩, 줄거리에 꼭 필요한 만큼만 (보통 1~3개). 같은 장소는 영상 내내 이 값을 그대로 쓴다.
+  - place: 장소의 배경 설명, 영어. 구체적인 장소·풍경. 흰 배경, 단색 배경, 배경 없음은 안 된다.
+  - lighting: 시간대와 빛, 영어 (예: bright midday sunlight with soft shadows)
+  - colors: 그 장소의 색감, 영어
+  - props: 그 장소에 늘 있는 물건 2~5개, 영어. 그 장소의 모든 컷에 같은 물건이 나온다.
+- scenes: 씬마다 하나씩, 1번부터 {total}번까지 빠짐없이.
+  - scene: 씬 번호
+  - location: 장소 번호 (locations의 몇 번째인지, 1부터). 시간이 흘러 빛이 바뀌면(낮 → 노을) 같은 곳이라도 장소를 따로 둔다.
+  - characters: 이 씬에 나오는 캐릭터 번호 목록 (1명 이상). 내레이션이 아직 소개하지 않은 캐릭터는 넣지 않는다.
+    한 씬에는 되도록 둘까지 (셋 이상은 내레이션이 모두를 함께 말할 때만).
+  - description: 한국어 한 줄. 이 씬의 행동 하나: 내레이션이 말하는 장면을 캐릭터가 몸으로 보여 준다 (놀러 왔어요 → 마을 입구로
+    걸어 들어온다 / 손을 흔들었어요 → 한 손을 들어 흔든다 / 공을 굴려 주었어요 → 머리로 공을 밀어 굴린다). 한 씬에 행동 하나만,
+    누가 무엇을 어떻게 하는지 눈에 보이게 쓴다. 한 문장이 여러 씬으로 나뉘면 앞 씬은 행동, 뒤 씬은 다른 캐릭터의 반응이나 가까이
+    본 모습처럼 서로 다른 그림이 되게 나눈다 (드라마처럼 샷을 바꿔 보여 준다).
+  - emotions: characters의 캐릭터마다(같은 순서로) 이 씬의 표정 하나. 고를 수 있는 값:
+{emotions}
+    내레이션이 말하는 마음·상황에 맞는 표정을 고른다. 이야기 흐름(설렘 → 궁금함 → 반가움 → 신남 → 아쉬움)이 표정으로 보이게 한다.
+  - camera_shot: 샷 크기 (wide shot: 장소가 넓게, full shot: 캐릭터 전신, medium shot: 허리 위, close-up: 얼굴,
+    extreme close-up: 몸 한 부분만 화면 가득). 새 장소가 처음 나오면 wide shot으로 장소를 보여 준다. 표정·반응은 medium shot이나
+    close-up, 함께 노는 장면은 full shot. 같은 장소가 이어지면 샷 크기를 바꿔 단조롭지 않게 한다. extreme close-up은 쓰지 않는다.
+  - camera_angle: eye level, low angle(아래에서 올려다봄: 커다란 공룡을 크게 보일 때), high angle(위에서 내려다봄). 대부분 eye level.
+  - positions: characters의 캐릭터마다 화면 가로 위치 left, center, right 중 하나 (같은 순서로). 번호가 작은 캐릭터가 늘 더
+    왼쪽이다 (컷이 바뀌어도 자리가 같아야 아이가 헷갈리지 않는다). 혼자면 보통 center.
+
+조건
+- 줄거리와 내레이션 순서를 그대로 따르고, 내레이션에 없는 사건이나 인물을 지어내지 않는다.
+- description에 말하기·노래하기·웃음소리 같은 입 동작과 따옴표 대사를 쓰지 않는다. 인사·대답·부르기는 손 흔들기·고개 끄덕이기
+  같은 몸짓으로 쓴다 (내레이터가 대신 읽는다).
+- 빙글 돌기·뒤돌기는 쓰지 않는다 (아이가 캐릭터 얼굴을 계속 볼 수 있어야 한다).
+- 아이에게 무섭거나 위험한 장면은 넣지 않는다. 공룡도 다정하고 귀엽게 보인다.
+- 캐릭터 설명에 있는 배경 표현(흰 배경, 배경 없음 등)은 원본 사진에 대한 설명일 뿐이니 무시한다."""
+
+TALE_SCENE_PROMPT = """너는 어린이(만 3~7세)용 3D 애니메이션 동화 연출가다. 동화 전체 콘티는 정해졌고, 지금은 그중 한 씬의 영상 프롬프트를 쓴다.
+아이는 내레이션이 말하는 장면이 화면에 또렷하게 보일 때 이야기를 따라온다. 캐릭터는 말하지 않는다 (화면 밖 내레이터가 읽는다).
+
+줄거리
+{scenario}
+
+전체 콘티 (번호. [새 컷] 장소 · 등장 캐릭터 · 장면)
+{outline}
+
+이번 씬: {n}/{total}번째, {dur:.1f}초, {link}
+이번 씬 내레이션: {scene_lyrics}
+장면 (이 씬의 행동): {description}
+표정: {emotions}
+배경: {background}
+등장 캐릭터 (화면 왼쪽부터): {cast}
+카메라: {camera}
+캐릭터가 할 수 있는 몸동작 (참고): {moves}
+앞 씬 움직임: {prev}
+
+필드
+{fields}
+
+조건
+- 캐릭터는 위 영어 이름으로만 부르고 색·옷 같은 생김새는 쓰지 않는다. 생김새는 참조 이미지가 정한다.
+- 등장 캐릭터 말고 다른 인물·동물은 넣지 않는다.
+- 대사·글자를 따옴표로 넣지 않는다 (이미지·영상 모델이 그 글자를 화면에 그린다).
+- 노래하기·말하기·소리 내어 웃기처럼 입을 움직이는 동작과 입·입술은 쓰지 않는다 (영상 모델이 입을 움직이면 이빨·혀를 지어 그려
+  얼굴이 무섭게 바뀐다). 마음은 몸짓으로 쓴다 (놀람: 몸을 살짝 뒤로 젖힌다, 반가움: 앞발을 들어 흔든다, 신남: 몸을 들썩인다).
+- 아이에게 무섭거나 위험한 장면은 넣지 않는다.
+- 동작은 캐릭터 몸에 있는 부위로만 한다. 팔·손이 없는 캐릭터에게 "arms", "hands"를 쓰면 영상 모델이 사람 팔을 새로 그려
+  캐릭터가 바뀐다."""
+
+TALE_KEYFRAME_FIELD = f"""- keyframe_prompt: 이 컷 첫 장면 이미지 프롬프트, 영어 2~3문장. 등장 캐릭터가 배경 속에서 이 씬의 행동을 막 시작한
+  자세: 내레이션이 말하는 장면이 그림 한 장으로도 보이게 몸 방향, 팔다리·머리 위치, 닿아 있는 물건을 쓴다.
+  캐릭터 얼굴이 화면 쪽으로 보이게 한다. {{face}} {STYLE}"""
+TALE_MOTION_FIELD = """- motion_prompt: 이 씬 {dur:.0f}초 동안의 움직임 프롬프트, 영어 1~2문장. {start}
+  위 '장면'의 행동 하나를 씬 처음부터 끝까지 자연스럽게, 또렷하게 한다. 동작을 여러 개 늘어놓지 않는다 (주 동작 하나에, 꼭 필요하면
+  작은 곁동작 하나). 캐릭터는 씬이 끝날 때까지 움직임을 이어 간다 (가만히 서 있기·바라보기·기다리기만으로 끝내지 않는다).
+  걷기·뛰어놀기·공 차기처럼 이야기에 필요한 동작은 쓰되, 화면 밖으로 나가거나 화면을 가로질러 멀리 가지 않게 제자리 가까이에서 한다.
+  quickly, rapidly, fast, energetic 같은 빠른 말은 쓰지 않는다 (빠를수록 영상에서 캐릭터가 뭉개진다). 빙글 돌기·뒤돌기는 쓰지 않는다.
   표정·기분을 나타내는 말(smile, happy, joyful 등)과 카메라 움직임, 컷·장면 전환·새 인물 등장은 쓰지 않는다 (카메라는 고정이다)."""
 # 입을 움직이는 동작. 영상 모델이 납작한 만화 입을 움직이면 이빨·혀를 지어 그려 얼굴이 무섭게 바뀐다.
 # 기획 LLM이 조건을 어기고 쓰는 일이 있어(arms 금지를 어긴 것처럼) 코드에서 확인하고 다시 요청한다 (_plan_scene)
@@ -1118,12 +1289,18 @@ def _plan_story(m, chars, scenario, views=None):
         hint = lyric_hint(v["main"])
         return f"{s['id'] + 1}. {' · '.join(tags)}: {v['text'] or '(간주)'}" + (f" → 힌트: {hint}" if hint else "")
 
-    prompt = STORY_PROMPT.format(
+    def tale_line(s):  # 5. 2.6초: 트리케라톱스는 뿔로 커다란 공을 굴려 주었어요. [1/2]
+        part = s.get("part") or [1, 1]
+        return (f"{s['id'] + 1}. {s['end'] - s['start']:.1f}초: {s.get('lyrics') or '(내레이션 없음)'}"
+                + (f" [{part[0]}/{part[1]}]" if part[1] > 1 else ""))
+
+    tale_mode = m.get("mode") == "tale"
+    prompt = (TALE_STORY_PROMPT if tale_mode else STORY_PROMPT).format(
         scenario=scenario,
         total=len(scenes),
         n_chars=len(chars),
         characters="\n".join(f"{k}. {desc}" for k, (_, desc) in enumerate(chars, 1)),
-        scene_list="\n".join(map(line, scenes)),
+        scene_list="\n".join(map(tale_line if tale_mode else line, scenes)),
         emotions="\n".join(f"    {e}({v['ko']}): {v['when']}" for e, v in EMOTIONS.items()),
     )
     # 빠진 씬·깨진 JSON이면 다시, 장면 설명에 입 동작·정지·돌기가 있으면 어느 씬인지 알려 주며 다시 (3번까지). 끝내 남으면 가장 적은 답
@@ -1173,14 +1350,16 @@ def _plan_scene(s, m, scenario, views=None):
     # 이미 있는 값은 다시 받지 않는다 (예전 기획에 이어지는 씬의 시작 장면만 채울 때 움직임은 그대로 둔다)
     keys = [k for k in (["keyframe_prompt"] if shot or anchor else []) + ["motion_prompt"] if not s.get(k)]
     face = FACE_FIELD[bool(expression_text(s, names))]
-    fields = ([(KEYFRAME_FIELD if shot else ANCHOR_FIELD).format(face=face)] if "keyframe_prompt" in keys else []) + (
+    tale_mode = m.get("mode") == "tale"  # 동화: 가사·후렴·박자 대신 내레이션 문장 (TALE_* 프롬프트)
+    kf_field, mo_field = (TALE_KEYFRAME_FIELD, TALE_MOTION_FIELD) if tale_mode else (KEYFRAME_FIELD, MOTION_FIELD)
+    fields = ([(kf_field if shot else ANCHOR_FIELD).format(face=face)] if "keyframe_prompt" in keys else []) + (
         [DETAIL_FIELD.format(name=names[s["cast"][0] - 1])] if "keyframe_prompt" in keys and detail(s) else []) + (
-        [MOTION_FIELD.format(dur=dur, start=start)] if "motion_prompt" in keys else [])
+        [mo_field.format(dur=dur, start=start)] if "motion_prompt" in keys else [])
     # 같은 가사를 부른 가장 앞 씬의 움직임: 같은 가사는 같은 동작으로 (아이는 되풀이를 알아보고 따라 한다)
     key = _norm_line(view["main"])
     same = next((t["motion_prompt"] for t in scenes[:s["id"]] if key and t.get("motion_prompt") and not t.get("memo_id")
                  and _norm_line(views[t["id"]]["main"]) == key), None)
-    prompt = SCENE_PROMPT.format(
+    prompt = (TALE_SCENE_PROMPT if tale_mode else SCENE_PROMPT).format(  # 동화 프롬프트는 쓰는 값만 쓴다 (나머지는 무시된다)
         scenario=scenario,
         outline=outline,
         n=s["id"] + 1,
@@ -1217,7 +1396,8 @@ def _plan_scene(s, m, scenario, views=None):
         out["motion_prompt"] = soften(out["motion_prompt"])  # 다시 물어도 남은 빠른 말
     s.update({k: unquote(v) for k, v in out.items()})
     if "motion_prompt" in out:
-        s["pace"] = pace(s)  # 이 규칙으로 쓴 움직임이라는 표시: 영상 프롬프트에 표정·빠르기·고정 카메라 문장을 붙인다 (motion_text)
+        # 이 규칙으로 쓴 움직임이라는 표시: 영상 프롬프트에 표정·빠르기·고정 카메라 문장을 붙인다 (motion_text)
+        s["pace"] = "동화" if tale_mode else pace(s)
 
 
 # 정지 동작: 움직임 프롬프트에 이것만 쓰면 영상에서 캐릭터가 4초 내내 가만히 있다. 나오면 다시 요청한다 (_plan_scene, _plan_memo)
@@ -3195,11 +3375,16 @@ def run(proj, until=None):
         print("== 최종 영상 완료. 화면에서 내려받으세요.", flush=True)
         return
 
-    step("보컬 분리", (proj / "vocals.wav").exists(), lambda: separate(proj))
-    step("가사 정렬", (proj / "align.json").exists(), lambda: _sub("align", proj))
-    step("자막", (proj / "lyrics.ass").exists(), lambda: write_ass(proj))
-    step("씬 분할", (proj / "manifest.json").exists(), lambda: split_scenes(proj))
-    step("노래 분석", not needs_music(_load(proj / "manifest.json")), lambda: analyze_music(proj))
+    if tale(proj):  # 동화: 내레이션(TTS나 녹음 정렬) → 문장별 씬. 보컬 분리·노래 분석 없음
+        step("내레이션", (proj / "align.json").exists(), lambda: narration(proj))
+        step("자막", (proj / "lyrics.ass").exists(), lambda: write_ass(proj))
+        step("씬 분할", (proj / "manifest.json").exists(), lambda: split_tale(proj))
+    else:
+        step("보컬 분리", (proj / "vocals.wav").exists(), lambda: separate(proj))
+        step("가사 정렬", (proj / "align.json").exists(), lambda: _sub("align", proj))
+        step("자막", (proj / "lyrics.ass").exists(), lambda: write_ass(proj))
+        step("씬 분할", (proj / "manifest.json").exists(), lambda: split_scenes(proj))
+        step("노래 분석", not needs_music(_load(proj / "manifest.json")), lambda: analyze_music(proj))
     try:
         step("캐릭터 3D 기준 그림", bases_ready(proj), lambda: char_bases(proj))
         if not bases_ready(proj):

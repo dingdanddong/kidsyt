@@ -398,7 +398,7 @@ LLM(기획·검수)은 호출 구간이 어떻게 끝나든(정상·에러·**�
 - `fx/720p/`, `fx/1080p/`: 합성용 그래픽 영상(씬별·타이틀 `.mov`, 투명), 크기를 맞춘 로고, 효과음 트랙 `sfx_<해시>.wav` (화질별).
   안 쓰게 된 것은 합성 때 지운다
 - `preview.mp4`(편집 화면 미리보기 720p), `final.mp4`(최종 생성 1080p), 수정 전 완성 영상 `final_이전_<날짜>.mp4`, `run.log`,
-  `settings.json`(키프레임 모델, 효과음 크기). 미리보기·최종은 manifest보다 오래되면 지금 편집을 담지 않은 것으로 본다
+  `settings.json`(키프레임 모델, 효과음 크기, 동화 모드 `"mode": "tale"`: docs/pipeline-overview.md 5장). 미리보기·최종은 manifest보다 오래되면 지금 편집을 담지 않은 것으로 본다
 - `edits/`: 편집기에서 올린 영상(`up_*.mp4`, 24fps H.264로 바꾼 것)·메모 그림(`memo_<id>_start|end|base.png`), 되돌리기 기록(`history/`).
   `thumbs/`: 타임라인 썸네일
 - `manifest.json`의 편집: 씬 `source`(다른 씬 영상·올린 영상), 최상위 `memos`(대기·반영한 메모, 고치는 이유 `reasons`), 메모 구간 씬

@@ -1430,4 +1430,39 @@ note = p.expression_note(d, es)
 assert "the pup: 눈을 꼭 감고 볼이 빨갛게 부푼 힘주는 얼굴" in note and "깨짐이 아니다" in note
 assert p.expression_note(d, {**es, "emotions": None}) == "" and p.expression_note(d, {**es, "camera": "extreme close-up"}) == ""
 
+# 동화 모드: 문장마다 씬 하나 (첫 씬은 0초부터, 마지막은 끝까지), SCENE_MAX보다 긴 문장은 같은 길이로 나누고 part로 표시
+d = Path(tempfile.mkdtemp())
+p._save(d / "align.json", {"duration": 16.0, "lines": [{"text": "가", "start": 0.8, "end": 3.5}, {"text": "나", "start": 4.2, "end": 10.0},
+                                                       {"text": "다", "start": 11.0, "end": 14.8}]})
+p.split_tale(d)
+tm = p._load(d / "manifest.json")
+assert tm["mode"] == "tale" and [s["lyrics"] for s in tm["scenes"]] == ["가", "나", "나", "다"]
+assert [(s["start"], s["end"]) for s in tm["scenes"]] == [(0.0, 4.2), (4.2, 7.6), (7.6, 11.0), (11.0, 16.0)]
+assert [s["part"] for s in tm["scenes"]] == [[1, 1], [1, 2], [2, 2], [1, 1]]
+assert all(s["end"] - s["start"] <= p.SCENE_MAX for s in tm["scenes"])
+assert not p.tale(d)
+p.set_setting(d, "mode", "tale")
+assert p.tale(d)
+# 동화 콘티·씬 기획은 내레이션 프롬프트를 쓰고(후렴·박자 없음), 움직임은 '동화' 빠르기 문장을 붙인다
+tm["scenes"] = tm["scenes"][:2]
+replies, asked = iter([{**good_story, "chorus_dance": ""}]), []
+p._ask = lambda prompt, schema, n: (asked.append(prompt), next(replies))[1]
+p._plan_story(tm, [(None, "a"), (None, "b")], "퐁퐁이가 공룡 마을에 놀러 간다")
+assert "동화 연출가" in asked[0] and "2. 3.4초: 나 [1/2]" in asked[0] and "1. 4.2초: 가\n" in asked[0] and "힌트" not in asked[0]
+p._ask = real
+replies, got = iter([{"keyframe_prompt": "a", "motion_prompt": "The pup kicks the ball."}]), []
+p._plan_scene(tm["scenes"][0], tm, "퐁퐁이가 공룡 마을에 놀러 간다")
+assert "이번 씬 내레이션: 가" in got[0] and "후렴" not in got[0] and "가사" not in got[0] and "빠르기" not in got[0]
+assert tm["scenes"][0]["pace"] == "동화" and p.motion_text(tm["scenes"][0], names2).endswith(p.PACE["동화"][1] + " " + p.CAMERA_STILL)
+# TTS 내레이션 (macOS say가 있을 때만): 문장 시간은 겹치지 않고 차례로, 소리 길이 = align.json duration
+if shutil.which("say"):
+    (d / "lyrics.txt").write_text("퐁퐁이가 왔어요.\n\n티라노가 손을 흔들었어요.\n")
+    p.narrate(d)
+    import soundfile as sf
+    al, info = p._load(d / "align.json"), sf.info(d / "song.wav")
+    assert [x["text"] for x in al["lines"]] == ["퐁퐁이가 왔어요.", "티라노가 손을 흔들었어요."]
+    a0, a1 = al["lines"]
+    assert a0["start"] == p.TALE_LEAD and 0.5 < a0["end"] - a0["start"] < 4 and abs(a1["start"] - a0["end"] - p.TALE_GAP) < 0.01
+    assert abs(info.duration - al["duration"]) < 0.01 and a0["chars"][0]["start"] == a0["start"] and "start" not in a0["chars"][4]
+
 print("ok")
