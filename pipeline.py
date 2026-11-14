@@ -37,6 +37,7 @@ from PIL import Image, ImageOps
 # 못 찾아 첫 영상 후보를 받다 멈췄다 (응가송 다시 기획). 이 파이썬의 bin을 PATH 앞에 둔다 (실행·자식 프로세스가 물려받는다)
 os.environ["PATH"] = os.pathsep.join([str(Path(sys.prefix) / "bin"), os.environ.get("PATH", "")])
 
+import grade
 import overlays
 ROOT = Path(__file__).parent
 PROJECTS = ROOT / "projects"
@@ -680,7 +681,8 @@ STORY_PROMPT = """너는 유아(만 1~5세)용 동요 3D 애니메이션 연출�
 - locations: 영상에 나오는 장소마다 하나씩, 줄거리에 꼭 필요한 만큼만 (보통 1~4개). 같은 장소는 영상 내내 이 값을 그대로 쓴다.
   - place: 장소의 배경 설명, 영어. 구체적인 장소·풍경 (예: a prehistoric valley with volcanoes, palm trees and a blue sky).
     흰 배경, 단색 배경, 배경 없음은 안 된다.
-  - lighting: 시간대와 빛, 영어 (예: bright midday sunlight with soft shadows)
+  - lighting: 시간대와 빛, 영어. 늘 은은하고 부드러운 빛으로 쓴다 (예: soft diffused morning light with very gentle shadows).
+    강한 햇빛·햇살 줄기·눈부신 창문 빛·반짝이는 하이라이트(bright sunlight, sunny, sun rays, glare)는 쓰지 않는다 (화면이 눈부시다).
   - colors: 그 장소의 색감, 영어 (예: soft pastel greens, warm yellows and sky blue)
   - props: 그 장소에 늘 있는 물건 2~5개, 영어 (예: a red barn, a wooden fence, sunflowers). 그 장소의 모든 컷에 같은 물건이 나온다.
 - scenes: 씬마다 하나씩, 1번부터 {total}번까지 빠짐없이.
@@ -798,7 +800,8 @@ TALE_STORY_PROMPT = """너는 어린이(만 3~7세)용 3D 애니메이션 동화
 - chorus_dance: 빈 문자열 (동화에는 후렴이 없다).
 - locations: 이야기에 나오는 장소마다 하나씩, 줄거리에 꼭 필요한 만큼만 (보통 1~3개). 같은 장소는 영상 내내 이 값을 그대로 쓴다.
   - place: 장소의 배경 설명, 영어. 구체적인 장소·풍경. 흰 배경, 단색 배경, 배경 없음은 안 된다.
-  - lighting: 시간대와 빛, 영어 (예: bright midday sunlight with soft shadows)
+  - lighting: 시간대와 빛, 영어. 늘 은은하고 부드러운 빛으로 쓴다 (예: soft diffused morning light with very gentle shadows).
+    강한 햇빛·햇살 줄기·눈부신 창문 빛·반짝이는 하이라이트(bright sunlight, sunny, sun rays, glare)는 쓰지 않는다 (화면이 눈부시다).
   - colors: 그 장소의 색감, 영어
   - props: 그 장소에 늘 있는 물건 2~5개, 영어. 그 장소의 모든 컷에 같은 물건이 나온다.
 - scenes: 씬마다 하나씩, 1번부터 {total}번까지 빠짐없이.
@@ -1089,16 +1092,16 @@ def detail(s):
 
 def location_text(loc):
     """씬 그래프의 장소 하나 → 배경 문장 "장소, with 소품, 빛, 색감" (키프레임·영역·Animate 프롬프트에 글자 그대로 들어간다).
-    예전 콘티(장소가 문장 하나)도 그대로 받는다."""
+    예전 콘티(장소가 문장 하나)도 그대로 받는다. 센 빛 표현(bright sunlight, sunny)은 부드러운 말로 (soft_light: 눈부심)."""
     if isinstance(loc, str):
-        return loc.strip()
+        return soft_light(loc.strip())
     if not isinstance(loc, dict) or not str(loc.get("place", "")).strip():
         return ""  # 장소가 비면 빛·색감만으로는 쓰지 않는다
     props = [str(x).strip().rstrip(".") for x in loc.get("props") or [] if str(x).strip()]
     parts = [str(loc.get("place", "")).strip().rstrip("."),
              "with " + (", ".join(props[:-1]) + " and " + props[-1] if len(props) > 1 else props[0]) if props else "",
              str(loc.get("lighting", "")).strip().rstrip("."), str(loc.get("colors", "")).strip().rstrip(".")]
-    return ", ".join(x for x in parts if x)
+    return soft_light(", ".join(x for x in parts if x))
 
 
 def fix_story(raw, n_scenes, n_chars):
@@ -2038,6 +2041,21 @@ NONE_BG = re.compile(r",?\s*\b(?:with\s+no|without(?:\s+any)?)\s+(?:background|e
 SPEECH = re.compile(r",?\s*\b(?:say|says|saying|shout|shouts|shouting|sing|sings|singing|ask|asks|asking|call|calls|calling)"
                     r"\s+['\"“‘][^'\"”’]*['\"”’]", re.I)
 NO_TEXT = "No text, letters or speech bubbles anywhere in the image."
+# 조명: 키프레임부터 화면의 12~15%가 거의 흰색이라 눈부셨다 (참고 영상 1.4%). 같은 시드로 이 문장과 아래 바꾸기를 넣으니
+# 실내(욕실)는 2~4%로 줄었다. 야외는 하늘·크림색 털 자체가 밝아 거의 그대로라 합성 때 후보정(grade.py)이 마저 누른다
+SOFT_LIGHT = "Soft diffused lighting, low contrast, no harsh highlights, no glare and no bright sun rays."
+HARSH_LIGHT = [  # LLM이 쓴 센 빛 표현 → 부드러운 말 (밝은 색·눈은 그대로: 뒤 두 낱말 안에 빛 낱말이 있을 때만)
+    (re.compile(r"\b(?:bright|brilliant|strong|harsh|direct|dazzling|glaring|intense|blazing)\s+(?=(?:[\w-]+\s+){0,2}"
+                r"(?:sun|sunlight|sunshine|light|lighting|daylight|glow|rays?)\b)", re.I), "soft "),
+    (re.compile(r"\bsunny\b", re.I), "softly lit"),
+    (re.compile(r"\b(?:sun ?rays?|sunbeams?|light rays|god rays)\b", re.I), "soft light"),
+]
+
+
+def soft_light(text):
+    for rx, sub in HARSH_LIGHT:
+        text = rx.sub(lambda mt, sub=sub: sub[:1].upper() + sub[1:] if mt[0][:1].isupper() else sub, text)
+    return text
 
 
 # ── 5-0. 캐릭터 3D 기준 그림 ─────────────────────────────────────
@@ -2144,8 +2162,8 @@ def char_bases(proj):
 
 
 def _clean_kf(text, bg):
-    """흰·단색 배경 표현은 씬 배경으로 바꾸고 따옴표 대사는 지운다."""
-    return NONE_BG.sub("", NO_BG.sub(f"{bg} background", SPEECH.sub("", text))).rstrip()
+    """흰·단색 배경 표현은 씬 배경으로 바꾸고 따옴표 대사는 지우고, 센 빛 표현은 부드러운 말로 바꾼다 (soft_light)."""
+    return soft_light(NONE_BG.sub("", NO_BG.sub(f"{bg} background", SPEECH.sub("", text)))).rstrip()
 
 
 def expression_text(s, names):
@@ -2173,13 +2191,13 @@ def motion_text(s, names=None):
 def keyframe_text(s, names=None):
     """컷 첫 장면 프롬프트에 표정·배경·캐릭터 배치를 확실히 넣는다.
     흰·단색 배경 표현은 씬 배경으로 바꾸고, 따옴표 대사는 지우고, 표정(콘티의 emotions, names를 알 때)·배치(왼쪽부터 누구)·배경·
-    글자 없음 문장을 끝에 붙인다."""
-    bg = s.get("background", "").strip().rstrip(".")
+    부드러운 조명·글자 없음 문장을 끝에 붙인다. 센 빛 표현은 부드러운 말로 바꾼다 (예전 콘티의 배경 문장도)."""
+    bg = soft_light(s.get("background", "").strip().rstrip("."))
     if not bg:
         return s["keyframe_prompt"]
     return " ".join(x for x in (_clean_kf(s["keyframe_prompt"], bg), expression_text(s, names), camera_text(s),
                                 None if detail(s) else s.get("layout"),
-                                f"The background is {bg}, filling the whole frame.", NO_TEXT) if x)
+                                f"The background is {bg}, filling the whole frame.", SOFT_LIGHT, NO_TEXT) if x)
 
 
 def regional(s):
@@ -3114,6 +3132,11 @@ COLOR_STRENGTH = 0.7
 COLOR_GAIN = (0.85, 1.15)
 COLOR_SHIFT = 12  # 0~255 밝기에서 채널마다 최대 이동
 SFX_FOLLOW = (-12.0, 6.0)  # 효과음 크기를 노래 음량에 따라 옮기는 범위 (dB)
+# 생성 영상 후보정 (grade.py: 부드럽게 '보통' + 조명 '낮춤'으로 고정). 영상 모델이 진하게·눈부시게 바꾼 색을 참고 영상(인형 느낌)
+# 쪽으로 되돌린다. 원본 클립과 검수는 그대로 두고 합성할 때만 쓴다 (graded/<씬>_<해시>.mp4, 영상·시작 그림이 바뀌면 다시 만든다)
+GRADE_ON = True
+GRADE_JOBS = 4  # 동시에 후보정하는 클립 수 (클립당 메모리 약 1.5GB)
+GRADED = "graded"
 
 
 def _has_encoder(name, _cache={}):
@@ -3123,20 +3146,79 @@ def _has_encoder(name, _cache={}):
     return _cache[name]
 
 
+def graded_path(proj, s, scenes=None):
+    """씬 s 확정 영상의 후보정 파일 (프로젝트 기준 경로). 이름에 영상·시작 그림의 크기·시각과 후보정 값을 넣어, 하나라도 바뀌면
+    새로 만든다. 후보정을 껐거나 영상이 없으면 None."""
+    clip = scene_dir(proj, s["id"]) / "clip.mp4"
+    if not GRADE_ON or not clip.exists():
+        return None
+    ref = start_image(proj, s, scenes)
+    key = [clip.stat().st_size, clip.stat().st_mtime_ns, [ref.stat().st_size, ref.stat().st_mtime_ns] if ref.exists() else None,
+           grade.GRADE, grade.VERSION]
+    return f"{GRADED}/{s['id']:03d}_{hashlib.sha1(json.dumps(key).encode()).hexdigest()[:12]}.mp4"
+
+
+def grade_clips(proj, scenes):
+    """합성 전: 생성한 영상(복사해 넣은 씬 포함, 올린 영상 제외)마다 후보정 파일을 만든다. 없는 것만 GRADE_JOBS개씩 동시에
+    (grade.py를 따로 띄운다: 끝나면 메모리가 돌아간다). 실패한 씬은 원본을 쓴다. 안 쓰는 예전 후보정 파일은 지운다.
+    {원본 경로: 후보정 경로} (clip_source가 돌려주는 경로 기준)."""
+    out, scene_of = {}, {}
+    for s in scenes:
+        src = s.get("source") or {}
+        if "file" in src:
+            continue
+        t = scenes[src.get("scene", s["id"])]
+        if g := graded_path(proj, t, scenes):
+            raw = f"scenes/{t['id']:03d}/clip.mp4"
+            out[raw], scene_of[raw] = g, t
+    todo = [raw for raw, g in out.items() if not (proj / g).exists()]
+    if todo:
+        (proj / GRADED).mkdir(exist_ok=True)
+        print(f"영상 후보정: {len(todo)}개", flush=True)
+    running = []
+
+    def finish():
+        raw, part, proc = running.pop(0)
+        if proc.wait() == 0 and (proj / part).exists():
+            (proj / part).rename(proj / out[raw])
+        else:
+            print(f"후보정 실패, 원본을 씁니다: {raw}", flush=True)
+            out.pop(raw)
+            (proj / part).unlink(missing_ok=True)
+
+    for raw in todo:
+        if len(running) >= GRADE_JOBS:
+            finish()
+        part, ref = out[raw].replace(".mp4", ".part.mp4"), start_image(proj, scene_of[raw], scenes)
+        running.append((raw, part, subprocess.Popen([sys.executable, str(Path(grade.__file__).resolve()), raw, part,
+                                                      str(ref.resolve()) if ref.exists() else ""], cwd=proj)))
+    while running:
+        finish()
+    used = set(out.values())
+    for f in (proj / GRADED).glob("*.mp4") if (proj / GRADED).exists() else []:
+        if f"{GRADED}/{f.name}" not in used:
+            f.unlink()
+    return out
+
+
 def clip_color(proj, s):
-    """씬 확정 영상의 색 통계 [R·G·B 평균, R·G·B 표준편차] (작게 줄인 8프레임). 영상이 바뀌지 않으면 color.json의 값을 쓴다."""
+    """씬 확정 영상의 색 통계 [R·G·B 평균, R·G·B 표준편차] (작게 줄인 8프레임). 영상이 바뀌지 않으면 color.json의 값을 쓴다.
+    후보정 파일이 있으면 그것으로 잰다 (합성에 들어가는 영상끼리 맞춘다)."""
     d = scene_dir(proj, s["id"])
     clip = d / "clip.mp4"
     if not clip.exists():
         return None
+    graded = sorted((proj / GRADED).glob(f"{s['id']:03d}_*.mp4")) if GRADE_ON and (proj / GRADED).exists() else []
+    clip = graded[-1] if len(graded) == 1 else clip  # grade_clips가 예전 파일을 지워 씬마다 하나만 남는다
     cache = _load(d / "color.json") or {}
-    if cache.get("mtime") != clip.stat().st_mtime:
+    if cache.get("mtime") != clip.stat().st_mtime or cache.get("file", "clip.mp4") != clip.name:
         try:
             frames = _frames(clip, 128, 72)
         except (subprocess.CalledProcessError, ValueError):
             return None
         px = frames[np.linspace(0, len(frames) - 1, 8).astype(int)].reshape(-1, 3).astype(np.float32)
-        cache = {"mtime": clip.stat().st_mtime, "stats": [*px.mean(0).round(2).tolist(), *px.std(0).round(2).tolist()]}
+        cache = {"mtime": clip.stat().st_mtime, "file": clip.name,
+                 "stats": [*px.mean(0).round(2).tolist(), *px.std(0).round(2).tolist()]}
         _save(d / "color.json", cache)
     return cache["stats"]
 
@@ -3256,12 +3338,14 @@ def compose(proj, quality=None):
     title, logo = brand(proj, "title"), brand(proj, "logo")
     title_end = title_span(proj) if title else 0.0
     used, inputs, parts = set(), [], []
+    graded = grade_clips(proj, scenes)  # 생성 영상 후보정 (부드럽게·조명 낮춤). 같은 배경 색 맞추기도 후보정한 영상으로 잰다
     fixes = color_fixes(proj, scenes)
     half = round(overlays.TRANS_SEC / 2 * FPS)  # 겹치는 전환에서 컷 앞뒤로 늘리는 프레임
     xf = [xfade_in(s) for s in scenes]
     frames = []  # 씬마다 늘린 길이까지 (프레임)
     for i, s in enumerate(scenes):
         path, offset = clip_source(proj, s)
+        path = graded.get(path, path)
         inputs += (["-ss", f"{offset:.3f}"] if offset > 0 else []) + ["-i", path]
         n = scene_frames(s)
         pre, post = half if xf[i] else 0, half if i + 1 < len(scenes) and xf[i + 1] else 0

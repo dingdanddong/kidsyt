@@ -1,4 +1,4 @@
-"""품질 개선 묶음 확인: 효과음, 같은 배경 색 맞추기, 자막 시간 고치기, 검수 기준 자동 보정, 검수 VLM 고르기.
+"""품질 개선 묶음 확인: 효과음, 같은 배경 색 맞추기, 자막 시간 고치기, 검수 기준 자동 보정, 검수 VLM 고르기, 영상 후보정.
 모델 없이 돈다 (ffmpeg만). 실행: .venv/bin/python test_quality.py"""
 
 import json
@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+from PIL import Image
 
 import pipeline as p
 
@@ -17,6 +18,7 @@ p.THRESHOLDS = p.CALIB_LOG.with_name("thresholds.json")
 
 import calibrate  # noqa: E402
 import editor  # noqa: E402
+import grade  # noqa: E402
 import overlays  # noqa: E402
 import sfx  # noqa: E402
 
@@ -241,4 +243,66 @@ for prompt in (p.KF_VLM_PROMPT, p.VLM_PROMPT):
     assert "아이가 무서워할" in prompt and "이빨·혀" in prompt and "화난" in prompt, prompt[:80]
 # 부분 클로즈업은 이빨을 보여 주려는 컷이 있어(티라노) 이빨이 보이는 것만으로는 미달이 아니다
 assert "아이가 무서워할" in p.DETAIL_RULE and "이빨이면 이빨이\n보이는 것은 정상" in p.DETAIL_RULE
+
+# ── 영상 후보정 (grade.py: 부드럽게 보통 + 조명 낮춤) ─────────────────
+rng = np.random.default_rng(0)
+px = rng.integers(0, 256, (1, 64, 64, 3), dtype=np.uint8)
+assert np.abs(grade.from_lab(grade.to_lab(px)).astype(int) - px).max() <= 1  # Lab 왕복
+# 밝은 곳은 흰색으로 날아가지 않고(어깨), 조명을 낮추고, 진한 색만 누르고(파스텔은 그대로), 모든 프레임에 같은 변환
+f = np.zeros((2, 64, 128, 3), np.uint8)
+f[:, :, :32] = 255  # 흰색 (눈부신 곳)
+f[:, :, 32:64] = (230, 120, 40)  # 진한 주황
+f[:, :, 64:96] = (235, 215, 200)  # 크림·파스텔
+f[:, :, 96:] = 60  # 어두운 곳
+st = grade.clip_stats(f)
+g = grade.grade_frames(f, st)  # 시작 그림 없음: 대비는 그대로
+L0, L1 = grade.to_lab(f)[..., 0], grade.to_lab(g)[..., 0]
+assert L1[:, :, :32].max() < 92 and L1.mean() < L0.mean(), (L1[:, :, :32].max(), L1.mean(), L0.mean())
+chroma = lambda x: np.hypot(*np.moveaxis(grade.to_lab(x)[..., 1:], -1, 0))  # noqa: E731
+c0, c1 = chroma(f), chroma(g)
+assert c1[:, 30:, 40:56].mean() < c0[:, 30:, 40:56].mean() * 0.75  # 진한 주황은 눌린다
+assert abs(c1[:, 30:, 72:88].mean() - c0[:, 30:, 72:88].mean()) < 4  # 크림색(채도 30 아래)은 거의 그대로
+assert (g[0] == g[1]).all()  # 같은 프레임은 같은 결과 (깜빡이지 않는다)
+# 대비: 시작 그림이 덜 대비되면 그쪽으로 줄이고, 더 대비되어도 키우지는 않는다
+flat, sharp = np.full((1, 64, 128, 3), 128, np.uint8), f[:1]
+soft_ref = grade.lab_stats(grade.to_lab(((f[0].astype(int) + 128) // 2).astype(np.uint8)))
+hard_ref = grade.lab_stats(grade.to_lab(np.concatenate([np.zeros((64, 64, 3)), np.full((64, 64, 3), 255)], 1).astype(np.uint8)))
+no_glow = {**grade.GRADE, "glow": (0, 4.0)}
+Ls = grade.to_lab(grade.grade_frames(sharp, st, soft_ref, no_glow))[..., 0].std()
+Ln = grade.to_lab(grade.grade_frames(sharp, st, None, no_glow))[..., 0].std()
+Lh = grade.to_lab(grade.grade_frames(sharp, st, hard_ref, no_glow))[..., 0].std()
+assert Ls < Ln * 0.9 and abs(Lh - Ln) < 1e-3, (Ls, Ln, Lh)
+# 번짐: 경계가 부드러워진다 (가장 센 경계가 약해진다)
+edge = lambda x: np.abs(np.diff(grade.to_lab(x)[0, 32, :, 0])).max()  # noqa: E731
+assert edge(grade.grade_frames(sharp, st)) < edge(grade.grade_frames(sharp, st, None, no_glow))
+
+# 합성 전 후보정: 생성 영상마다 한 번(복사해 넣은 씬은 같은 파일), 영상이 바뀌면 다시, 안 쓰는 파일은 지운다, 실패하면 원본
+d = Path(tempfile.mkdtemp())
+sc = [{"id": 0, "shot": True}, {"id": 1, "shot": True, "source": {"scene": 0}}, {"id": 2, "shot": True, "source": {"file": "edits/up.mp4"}},
+      {"id": 3, "shot": True}]
+p._save(d / "manifest.json", {"scenes": sc})
+for i, c in ((0, "0xF08030"), (3, "0xFFFFFF")):
+    p.scene_dir(d, i).mkdir(parents=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=c={c}:s=128x72:r=24:d=0.5", "-pix_fmt", "yuv420p",
+                    str(p.scene_dir(d, i) / "clip.mp4")], check=True)
+p.scene_dir(d, 2).mkdir(parents=True)
+Image.new("RGB", (128, 72), (200, 120, 60)).save(p.scene_dir(d, 0) / "keyframe.png")
+got = p.grade_clips(d, sc)
+assert set(got) == {"scenes/000/clip.mp4", "scenes/003/clip.mp4"} and len(list((d / p.GRADED).glob("*.mp4"))) == 2, got
+g0 = d / got["scenes/000/clip.mp4"]
+assert g0.name.startswith("000_") and grade.probe(g0)[:2] == (128, 72)
+assert len(grade.read_frames(g0, 128, 72)) == len(grade.read_frames(d / "scenes/000/clip.mp4", 128, 72))
+white = grade.read_frames(d / got["scenes/003/clip.mp4"], 128, 72)
+assert grade.to_lab(white)[..., 0].max() < 93  # 흰 화면도 눈부시지 않게
+assert p.clip_color(d, sc[0]) and p._load(p.scene_dir(d, 0) / "color.json")["file"] == g0.name  # 색 맞추기는 후보정한 영상으로
+mt = g0.stat().st_mtime
+assert p.grade_clips(d, sc) == got and g0.stat().st_mtime == mt  # 그대로면 다시 만들지 않는다
+(d / "scenes/000/clip.mp4").write_bytes((d / "scenes/000/clip.mp4").read_bytes())  # 영상이 바뀜 (시각)
+(d / "scenes/003/clip.mp4").write_text("깨진 영상")  # 후보정 실패 → 원본
+got2 = p.grade_clips(d, sc)
+assert got2["scenes/000/clip.mp4"] != got["scenes/000/clip.mp4"] and "scenes/003/clip.mp4" not in got2
+assert not g0.exists() and [f.name for f in (d / p.GRADED).iterdir()] == [Path(got2["scenes/000/clip.mp4"]).name]
+p.GRADE_ON = False
+assert p.grade_clips(d, sc) == {} and p.graded_path(d, sc[0]) is None
+p.GRADE_ON = True
 print("ok")

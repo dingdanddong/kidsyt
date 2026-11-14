@@ -58,8 +58,12 @@ assert p._fill(wf, {"{{SEED}}": 7, "{{PROMPT}}": "a chick"}) == {
 # 배경: 캐릭터 설명에서 옮겨 온 흰·단색 배경 표현은 씬 배경으로 바꾸고, 배경 문장을 끝에 붙인다
 kf = p.keyframe_text({"background": "a sunny prehistoric valley.",
                       "keyframe_prompt": "The puff sits against a plain white background, smiling, with no environment."})
-assert kf == ("The puff sits against a sunny prehistoric valley background, smiling. "
-              "The background is a sunny prehistoric valley, filling the whole frame. " + p.NO_TEXT), kf
+assert kf == ("The puff sits against a softly lit prehistoric valley background, smiling. "  # 센 빛 표현(sunny)은 부드럽게
+              "The background is a softly lit prehistoric valley, filling the whole frame. " + p.SOFT_LIGHT + " " + p.NO_TEXT), kf
+# 조명: 센 빛 낱말만 부드러운 말로 (밝은 색·눈은 그대로), 키프레임 끝에 부드러운 간접광 문장 (눈부심)
+assert p.soft_light("Bright sunlight and sun rays through a sunny window, bright blue sky, bright eyes, direct light") == \
+    "Soft sunlight and soft light through a softly lit window, bright blue sky, bright eyes, soft light"
+assert "bright sunlight, sunny" in p.STORY_PROMPT and "soft diffused" in p.STORY_PROMPT and "soft diffused" in p.TALE_STORY_PROMPT
 # 따옴표 대사는 지운다 (키프레임 모델이 그 글자를 그림에 그린다). children's 같은 '는 그대로
 kf = p.keyframe_text({"background": "a meadow", "keyframe_prompt":
                       "The pup stands, shouting 'Eyes nose mouth' with excitement, smiling and saying \"Hi!\". children's style."})
@@ -70,7 +74,8 @@ assert p.keyframe_text({"keyframe_prompt": "x"}) == "x"  # 예전 기획(배경 
 assert p.layout(["the chick", "the rabbit", "the bear"], [1, 3]) == "From left to right: the chick, the bear."
 assert p.layout(["the chick"], [1]) == ""
 kf = p.keyframe_text({"background": "a farm", "keyframe_prompt": "They wave.", "layout": "From left to right: a, b."})
-assert kf == "They wave. From left to right: a, b. The background is a farm, filling the whole frame. " + p.NO_TEXT, kf
+assert kf == ("They wave. From left to right: a, b. The background is a farm, filling the whole frame. " + p.SOFT_LIGHT + " "
+              + p.NO_TEXT), kf
 
 # 콘티 고치기: 첫 씬·장소 변경·등장 캐릭터 변경·SHOT_MAX 초과는 새 컷, 이상한 번호는 앞 씬 값, 빠진 씬이 있으면 None
 raw = {"characters": ["the chick"], "locations": ["a farm", "a pond"], "scenes": [
@@ -803,7 +808,7 @@ assert checks.content_box(im) == (20, 10, 51, 71) and checks.ref_crop(im).size =
 
 # 씬 그래프: 장소마다 장소·빛·색감을 받아 한 문장으로 고정한다. 예전 콘티(문장 하나)도 받는다. 장소가 비면 버린다
 assert p.location_text({"place": "a farm.", "lighting": "bright midday sunlight", "colors": "pastel greens"}) == \
-    "a farm, bright midday sunlight, pastel greens"
+    "a farm, soft midday sunlight, pastel greens"  # 센 빛 표현은 부드럽게 (soft_light)
 assert p.location_text(" a pond ") == "a pond" and p.location_text({"place": "", "lighting": "x"}) == ""
 story, _ = p.fix_story({"characters": ["the chick"], "locations": [{"place": "a farm", "lighting": "dusk", "colors": "warm"}, {}],
                         "scenes": [{"scene": 1, "location": 1, "characters": [1], "description": "a"}]}, 1, 1)
@@ -1078,6 +1083,7 @@ assert not (d / "preview.mp4").exists() and not (d / "final.mp4").exists()
 # 겹쳐 바뀜은 컷 순간 두 색이 반씩. 뒤 씬 글자는 겹치는 동안이 아니라 씬 처음(앞에 붙인 프레임 뒤)부터 나온다
 import subprocess  # noqa: E402
 
+p.GRADE_ON = False  # 단색 클립으로 전환 모양을 보는 시험이라 후보정(grade.py)은 끈다 (후보정은 test_quality.py)
 d = Path(tempfile.mkdtemp())
 xs = [{"id": i, "start": 2 * i, "end": 2 * i + 2, "shot": True, "overlay_text": "", "effect": "none", "transition": t}
       for i, t in enumerate(("cut", "push_left", "fade"))]
@@ -1106,6 +1112,7 @@ def yellow(f):  # 화면 위쪽 노란 글자 픽셀 수
 
 assert yellow(v[2 * p.FPS - 2]) == yellow(v[2 * p.FPS + 5]) == 0 and yellow(v[3 * p.FPS]) > 50
 assert not list((d / "fx/180p").glob("002_*"))  # 겹치는 전환만 있는 씬은 그래픽 영상을 만들지 않는다
+p.GRADE_ON = True
 
 # 3D 기준 그림 (프로젝트): 고르기 전에는 후보만 만들고 기획·키프레임으로 넘어가지 않는다. 고르면 원본은 2d/에 두고 키프레임부터 다시
 d = Path(tempfile.mkdtemp())
@@ -1375,8 +1382,9 @@ es = {"cast": [1, 2], "emotions": ["effort", "excited"], "keyframe_prompt": "The
       "layout": "From left to right: the pup, the poop.", "motion_prompt": "The pup pushes slowly.", "pace": "신남"}
 face = p.expression_text(es, names2)
 assert face.startswith("The pup has a look of straining effort") and "The poop has a big delighted smile" in face
-assert p.keyframe_text(es, names2) == f"They squat. {face} {es['layout']} The background is a bathroom, filling the whole frame. {p.NO_TEXT}"
-assert p.keyframe_text(es) == f"They squat. {es['layout']} The background is a bathroom, filling the whole frame. {p.NO_TEXT}"
+assert p.keyframe_text(es, names2) == (f"They squat. {face} {es['layout']} The background is a bathroom, filling the whole frame. "
+                                       f"{p.SOFT_LIGHT} {p.NO_TEXT}")
+assert p.keyframe_text(es) == f"They squat. {es['layout']} The background is a bathroom, filling the whole frame. {p.SOFT_LIGHT} {p.NO_TEXT}"
 assert face in p.anchor_text(es, names2) and "(only the pose and the facial expression change)." in p.anchor_text(es, names2)
 assert "facial expression" not in p.anchor_text({**es, "emotions": None}, names2)
 assert p.expression_text({**es, "camera": "extreme close-up, eye level"}, names2) == ""
