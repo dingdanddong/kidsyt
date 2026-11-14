@@ -468,70 +468,6 @@ qa = p._load(d / "scenes/000/kf_qa.json")
 assert qa["selected"] == "kf0_1.png" and list(qa["vlm"]) == ["kf0_1.png"]
 p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
 
-# Qwen 키프레임: 참조 이미지는 글 인코딩 노드(긍정·부정)의 image1~3 칸에. 3장 넘게는 못 넣는다
-wf = wf_of("keyframe_qwen.json")
-assert links_ok(wf) and p._qwen(wf) and not p._qwen(wf_of("keyframe.json"))
-wf = p._add_refs(wf, 3)
-encs = [v["inputs"] for v in wf.values() if v["class_type"] == "TextEncodeQwenImageEditPlus"]
-assert len(encs) == 2 and links_ok(wf)
-assert [[wf[e[f"image{j}"][0]]["inputs"]["image"] for j in (1, 2, 3)] for e in encs] == [["{{IMAGE}}", "{{IMAGE2}}", "{{IMAGE3}}"]] * 2
-wf = p._add_refs(wf_of("keyframe_qwen.json"), 0)
-assert links_ok(wf) and not any(v["class_type"] == "LoadImage" for v in wf.values())
-try:
-    p._add_refs(wf_of("keyframe_qwen.json"), 4)
-    raise AssertionError("4장은 거부해야 한다")
-except ValueError:
-    pass
-# Qwen 영역 분할: 영역마다 긍정·부정 글 인코딩(같은 참조·마스크), 참조 방식 노드, 영역 조건. 샘플러의 긍정·부정은 영역을 합친 것
-wf = p._regional(wf_of("keyframe_qwen.json"), [
-    {"text": "bg", "images": ["bg.png"], "mask": None, "strength": 0.3, "lora": None},
-    {"text": "the pup", "images": ["pup.png"], "mask": "m1.png", "strength": 1.0, "lora": None},
-    {"text": "the chick", "images": ["chick.png"], "mask": "m2.png", "strength": 1.0, "lora": None}])
-assert links_ok(wf) and "{{IMAGE}}" not in json.dumps(wf) and "{{PROMPT}}" not in json.dumps(wf)
-kinds = [v["class_type"] for v in wf.values()]
-assert kinds.count("LoadImage") == 3 and kinds.count("LoadImageMask") == 2 and kinds.count("TextEncodeQwenImageEditPlus") == 6
-assert kinds.count("FluxKontextMultiReferenceLatentMethod") == 6 and kinds.count("ConditioningSetProperties") == 6
-encs = [v["inputs"] for v in wf.values() if v["class_type"] == "TextEncodeQwenImageEditPlus"]
-assert sorted((e["prompt"], wf[e["image1"][0]]["inputs"]["image"]) for e in encs) == [
-    ("", "bg.png"), ("", "chick.png"), ("", "pup.png"), ("bg", "bg.png"), ("the chick", "chick.png"), ("the pup", "pup.png")]
-ks = next(v["inputs"] for v in wf.values() if v["class_type"] == "KSampler")
-assert wf[ks["positive"][0]]["class_type"] == wf[ks["negative"][0]]["class_type"] == "ConditioningCombine"
-
-# 키프레임 모델 설정: 기본 klein, 프로젝트마다 바꾼다. 둘 다면 같은 컷에 두 모델 후보 (Qwen은 LoRA 없이 참조만), 모델이 바뀔 때 내린다
-d = Path(tempfile.mkdtemp())
-(d / "characters").mkdir()
-for k in (1, 2):
-    Image.new("RGB", (8, 8), "white").save(d / f"characters/{k}.png")
-    (d / f"characters/{k}.txt").write_text(f"캐릭터 {k}")
-assert p.kf_models(d) == ["klein"]
-p.set_kf_models(d, ["klein", "qwen", "nope"])
-assert p.kf_models(d) == ["klein", "qwen"]
-p._save(d / "manifest.json", {"story": {"characters": ["the pup", "the chick"]}, "scenes": [
-    {"id": 0, "shot": True, "cast": [1], "keyframe_prompt": "It runs.", "background": "a park"},
-    {"id": 1, "shot": True, "cast": [1, 2], "keyframe_prompt": "They play.", "background": "a farm",
-     "keyframe_cast": ["The pup jumps.", "The chick flaps."]}]})
-made, real = [], (p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload)
-p.comfy = lambda workflow, images, out, loras=(), **kw: (
-    made.append((out.parent.name, workflow, len(images), list(loras), kw.get("regions"))), Image.new("RGB", (8, 8)).save(out))
-p.comfy_free = lambda: made.append("free")
-p.unload = lambda m: None
-p._sub = lambda stage, proj: [p._save(f / "kf_scores.json", {c.name: 0.7 for c in f.glob("kf*_*.png")})
-                              for f in proj.glob("scenes/*")]
-p.char_lora = lambda proj, k: ("pup.safetensors", "kdspup") if k == 1 else None
-p.vlm_keyframe = lambda proj, s, c: {"ok": c.name == "kf0_3.png" or s["id"] == 1, "reason": "-"}
-p.keyframes(d)
-s0 = [m if m == "free" else m[1:4] for m in made[:made.index("free", 4) + 1]]
-assert s0 == [("keyframe.json", 1, [("pup.safetensors", 0.6)]), ("keyframe.json", 0, [("pup.safetensors", 0.8)]),
-              ("keyframe.json", 1, []), "free", ("keyframe_qwen.json", 1, []), ("keyframe_qwen.json", 1, []),
-              ("keyframe_qwen.json", 1, []), "free"], s0
-qa = p._load(d / "scenes/000/kf_qa.json")
-assert qa["selected"] == "kf0_3.png" and qa["variants"]["kf0_3.png"] == "Qwen · 참조만"
-assert qa["variants"]["kf0_0.png"] == "klein · LoRA 0.6 + 참조"
-# 첫 컷에서 Qwen이 뽑혔으니 다음 컷은 Qwen만. 둘이 나오는 컷도 영역 분할, LoRA 없이 캐릭터마다 참조 한 장 (+ 같은 장소의 앞 컷 키프레임은 배경 조건에)
-q1 = [m for m in made if m != "free" and m[0] == "001"]
-assert {m[1] for m in q1} == {"keyframe_qwen.json"} and len(q1) == 3 and all([(len(r["images"]), r["lora"]) for r in m[4]] == [(1, None), (1, None), (1, None)] for m in q1)
-p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
-
 # 클립: 뼈대 영상이 있으면 Animate 2, 없으면 참조 패널(노드가 있을 때), 아니면 기본. 모두 마지막 프레임 PNG를 함께 받는다
 d = Path(tempfile.mkdtemp())
 (d / "characters").mkdir()
@@ -1132,11 +1068,11 @@ p.plan = lambda proj: (_ for _ in ()).throw(AssertionError("기준 그림 전에
 real_music, p.needs_music = p.needs_music, lambda m: False  # 노래 분석(librosa)은 아래 따로 시험한다
 p.run(d)
 p.needs_music = real_music
-assert [n for _, n in made] == [f"{k}_{i}_{m}.png" for k in (1, 2) for i, m in enumerate(["klein", "klein", "qwen", "qwen"])]
+assert made == [("keyframe.json", f"{k}_{i}.png") for k in (1, 2) for i in range(4)]
 assert not p.bases_ready(d) and len(p.base_candidates(d, 1)) == 4
 p.scene_dir(d, 0).mkdir(parents=True)
 (d / "final.mp4").write_text("x")
-p.pick_base(d, 1, "1_2_qwen.png")
+p.pick_base(d, 1, "1_2.png")
 assert p.char_3d(d, 1) and Image.open(d / "characters/1.png").getpixel((0, 0)) == (0, 0, 255)
 assert Image.open(p.char_2d(d, 1)).getpixel((0, 0)) == (255, 0, 0)  # 원본은 2d/에
 assert not (d / "scenes").exists() and not (d / "final.mp4").exists() and list(d.glob("final_이전_*.mp4"))

@@ -440,16 +440,6 @@ def status():
         st.rerun()  # 실행이 시작·종료됐거나 만드는 씬이 바뀌면 화면 전체(버튼·씬 카드)를 다시 그린다
 
 
-KF_CHOICES = {"klein": ["klein"], "Qwen": ["qwen"], "둘 다 (비교)": ["klein", "qwen"]}
-cur_models = p.kf_models(proj)
-kf_choice = st.radio(
-    "키프레임 모델", list(KF_CHOICES), horizontal=True, disabled=running or editing, key=f"kf_model_{project}",
-    index=next((i for i, v in enumerate(KF_CHOICES.values()) if v == cur_models), 0),
-    help="klein: 빠름(장당 약 12초), 학습한 캐릭터 LoRA를 씀. Qwen(Qwen-Image-Edit-2511): 참조 사진으로 캐릭터를 더 잘 지키지만 "
-         "LoRA를 못 쓰고 느림. 둘 다: 첫 컷에 두 모델 후보를 함께 만들어 검수가 고르고, 나머지 컷은 뽑힌 모델로 만든다. "
-         "바꾸면 키프레임이 없는 컷부터 적용된다.")
-if KF_CHOICES[kf_choice] != cur_models:
-    p.set_kf_models(proj, KF_CHOICES[kf_choice])
 cut, mid, right, more = st.columns(4)
 with more.popover("다시 기획", disabled=running or editing or not m_has_plan(proj), width="stretch"):
     st.write("**표정·행동 다시 기획 (콘티부터)**: 씬마다 가사가 말하는 행동 하나와 표정(기쁨·놀람·힘주기·뿌듯함 등)을 콘티에서 다시 "
@@ -516,7 +506,7 @@ if proj_chars:
                               disabled=dis, help="후보를 지웁니다. 다음 실행에서 새로 만듭니다")
                 else:
                     st.image(str(img), width=200, caption="원본")
-                    st.caption(f"**전체 실행**을 누르면 3D 후보 {p.BASE_CANDS}장(klein·Qwen)을 만들고 멈춥니다. 여기서 고른 뒤 다시 실행하세요.")
+                    st.caption(f"**전체 실행**을 누르면 3D 후보 {p.BASE_CANDS}장을 만들고 멈춥니다. 여기서 고른 뒤 다시 실행하세요.")
                 st.button("원본 그대로 쓰기 (이미 3D 그림일 때)", key=f"keepbase_{project}_{k}", on_click=p.pick_base,
                           args=(proj, k), disabled=dis)
                 characters_page.base_upload(f"upbase_{project}_{k}", partial(p.pick_base, proj, k, None), dis)

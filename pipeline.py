@@ -55,12 +55,6 @@ KF_ROUNDS = 2
 # 위 조합은 첫 컷에서만 비교한다. 컷마다 다른 모델·조합이 뽑히면 같은 장소인데 색감·선이 달라지고 소품(들고 있는 별)이 생겼다 사라졌다
 # 했다. 그래서 나머지 컷은 첫 컷에서 고른 조합과 시드에서 이어 간다 (kf_lock). 후보끼리는 시드를 1씩 달리한다 (모두 같으면 똑같은 그림이 된다)
 KF_SIM_MIN = 0.45  # 키프레임과 등장 캐릭터 원본의 DINOv2 유사도 기준 (클립 검수 DINO_MIN과 같은 값)
-# 키프레임 모델: klein(FLUX.2 klein 4B: 빠름, 캐릭터 LoRA 가능) / qwen(Qwen-Image-Edit-2511 20B: 참조 사진 유지가 강함, LoRA 없음,
-# 느림). 프로젝트마다 화면에서 고른다(settings.json). 둘 다 고르면 첫 컷에 두 모델 후보를 함께 만들어 검수가 고른다 (비교용)
-KF_WORKFLOWS = {"klein": "keyframe.json", "qwen": "keyframe_qwen.json"}
-KF_MODEL_NAMES = {"klein": "klein", "qwen": "Qwen"}
-KF_VARIANTS_QWEN = [(None, True)] * 3  # Qwen은 klein으로 학습한 LoRA를 못 쓴다: 참조 사진만, 시드만 다르게
-QWEN_REFS = 3  # Qwen 편집 모델이 한 번에 받는 참조 이미지 수 (TextEncodeQwenImageEditPlus의 image1~3)
 COMFY = "http://127.0.0.1:8188"
 COMFY_TIMEOUT_SEC = 3600  # 작업 하나가 이보다 오래 걸리면 멈춘 것으로 본다
 # ComfyUI에 묻는 요청 하나의 응답 제한. httpx 기본 5초는 메모리가 모자라 ComfyUI가 잠깐 늦게 답할 때 실행 전체를 멈췄다 (응가송 13번 씬)
@@ -2091,35 +2085,10 @@ def _clone(src, dst, nodes, ids, load, image):
     return new
 
 
-def _qwen(wf):
-    return any(v["class_type"] == "TextEncodeQwenImageEditPlus" for v in wf.values())
-
-
-def _qwen_refs(wf, n):
-    """Qwen 편집 모델: 참조 이미지를 글 인코딩 노드(긍정·부정 모두)의 image1~3 칸에 넣는다 ({{IMAGE}}, {{IMAGE2}}, {{IMAGE3}})."""
-    if n > QWEN_REFS:
-        raise ValueError(f"Qwen 편집 모델은 참조 이미지를 {QWEN_REFS}장까지 받습니다 ({n}장)")
-    load = next(k for k, v in wf.items() if v["inputs"].get("image") == "{{IMAGE}}")
-    encs = [k for k, v in wf.items() if v["class_type"] == "TextEncodeQwenImageEditPlus"]
-    ids, loads = _new_ids(wf), [load]
-    for i in range(2, n + 1):
-        loads.append(next(ids))
-        wf[loads[-1]] = {"class_type": "LoadImage", "inputs": {"image": f"{{{{IMAGE{i}}}}}"}}
-    for e in encs:
-        for slot in (1, 2, 3):
-            wf[e]["inputs"].pop(f"image{slot}", None)
-        wf[e]["inputs"].update({f"image{j}": [k, 0] for j, k in enumerate(loads[:n], 1)})
-    if n == 0:
-        del wf[load]
-    return wf
-
-
 def _add_refs(wf, n):
     """참조 이미지를 n장 받게 워크플로를 늘린다 (FLUX.2 다중 참조: ReferenceLatent를 이미지마다 하나씩 이어 붙인다).
     {{IMAGE}}를 읽는 노드부터 ReferenceLatent 앞까지(불러오기·크기 조정·인코딩)를 이미지마다 복제해 {{IMAGE2}}, {{IMAGE3}}…을
-    읽게 하고, 기존 ReferenceLatent 뒤마다 새 ReferenceLatent를 끼운다. Qwen 편집 워크플로면 _qwen_refs."""
-    if _qwen(wf):
-        return _qwen_refs(wf, n)
+    읽게 하고, 기존 ReferenceLatent 뒤마다 새 ReferenceLatent를 끼운다."""
     load, branch, refs = _ref_branch(wf)
     if n == 0:  # 참조 없이: ReferenceLatent를 쓰던 노드가 그 앞 conditioning을 쓰게 하고, 불러오기~인코딩·ReferenceLatent를 뺀다
         for r in refs:
@@ -2151,10 +2120,7 @@ def _regional(wf, regions):
     - 띠는 'mask bounds'라 그 띠만 잘라 계산한다. 그 띠 크기의 그림에 그 캐릭터 하나만 그리고, 결과를 마스크대로 섞는다.
       띠를 계산할 때는 그 캐릭터의 프롬프트·참조 이미지만 보이므로 다른 캐릭터와 섞일 수 없다.
     - LoRA는 Hook으로 걸어서 그 띠를 계산할 때만 적용된다. 그래서 캐릭터마다 자기 LoRA를 같이 쓸 수 있다.
-    {{IMAGE}} 쪽 불러오기~인코딩 노드는 참조 이미지마다 복제한다. 부정 조건은 cfg 1이라 계산하지 않는다 (0으로 둔다).
-    Qwen 편집 워크플로면 _regional_qwen."""
-    if _qwen(wf):
-        return _regional_qwen(wf, regions)
+    {{IMAGE}} 쪽 불러오기~인코딩 노드는 참조 이미지마다 복제한다. 부정 조건은 cfg 1이라 계산하지 않는다 (0으로 둔다)."""
     load, branch, refs = _ref_branch(wf)
     latent_out = wf[refs[0]]["inputs"]["latent"]  # [인코딩 노드, 출력 번호]
     tmpl = {k: wf[k] for k in branch}
@@ -2190,45 +2156,6 @@ def _regional(wf, regions):
                                                      conditioning_2=[cond, 0])
     wf[guider]["inputs"]["positive"] = [combined, 0]
     wf[guider]["inputs"]["negative"] = [zero, 0]
-    return wf
-
-
-def _regional_qwen(wf, regions):
-    """_regional의 Qwen 편집판. 영역마다 글 인코딩(그 영역의 참조 이미지를 image1~ 칸에) → 참조 방식 → 영역 조건을 만든다.
-    Qwen은 cfg 4라 부정 조건도 계산하므로, 부정 조건도 영역마다 같은 참조 이미지·마스크로 만든다 (부정 글은 워크플로 그대로)."""
-    load = next(k for k, v in wf.items() if v["inputs"].get("image") == "{{IMAGE}}")
-    sampler = next(k for k, v in wf.items() if {"positive", "negative"} <= set(v["inputs"]))
-    pos_m, neg_m = wf[sampler]["inputs"]["positive"][0], wf[sampler]["inputs"]["negative"][0]
-    pos_e, neg_e = wf[pos_m]["inputs"]["conditioning"][0], wf[neg_m]["inputs"]["conditioning"][0]
-    clip, vae, method = wf[pos_e]["inputs"]["clip"], wf[pos_e]["inputs"]["vae"], wf[pos_m]["inputs"]["reference_latents_method"]
-    neg_text = wf[neg_e]["inputs"]["prompt"]
-    for k in (load, pos_m, neg_m, pos_e, neg_e):
-        del wf[k]
-    ids = _new_ids(wf)
-
-    def add(cls, **inputs):
-        k = next(ids)
-        wf[k] = {"class_type": cls, "inputs": inputs}
-        return k
-
-    out = {"positive": None, "negative": None}
-    for r in regions:
-        imgs = {f"image{j}": [add("LoadImage", image=name), 0] for j, name in enumerate(r["images"], 1)}
-        mask = [add("LoadImageMask", image=r["mask"], channel="red"), 0] if r["mask"] else None
-        hooks = [add("CreateHookLoraModelOnly", lora_name=r["lora"][0], strength_model=r["lora"][1]), 0] if r.get("lora") else None
-        for side, text in (("positive", r["text"]), ("negative", neg_text)):
-            enc = add("TextEncodeQwenImageEditPlus", clip=clip, prompt=text, vae=vae, **imgs)
-            cond = add("FluxKontextMultiReferenceLatentMethod", conditioning=[enc, 0], reference_latents_method=method)
-            props = {"cond_NEW": [cond, 0], "strength": r["strength"], "set_cond_area": "mask bounds" if mask else "default"}
-            if mask:
-                props["mask"] = mask
-            if hooks:
-                props["hooks"] = hooks
-            cond = add("ConditioningSetProperties", **props)
-            out[side] = cond if out[side] is None else add("ConditioningCombine", conditioning_1=[out[side], 0],
-                                                           conditioning_2=[cond, 0])
-    wf[sampler]["inputs"]["positive"] = [out["positive"], 0]
-    wf[sampler]["inputs"]["negative"] = [out["negative"], 0]
     return wf
 
 
@@ -2417,9 +2344,9 @@ def soft_light(text):
 # ── 5-0. 캐릭터 3D 기준 그림 ─────────────────────────────────────
 # 2D 원본을 컷마다 따로 3D로 옮기면 털·재질·입체감이 컷마다 달라진다. 그래서 캐릭터마다 3D 기준 그림(정면 전신) 하나를
 # 사람이 후보 중에서 골라 두고, 키프레임 참조·참조 패널·검수·학습 이미지가 모두 그 그림을 쓴다.
-# 프로젝트: characters/<k>.png가 기준 그림, 원본 2D는 characters/2d/<k>.png, 후보는 characters/base/<k>_<n>_<모델>.png.
+# 프로젝트: characters/<k>.png가 기준 그림, 원본 2D는 characters/2d/<k>.png, 후보는 characters/base/<k>_<n>.png.
 # 저장소 캐릭터는 저장소에서 고른 기준 그림(library/<이름>/base.png)을 그대로 가져온다.
-BASE_CANDS = 4  # 후보 수: 반은 klein, 반은 Qwen-Image-Edit (Qwen이 없으면 모두 klein)
+BASE_CANDS = 4  # 후보 수 (시드만 다르게)
 BASE_W, BASE_H = 1024, 1024
 BASE_PROMPT = ("Turn the character in the reference image into a 3D animated movie character. Keep its design exactly the same: "
                "body shape, proportions (head, body and leg size), colors, patterns and every item it wears. Do not add anything "
@@ -2429,21 +2356,12 @@ BASE_PROMPT = ("Turn the character in the reference image into a 3D animated mov
 
 
 def make_bases(src, out_dir, prefix, n=BASE_CANDS):
-    """2D 그림 한 장 → 3D 기준 그림 후보 n장 (<prefix>_<번호>_<모델>.png). 반은 klein, 반은 Qwen (어느 쪽이 잘 옮기는지
-    모델마다 다르다). 이미 있는 후보는 건너뛴다."""
+    """2D 그림 한 장 → 3D 기준 그림 후보 n장 (<prefix>_<번호>.png). 이미 있는 후보는 건너뛴다."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    qwen = (WORKFLOWS / KF_WORKFLOWS["qwen"]).exists() and comfy_has("TextEncodeQwenImageEditPlus")
-    models = ["klein"] * (n // 2) + ["qwen" if qwen else "klein"] * (n - n // 2)
-    ref, loaded, out = _on_white(src), None, []
-    for i, model in enumerate(models):
-        f = out_dir / f"{prefix}_{i}_{model}.png"
-        if not f.exists():
-            if loaded and loaded != model:
-                comfy_free()  # 두 이미지 모델을 한꺼번에 올리지 않는다
-            loaded = model
-            comfy(KF_WORKFLOWS[model], ref, f, prompt=BASE_PROMPT, seed=random.randrange(2**31), width=BASE_W, height=BASE_H)
-        out.append(f)
-    return out
+    ref = _on_white(src)
+    for i in range(n):
+        if not (f := out_dir / f"{prefix}_{i}.png").exists():
+            comfy("keyframe.json", ref, f, prompt=BASE_PROMPT, seed=random.randrange(2**31), width=BASE_W, height=BASE_H)
 
 
 def char_2d(proj, k):
@@ -2709,39 +2627,28 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
     # 영역 분할이 아니면 LoRA는 한 캐릭터만 (여러 개를 한 번에 걸면 섞인다). 영역 분할은 띠마다 자기 LoRA를 건다
     lk = None if split else next((k for k in who if loras[k]), None)
     lora = loras[lk] if lk else None
-    models = kf_models(proj)
     has_lora = lora or (split and any(loras.values()))
-    if lock and lock[0] in models:  # 이 컷에 학습한 캐릭터가 없으면 같은 모델의 참조만
-        plan, base = [(lock[0], lock[1] if has_lora else None, lock[2])] * len(KF_VARIANTS), lock[3]
+    # lock 첫 칸은 모델 이름. 예전에 Qwen으로 고른 첫 컷의 조합은 이어 가지 않는다
+    if lock and lock[0] == "klein":  # 이 컷에 학습한 캐릭터가 없으면 참조만
+        plan, base = [(lock[1] if has_lora else None, lock[2])] * len(KF_VARIANTS), lock[3]
     else:
-        # 후보 목록: 모델마다 그 모델의 조합 (Qwen은 klein LoRA를 못 써서 참조만). 두 모델이면 같은 컷에 두 모델 후보가 함께 나온다
-        plan = [(model, strength, lora_ref) for model in models for strength, lora_ref in
-                (KF_VARIANTS_QWEN if model == "qwen" else KF_VARIANTS_LORA if has_lora else KF_VARIANTS)]
+        plan = KF_VARIANTS_LORA if has_lora else KF_VARIANTS
         base = qa.setdefault("seed", random.randrange(2**31))
     picked = None
     while True:
         r = qa["round"]
         working(proj, s["id"], f"키프레임 후보 만드는 중 ({r + 1}차)")
-        loaded = None
-        for i, (model, strength, lora_ref) in enumerate(plan):
+        for i, (strength, lora_ref) in enumerate(plan):
             c, seed = d / f"kf{r}_{i}.png", base + r * len(plan) + i
-            qa["variants"][c.name] = ((f"{KF_MODEL_NAMES[model]} · " if models != ["klein"] else "")
-                                      + kf_variant_label(strength, lora_ref) + (" · 영역 분할" if split else ""))
-            qa.setdefault("models", {})[c.name] = model
-            qa.setdefault("recipes", {})[c.name] = [model, strength, lora_ref, seed]
+            qa["variants"][c.name] = kf_variant_label(strength, lora_ref) + (" · 영역 분할" if split else "")
+            qa.setdefault("recipes", {})[c.name] = ["klein", strength, lora_ref, seed]
             if c.exists():
                 continue
-            if loaded and loaded != model:
-                comfy_free()  # 두 이미지 모델을 한꺼번에 올리지 않는다 (36GB)
-            loaded = model
             if split:
-                _keyframe_regions(proj, s, chars, names, bg, loras if model == "klein" else {}, strength, lora_ref, c, model,
-                                  seed)
+                _keyframe_regions(proj, s, chars, names, bg, loras, strength, lora_ref, c, seed)
                 continue
             refs = [_on_white(chars[k - 1][0]) for k in who if lora_ref or k != lk or strength is None]
             base_img = [Image.open(prev).convert("RGB")] if prev else []  # 이어지는 씬: 앞 씬 키프레임이 첫 참조
-            if model == "qwen" and len(base_img) + len(refs) + bool(bg) > QWEN_REFS:  # Qwen은 3장까지: 넘치면 캐릭터를 한 장에
-                refs = [ref_image(proj, who)]
             refs = base_img + refs
             prompt = ((memo_text(s) if s.get("memo") else anchor_text(s, names) if prev else keyframe_text(s, names))
                       + size_text(s, chars, names))
@@ -2754,7 +2661,7 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
             elif bg:  # LoRA 캐릭터 혼자, 참조 없는 후보: 참조는 배경 한 장뿐
                 refs.append(Image.open(bg).convert("RGB"))
                 prompt += " Use the reference image only for the place, background and art style."
-            comfy(KF_WORKFLOWS[model], refs, c, loras=[(lora[0], strength)] if strength is not None else [], prompt=prompt,
+            comfy("keyframe.json", refs, c, loras=[(lora[0], strength)] if strength is not None else [], prompt=prompt,
                   seed=seed, width=W, height=H)
         _save(d / "kf_qa.json", qa)
         working(proj, s["id"], f"키프레임 검수 중 ({r + 1}차)")
@@ -2763,13 +2670,8 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
         scores = _load(d / "kf_scores.json")
         problems = {c: v.get("problems", []) for c, v in (_load(d / "kf_chars.json") or {}).items()}  # 캐릭터별 검수
         cands = sorted(d.glob(f"kf{r}_*.png"), key=lambda c: (-scores[c.name], c.name))  # 같은 점수면 후보 번호순
-        top, count = [], {}
-        for c in cands:  # 기준을 넘은 후보 중 모델마다 상위 VLM_TOP개 (두 모델을 비교할 때 한쪽이 VLM을 못 받는 일이 없게)
-            m = qa.get("models", {}).get(c.name, "klein")
-            # 부분 클로즈업은 캐릭터 전체 원본과의 유사도가 낮게 나오는 게 정상이라 기준 없이 줄 순서대로 VLM에 보낸다
-            if (detail(s) or scores[c.name] >= KF_SIM_MIN) and not problems.get(c.name) and count.get(m, 0) < VLM_TOP:
-                count[m] = count.get(m, 0) + 1
-                top.append(c)
+        # 기준을 넘은 후보 중 상위 VLM_TOP개. 부분 클로즈업은 캐릭터 전체 원본과의 유사도가 낮게 나오는 게 정상이라 기준 없이 줄 순서대로
+        top = [c for c in cands if (detail(s) or scores[c.name] >= KF_SIM_MIN) and not problems.get(c.name)][:VLM_TOP]
         with llm(vlm_model()):
             for c in top:
                 qa["vlm"][c.name] = vlm_keyframe(proj, s, c)
@@ -2792,7 +2694,7 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
           + (" ⚠ 검수 미달" if qa.get("fallback") else ""), flush=True)
 
 
-def _keyframe_regions(proj, s, chars, names, bg, loras, strength, lora_ref, out, model, seed):
+def _keyframe_regions(proj, s, chars, names, bg, loras, strength, lora_ref, out, seed):
     """영역 분할 키프레임 후보 하나 (_regional). 띠마다 그 캐릭터의 프롬프트, 참조 사진(LoRA 후보에서 lora_ref가 False면 뺌),
     LoRA(strength가 None이면 안 씀)만 넣는다. 배경 조건은 화면 전체에 약하게 깔고, 같은 장소의 앞 컷 키프레임은 배경 조건에만
     넣는다 (그 키프레임에 나온 캐릭터가 띠에 끼어들지 않게)."""
@@ -2809,7 +2711,7 @@ def _keyframe_regions(proj, s, chars, names, bg, loras, strength, lora_ref, out,
             images.append(_on_white(chars[k - 1][0]))
             region["images"] = [len(images) - 1]
         regions.append(region)
-    comfy(KF_WORKFLOWS[model], images, out, regions=regions, prompt=regions[0]["text"], seed=seed, width=W, height=H)
+    comfy("keyframe.json", images, out, regions=regions, prompt=regions[0]["text"], seed=seed, width=W, height=H)
 
 
 def char_refs(proj, who):
@@ -3937,13 +3839,8 @@ def retire_final(proj):
 
 
 def settings(proj):
-    """프로젝트 설정 (settings.json). 지금은 키프레임 모델만."""
+    """프로젝트 설정 (settings.json)."""
     return _load(proj / "settings.json") or {}
-
-
-def kf_models(proj):
-    """이 프로젝트의 키프레임 모델 목록 (KF_WORKFLOWS 이름). 기본은 klein."""
-    return [m for m in settings(proj).get("keyframe_models", ["klein"]) if m in KF_WORKFLOWS] or ["klein"]
 
 
 def set_setting(proj, key, value):
@@ -3951,11 +3848,6 @@ def set_setting(proj, key, value):
     _save(proj / "settings.json", {**settings(proj), key: value})
     if (proj / "manifest.json").exists():
         (proj / "manifest.json").touch()  # 미리보기·최종이 지금 설정을 담지 않은 것으로 보이게 (fresh)
-
-
-def set_kf_models(proj, models):
-    """키프레임 모델을 바꾼다. 이미 있는 키프레임은 그대로 두고, 새로 만드는 컷부터 쓴다 (모두 바꾸려면 reset_keyframes)."""
-    _save(proj / "settings.json", {**settings(proj), "keyframe_models": [m for m in models if m in KF_WORKFLOWS]})
 
 
 def scene_metrics(proj, s):

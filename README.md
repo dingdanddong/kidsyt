@@ -24,7 +24,7 @@
 
 ### GPU 메모리 한도 (선택, 큰 모델용)
 
-Mac은 GPU(Metal)가 쓸 수 있는 메모리 한도를 macOS가 정한다 (36GB Mac은 약 27GB). Qwen 편집(모델 14.7GB + 글 인코더 9GB),
+Mac은 GPU(Metal)가 쓸 수 있는 메모리 한도를 macOS가 정한다 (36GB Mac은 약 27GB).
 Wan Animate 2(13.5GB) 같은 큰 모델이 모자라 느려지거나 멈추면 한도를 올린다.
 
 ```sh
@@ -61,7 +61,6 @@ http://127.0.0.1:8188 에 항상 떠 있다. 모델은 작업할 때만 올라�
 | 워크플로 | 모델 (`~/kidsyt/ComfyUI/models/`) | 바탕 |
 | --- | --- | --- |
 | `workflows/keyframe.json` | FLUX.2 klein 4B bf16 `diffusion_models/flux-2-klein-4b.safetensors`, `text_encoders/qwen_3_4b.safetensors`, `vae/flux2-vae.safetensors` | ComfyUI 템플릿 "FLUX.2 Klein 4B Distilled 이미지 편집" (4스텝) |
-| `workflows/keyframe_qwen.json` | Qwen-Image-Edit-2511 Q5_K_M GGUF `unet/qwen-image-edit-2511-Q5_K_M.gguf`, 글 인코더 `text_encoders/Qwen2.5-VL-7B-Instruct-Q8_0.gguf` + 그림을 보는 부분 `text_encoders/Qwen2.5-VL-7B-Instruct-mmproj-BF16.gguf`, `vae/qwen_image_vae.safetensors` | ComfyUI 템플릿 "Qwen Image Edit 2511" (40스텝·cfg 4, 참조 방식 `index_timestep_zero`). 화면에서 키프레임 모델로 고를 때만 |
 | `workflows/i2v.json` | Wan 2.2 TI2V 5B Q8_0 GGUF `unet/Wan2.2-TI2V-5B-Q8_0.gguf` + FastWan LoRA `loras/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors`, `text_encoders/umt5-xxl-encoder-Q8_0.gguf`, `vae/wan2.2_vae.safetensors` | ComfyUI 템플릿 "Wan 2.2 5B TI2V"에 FastWan(Apache 2.0, 증류) LoRA를 얹고, 샘플러를 FastWan 학습 방식(lcm, 시그마 1.0·0.9397·0.8452, 3스텝)으로 |
 | `workflows/i2v_ref.json` | 위와 같음 | `i2v.json` + 참조 패널 (`REF_PANEL`, 기본) |
 | `workflows/animate.json` | Wan Animate 2 14B TURBO(증류) Q6_K GGUF `unet/Wan-Animate-2-14B-TURBO-Q6_K.gguf`, `clip_vision/clip_vision_h.safetensors`, `vae/Wan2_1_VAE_bf16.safetensors`, 텍스트 인코더는 위 umt5 | ComfyUI 템플릿 "Wan Animate 2 Distilled" (lcm 10스텝·cfg 1). 뼈대 영상을 올린 씬만 |
@@ -148,19 +147,17 @@ security add-generic-password -a kidsyt -s elevenlabs -w
 1. 왼쪽 맨 위 **프로젝트**에서 **＋ 새 프로젝트**를 고르고: 이름, 시나리오(어떤 내용의 영상인지: 줄거리·분위기·배경), 음원, 가사(한 줄에 한 소절),
    캐릭터. 캐릭터 칸의 드롭박스에서 **학습을 마친(✅) 저장소 캐릭터**를 고른다. 새 캐릭터는 **캐릭터** 화면에서 만들고 학습한 뒤 고른다.
    이 영상에서만 나오는 캐릭터는 드롭박스 맨 끝의 **＋ 사진으로 추가 (이 프로젝트만)**을 고르고 사진과 설명을 넣는다.
-   저장소에 넣지 않고 학습도 하지 않아서, LoRA 없이 참조 사진만으로 그린다 (Qwen 키프레임이면 학습한 캐릭터와 차이가 작다).
+   저장소에 넣지 않고 학습도 하지 않아서, LoRA 없이 참조 사진만으로 그린다.
    나중에 여러 영상에 쓰고 싶으면 프로젝트 화면의 그 캐릭터 칸에서 **캐릭터 저장소에 등록**한 뒤 캐릭터 화면에서 학습한다.
    캐릭터가 여럿이면 **＋ 캐릭터 추가**로 칸을 늘린다 (고르지 않은 칸은 무시, 같은 캐릭터를 두 칸에 고를 수 없다).
    시나리오와 캐릭터 설명은 기획 LLM이 읽는다.
 2. **캐릭터 3D 기준 그림**: 영상은 모두 3D다. 캐릭터 원본(2D여도 된다)을 컷마다 따로 3D로 옮기면 털·재질이 컷마다 달라지므로,
    캐릭터마다 3D 정면 그림 하나를 골라 모든 컷이 그 그림을 참조한다. 저장소에서 기준 그림을 고른 캐릭터는 그 그림을 그대로 쓴다.
-   아니면 **전체 실행**을 누르면 3D 후보 4장(klein 2 + Qwen 2)을 만들고 멈춘다. 화면 위쪽 **캐릭터 3D 기준 그림**에서
+   아니면 **전체 실행**을 누르면 3D 후보 4장을 만들고 멈춘다. 화면 위쪽 **캐릭터 3D 기준 그림**에서
    고르거나(**원본 그대로 쓰기**: 이미 3D 그림일 때, 직접 만든 3D 그림 올리기도 된다) 다시 실행한다. 바꾸면 키프레임부터 다시 만든다.
    원본은 `characters/2d/`에 남는다.
 3. **키프레임**: 실행하면 분리 → 정렬 → 씬 분할 → (3D 기준 그림) → 기획 → 컷마다 첫 장면 키프레임까지 이어서 하고 영상으로 넘어간다.
-   실행 버튼 위 **키프레임 모델**: klein(빠름, 학습한 LoRA 씀) / Qwen(Qwen-Image-Edit-2511: 참조 사진으로 캐릭터를 더 잘 지키지만
-   LoRA를 못 쓰고 느림) / 둘 다(비교: 같은 컷에 두 모델 후보 3장씩, VLM은 모델마다 상위 2장을 본다).
-   모델을 바꾸면 키프레임이 없는 컷부터 쓴다. 키프레임·프롬프트·화면 그래픽은 다 만든 뒤 편집기에서 고친다
+   키프레임·프롬프트·화면 그래픽은 다 만든 뒤 편집기에서 고친다
    (**메모**: 지금 장면 고치기·새 장면 그리기 → 재생성, **화면 그래픽** 탭).
 4. **컷별 영상 생성** (밤새): 씬당 후보 3개 생성 → 검수까지 하고 합성 전에 멈춘다. 씬 카드에서 영상을 보고
    마음에 안 드는 씬은 **영상 다시**를 누른다. 다 되면 **전체 실행**을 누르면 합성만 한다.
@@ -384,8 +381,6 @@ LLM(기획·검수)은 호출 구간이 어떻게 끝나든(정상·에러·**�
 - `LOCATION_REF`: 같은 장소의 앞 컷 키프레임을 배경 참조로 넣을지.
 - `ANCHORS`: 씬마다 키프레임 + 끝 프레임 고정(FLF)을 쓸지. 끄면 예전처럼 앞 씬 마지막 프레임에서 잇는다.
 - `REGIONS`, `KF_GLOBAL_W`, `KF_REGION_FEATHER`: 키프레임 영역 분할을 쓸지, 배경 조건 세기, 띠 경계 섞는 폭.
-- `KF_WORKFLOWS`, `KF_VARIANTS_QWEN`, `QWEN_REFS`: 키프레임 모델별 워크플로, Qwen 후보 조합, Qwen 참조 최대 장수(3).
-  Qwen은 참조를 3장까지 받아서, 영역 분할이 아닌 컷에서 캐릭터+배경 참조가 넘치면 캐릭터를 한 장에 나란히 붙인다.
 - `REF_PANEL`, `PANEL_W`: 영상 참조 패널을 쓸지, 패널 폭(32의 배수).
 - `CHAR_CHECK`, `SAM_MODEL`, `SAM_FRAMES`, `CUT_CHAR_SIM_MIN`, `CHAR_SIM_MIN`, `CHAR_LIMITS`: 캐릭터별 검수. 기준값은 임시.
 - `SUB_KARAOKE`: True면 예전 노래방 자막(부르는 글자가 노랗게 채워짐). 기본은 흰 글자 + 검은 테두리.
@@ -434,7 +429,7 @@ LLM(기획·검수)은 호출 구간이 어떻게 끝나든(정상·에러·**�
 '이 프로젝트 사진' 캐릭터가 된다 (LoRA 없이 참조 그림으로 그린다). 학습·생성 중이거나 이 캐릭터를 쓰는 프로젝트가 실행 중이면
 지우지 않는다. Kaggle에 올린 학습 데이터·노트북은 Kaggle에서 따로 지운다.
 
-0. **3D 기준 그림**: 원본으로 3D 정면 그림 후보 4장(klein 2 + Qwen 2)을 만들어 하나를 고른다 (직접 만든 3D 그림을 올려도 된다).
+0. **3D 기준 그림**: 원본으로 3D 정면 그림 후보 4장을 만들어 하나를 고른다 (직접 만든 3D 그림을 올려도 된다).
    학습 이미지와, 이 캐릭터를 고르는 프로젝트의 캐릭터 그림이 모두 이 그림을 쓴다. 바꾸면 학습 이미지를 지운다 (다시 만들고 다시 학습).
    예전 2D 학습 이미지로 학습한 LoRA는 3D 영상에 걸지 않는다 (캐릭터 이름 옆 `(2D 학습)`). 기준 그림 → 학습 이미지 → 다시 학습.
 1. **학습 이미지 생성**: 3D 기준 그림 한 장으로 `training/prompts.json`의 14장(앞·옆 2·뒤, 얼굴 클로즈업, 표정 4, 동작 5)을 klein으로 만든다.

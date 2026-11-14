@@ -41,13 +41,7 @@ vae/wan2.2_vae.safetensors $HF/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main
 unet/Wan-Animate-2-14B-TURBO-Q6_K.gguf $HF/realrebelai/Wan-Animate-2_GGUFs/resolve/main/Distilled/Wan-Animate-2-14B-TURBO-Q6_K.gguf
 clip_vision/clip_vision_h.safetensors $HF/Comfy-Org/Wan-Animate-2/resolve/main/clip_vision/clip_vision_h.safetensors
 vae/Wan2_1_VAE_bf16.safetensors $HF/Comfy-Org/Wan-Animate-2/resolve/main/vae/Wan2_1_VAE_bf16.safetensors
-unet/qwen-image-edit-2511-Q5_K_M.gguf $HF/unsloth/Qwen-Image-Edit-2511-GGUF/resolve/main/qwen-image-edit-2511-Q5_K_M.gguf
-text_encoders/Qwen2.5-VL-7B-Instruct-Q8_0.gguf $HF/unsloth/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct-Q8_0.gguf
-text_encoders/Qwen2.5-VL-7B-Instruct-mmproj-BF16.gguf $HF/unsloth/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/mmproj-BF16.gguf
-vae/qwen_image_vae.safetensors $HF/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors
 EOF
-# Qwen 편집의 글 인코더(GGUF)는 그림을 보는 부분(mmproj)이 따로다. ComfyUI-GGUF는 글 인코더 이름(양자화 표시 뺀 것)이 든
-# mmproj 파일을 같은 폴더에서 찾으므로 Qwen2.5-VL-7B-Instruct-mmproj-…로 받는다. 못 찾으면 오류 없이 참조 사진을 못 본다
 
 if ! ollama list >/dev/null 2>&1; then
   echo "Ollama에 연결할 수 없습니다. Ollama 앱을 설치(https://ollama.com/download)하고 실행한 뒤 다시 실행하세요."

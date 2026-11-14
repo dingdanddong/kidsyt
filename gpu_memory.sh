@@ -1,5 +1,5 @@
 #!/bin/bash
-# Mac GPU(Metal)가 쓸 수 있는 메모리 한도(iogpu.wired_limit_mb)를 올린다. 큰 모델(Qwen 편집 20B, Wan Animate 14B)을 올릴 자리를 늘리려고.
+# Mac GPU(Metal)가 쓸 수 있는 메모리 한도(iogpu.wired_limit_mb)를 올린다. 큰 모델(Wan Animate 14B)을 올릴 자리를 늘리려고.
 # 한도를 안 정하면 macOS가 정한다 (전체 메모리의 약 2/3~3/4). sysctl 값은 재부팅하면 원래대로 돌아가서,
 # 부팅할 때마다 다시 거는 LaunchDaemon(/Library/LaunchDaemons/local.iogpu.plist)도 함께 깐다.
 #
