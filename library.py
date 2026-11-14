@@ -108,6 +108,36 @@ def set_desc(name, desc):
     p._save(char_dir(name) / "meta.json", m)
 
 
+def users(name):
+    """이 캐릭터를 쓰는 프로젝트 [(프로젝트 폴더, 캐릭터 번호)] (프로젝트의 characters/<번호>.name이 이 이름)."""
+    out = []
+    for proj in sorted(p.PROJECTS.iterdir()) if p.PROJECTS.exists() else []:
+        for f in sorted((proj / "characters").glob("*.name")) if (proj / "characters").is_dir() else []:
+            if f.stem.isdigit() and f.read_text().strip() == name:
+                out.append((proj, int(f.stem)))
+    return out
+
+
+def delete(name):
+    """저장소에서 캐릭터를 지운다: 폴더(원본·3D 기준 그림·학습 이미지·학습 기록)와 ComfyUI에 설치한 LoRA.
+    이 캐릭터를 쓰던 프로젝트는 그림·설명을 복사해 가지고 있어 그대로 두고 연결(.name)만 끊는다: 그 프로젝트에서는 학습 없는
+    '이 프로젝트 사진' 캐릭터가 된다 (LoRA 없이 참조 그림으로 그린다). Kaggle에 올린 데이터·노트북은 Kaggle에 남는다.
+    학습·생성 중이거나 이 캐릭터를 쓰는 프로젝트가 실행 중이면 지우지 않는다. → 못 지운 이유 또는 None"""
+    d = char_dir(name)
+    if not (d / "meta.json").exists():
+        return "없는 캐릭터입니다."
+    if p.running(d):
+        return "학습·생성 중에는 지울 수 없습니다. 끝나거나 중지한 뒤에 지우세요."
+    if busy := [proj.name for proj, _ in users(name) if p.running(proj)]:
+        return f"이 캐릭터를 쓰는 프로젝트가 실행 중입니다: {', '.join(busy)}. 끝나거나 중지한 뒤에 지우세요."
+    for f in {lora_file(name), (lora(name) or {}).get("file")} - {None, ""}:
+        (p.COMFY_LORAS / f).unlink(missing_ok=True)
+    for proj, k in users(name):
+        (proj / "characters" / f"{k}.name").unlink()
+    shutil.rmtree(d)
+    return None
+
+
 def copy_to_project(name, proj, k):
     """저장소 캐릭터를 프로젝트의 캐릭터 k로 넣는다 (그림·설명을 복사하고 저장소 이름으로 연결).
     3D 기준 그림을 골라 두었으면 그 그림이 프로젝트 캐릭터 그림이 되고 원본은 2d/에 둔다. 아니면 원본을 넣고,

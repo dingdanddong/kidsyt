@@ -501,4 +501,36 @@ while wf[k]["class_type"] == "LoraLoaderModelOnly":
     k = wf[k]["inputs"]["model"][0]
 assert chain == [("b.safetensors", 0.8), ("a.safetensors", 0.6)] and wf[k]["class_type"] == "UNETLoader"
 
+
+# 캐릭터 삭제: 폴더·설치한 LoRA를 지우고, 쓰던 프로젝트는 그림·설명을 두고 연결만 끊는다. 학습 중·쓰는 프로젝트 실행 중이면 안 지운다
+real_projects, real_running = p.PROJECTS, p.running
+p.PROJECTS = tmp / "projects"
+img = tmp / "del.png"
+Image.new("RGB", (64, 64), "red").save(img)
+lib.create("지울캐릭터", img, "빨간 공")
+lib.create("남길캐릭터", img, "파란 공")
+p._save(lib.char_dir("지울캐릭터") / "lora.json", {"state": "done", "file": lib.lora_file("지울캐릭터"), "trigger": "x", "style": "3d"})
+p.COMFY_LORAS.mkdir(parents=True, exist_ok=True)
+(p.COMFY_LORAS / lib.lora_file("지울캐릭터")).write_text("lora")
+(p.COMFY_LORAS / lib.lora_file("남길캐릭터")).write_text("lora")
+for proj_name, k in (("가", 2), ("나", 1)):
+    cd = p.PROJECTS / proj_name / "characters"
+    cd.mkdir(parents=True)
+    lib.copy_to_project("지울캐릭터", p.PROJECTS / proj_name, k)
+lib.copy_to_project("남길캐릭터", p.PROJECTS / "가", 1)
+assert [(x.name, k) for x, k in lib.users("지울캐릭터")] == [("가", 2), ("나", 1)]
+p.running = lambda d: d == lib.char_dir("지울캐릭터")
+assert "학습·생성 중" in lib.delete("지울캐릭터") and lib.char_dir("지울캐릭터").exists()
+p.running = lambda d: d == p.PROJECTS / "나"
+assert "나" in lib.delete("지울캐릭터") and lib.char_dir("지울캐릭터").exists()
+p.running = real_running
+deleted_lora = lib.lora_file("지울캐릭터")
+assert lib.delete("지울캐릭터") is None
+assert "지울캐릭터" not in lib.names() and not lib.char_dir("지울캐릭터").exists()
+assert not (p.COMFY_LORAS / deleted_lora).exists() and (p.COMFY_LORAS / lib.lora_file("남길캐릭터")).exists()  # 그 캐릭터 LoRA만
+cg = p.PROJECTS / "가" / "characters"
+assert not (cg / "2.name").exists() and (cg / "2.png").exists() and (cg / "2.txt").read_text() == "빨간 공"
+assert (cg / "1.name").read_text() == "남길캐릭터" and p.char_name(p.PROJECTS / "가", 2) is None
+assert not (p.PROJECTS / "나" / "characters" / "1.name").exists() and lib.delete("지울캐릭터") == "없는 캐릭터입니다."
+p.PROJECTS = real_projects
 print("ok")

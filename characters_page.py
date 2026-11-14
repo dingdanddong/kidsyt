@@ -105,6 +105,18 @@ def render():
             lib.set_desc(name, new)
             st.session_state.desc_v = dv + 1
             st.rerun()
+    with right.popover("캐릭터 삭제", disabled=running, help="학습·생성 중에는 지울 수 없습니다"):
+        st.write(f"**{name}**의 원본 그림·3D 기준 그림·학습 이미지·학습 결과(LoRA)를 모두 지웁니다. 되돌릴 수 없습니다.")
+        if used := lib.users(name):
+            st.write("이 캐릭터를 쓰는 프로젝트: " + ", ".join(f"**{proj.name}**(캐릭터 {k})" for proj, k in used)
+                     + ". 그 프로젝트에는 그림·설명이 복사돼 있어 그대로 남고, 학습 없는 '이 프로젝트 사진' 캐릭터가 됩니다 "
+                       "(LoRA 없이 참조 그림으로 그립니다).")
+        st.caption("Kaggle에 올린 학습 데이터·노트북은 Kaggle에서 따로 지웁니다.")
+        if st.button("캐릭터 삭제", type="primary", key=f"char_del_{name}", width="stretch"):
+            if err := lib.delete(name):
+                st.error(err)
+            else:
+                st.rerun()
     state = info.get("state")
     if state:
         run = info.get("run", 1)  # Kaggle 12시간 제한으로 이어서 학습한 횟수
