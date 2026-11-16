@@ -258,10 +258,18 @@ old, = d.glob("final_이전_*.mp4")
 assert not (d / "scenes").exists() and p._load(d / "manifest.json")["scenes"][0]["keyframe_prompt"] == "b"
 old.rename(d / "final.mp4")  # 아래 시험을 위해 되돌린다
 (d / "scenes/000").mkdir(parents=True)
+narr = ["song.wav", p.NARRATION_META, "narration_plan.json", f"{p.TTS_DIR}/a.mp3"]  # 동화 내레이션
+(d / p.TTS_DIR).mkdir()
+for f in narr:
+    (d / f).write_text("x")
 p.invalidate(d, {"plan"})
 assert p._load(d / "manifest.json") == {"scenes": [{"id": 0, "start": 0, "end": 4}]}  # 씬 시간만 남음
 assert not (d / "scenes").exists() and not (d / "final.mp4").exists() and len(list(d.glob("final_이전_*.mp4"))) == 1
 assert (d / "align.json").exists() and (d / "vocals.wav").exists()
+# 줄거리·캐릭터를 고쳐 기획·키프레임부터 다시 해도, 화풍을 바꿔도 내레이션은 그대로 (대본을 고칠 때만 다시 읽는다)
+p.set_style(d, "2d")
+assert all((d / f).read_text() == "x" for f in [*narr, "align.json"]) and (d / "lyrics.ass").exists()
+p._save(d / "settings.json", {})
 p.invalidate(d, {"lyrics"})
 assert not any((d / f).exists() for f in ("align.json", "lyrics.ass", "manifest.json")) and (d / "vocals.wav").exists()
 p.invalidate(d, {"song"})
@@ -1549,6 +1557,8 @@ calls.clear()
 (d / "align.json").unlink()
 p.narration(d)  # TTS로 만든 song.wav(표시 있음)는 녹음이 아니다: 다시 TTS, 저장한 문장을 써서 요청 없음
 assert calls == [] and (d / "align.json").exists()
+assert p._load(d / "narration_plan.json")["read"] == dict(zip(lines4, TONES4))  # 읽은 말투를 적어 둔다 (다시 읽을 때 그대로)
+assert all(x["planned"] for x in p._load(d / "align.json")["lines"])
 (d / "lyrics.txt").write_text("하나예요.\n두울이에요.\n셋이에요.\n넷이에요.\n")
 p.narrate(d)  # 2번 문장을 고침: 그 문장과 앞뒤(앞뒤 문장 글이 바뀜)만 새로, 4번은 그대로. 안 쓰는 예전 음성은 지운다
 assert [c[3]["text"] for c in calls] == ["[cheerfully] 하나예요.", "[excited] 두울이에요.", "[curious] 셋이에요."]
@@ -1561,6 +1571,8 @@ assert p.script_lines(d)[1] == ("놀라서", "두울이에요.") and p.script_li
 p.narrate(d)
 assert [c[3]["text"] for c in calls] == ["[surprised] 두울이에요.", "[happily] 넷이에요."], [c[3]["text"] for c in calls]
 assert [x["tone"] for x in p._load(d / "align.json")["lines"]] == ["밝게", "놀라서", "궁금하게", "happily"]
+assert [x["planned"] for x in p._load(d / "align.json")["lines"]] == [True, False, True, False]  # 대본에 적은 말투는 기획 말투가 아니다
+assert "두울이에요." not in p._load(d / "narration_plan.json")["read"] or p._load(d / "narration_plan.json")["read"]["두울이에요."] != "놀라서"
 # 사람이 녹음한 내레이션으로 바꾸면(invalidate song) TTS 표시를 지워 녹음을 정렬한다
 p.invalidate(d, {"song"})
 assert not (d / p.NARRATION_META).exists() and not (d / "align.json").exists()

@@ -493,7 +493,8 @@ NARRATION_PROMPT = """너는 유아(만 1~5세) 동화 구연가다. 아래 동�
 
 def narration_plan(proj, texts):
     """문장마다 말투와 배경음악 설명 {"tones", "music"} (기획 LLM, 기분 낱말이 있는 문장은 tone_hint가 먼저).
-    대본·줄거리가 같으면 narration_plan.json을 다시 쓴다.
+    대본·줄거리가 같으면 narration_plan.json을 다시 쓴다. 이미 읽은 문장(narration_plan.json "read")은 그때 말투를 그대로 쓴다:
+    대본의 다른 문장을 고치거나 줄거리를 바꿔 다시 기획해도, 고치지 않은 문장은 같은 말투라 저장한 음성을 그대로 쓴다 (다시 읽지 않는다).
     LLM이 답을 못 하면 모두 TONE_DEFAULT, 음악은 BGM_DEFAULT (실행은 멈추지 않는다)."""
     scenario = (proj / "scenario.txt").read_text().strip() if (proj / "scenario.txt").exists() else ""
     key = hashlib.sha1(json.dumps([texts, scenario, NARRATION_PROMPT, list(NARRATION_TONES), TONE_HINTS],
@@ -516,9 +517,18 @@ def narration_plan(proj, texts):
     except Exception as e:  # noqa: BLE001  Ollama가 꺼져 있어도 내레이션은 만든다
         print(f"내레이션 말투를 정하지 못해 모두 '{TONE_DEFAULT}'로 읽습니다: {e}", flush=True)
     plan = plan or {"tones": [TONE_DEFAULT] * len(texts), "music": BGM_DEFAULT}
-    plan["tones"] = [tone_hint(t) or tone for t, tone in zip(texts, plan["tones"])]
-    _save(proj / "narration_plan.json", {"key": key, **plan})
+    read = cached.get("read") or {}
+    plan["tones"] = [read.get(t) or tone_hint(t) or tone for t, tone in zip(texts, plan["tones"])]
+    _save(proj / "narration_plan.json", {"key": key, **plan, "read": read})
     return {"key": key, **plan}
+
+
+def remember_tones(proj, read):
+    """읽은 문장의 말투 {문장: 말투}(기획 LLM이 고른 것)를 narration_plan.json "read"에 더한다. 대본에 직접 적은 말투는 넣지 않는다
+    (표시를 지우면 LLM이 다시 고르게)."""
+    if read:
+        cur = _load(proj / "narration_plan.json") or {}
+        _save(proj / "narration_plan.json", {**cur, "read": {**cur.get("read", {}), **read}})
 
 
 def tts_engine(proj):
@@ -648,6 +658,7 @@ def narrate(proj):
     tagged = tts_engine(proj) != "say" and ELEVEN_MODEL in TAGGED_MODELS
     planned = narration_plan(proj, lines)["tones"] if tagged and any(tone is None for tone, _ in script) else [None] * len(lines)
     tones = [(tone or plan) if tagged else None for (tone, _), plan in zip(script, planned)]
+    remember_tones(proj, {text: t for (tone, text), t in zip(script, tones) if tone is None and t})
     used = set()
     for i, text in enumerate(lines):
         f, new = tts_line(proj, text, lines[i - 1] if i else "", lines[i + 1] if i + 1 < len(lines) else "", tone_tag(tones[i]))
@@ -667,7 +678,7 @@ def narrate(proj):
                 chars.append({"char": c})
         parts.append((t, y))
         out.append({"text": text, "start": round(t, 3), "end": round(t + dur, 3), "chars": chars}
-                   | ({"tone": tones[i]} if tones[i] else {}))
+                   | ({"tone": tones[i], "planned": script[i][0] is None} if tones[i] else {}))  # planned: 기획 LLM이 고른 말투
         t += dur + TALE_GAP
     total = t - TALE_GAP + TALE_TAIL
     audio = np.zeros(math.ceil(total * TALE_SR), dtype="float32")
@@ -4000,6 +4011,14 @@ def invalidate(proj, changed):
     voice_only = "voice" in changed and not changed & {"song", "lyrics"}  # 같은 대본을 다른 목소리로: 장면은 그대로, 시간만 맞춘다
     redo = (["vocals.wav", NARRATION_META] if "song" in changed else []) + (
         ["align.json", "lyrics.ass"] + ([] if voice_only else ["manifest.json"]) if changed & {"song", "lyrics", "voice"} else [])
+    # 내레이션(song.wav, align.json, tts/)은 대본·목소리·녹음이 바뀔 때만 다시 만든다. 줄거리·캐릭터만 바뀌면(plan) 그대로 둔다.
+    # 다시 읽을 때 고치지 않은 문장이 같은 말투로 읽히게, 지울 align.json의 말투를 적어 둔다 (예전 프로젝트는 planned 표시가 없다)
+    if "align.json" in redo:
+        try:
+            al = _load(proj / "align.json") or {}
+        except ValueError:  # 깨진 파일이어도 지우기는 한다
+            al = {}
+        remember_tones(proj, {ln["text"]: ln["tone"] for ln in al.get("lines", []) if ln.get("tone") and ln.get("planned", True)})
     for f in redo:
         (proj / f).unlink(missing_ok=True)
     if changed & {"song", "lyrics"}:  # 씬 경계가 바뀌므로 씬 번호에 붙여 둔 뼈대 영상은 맞지 않는다

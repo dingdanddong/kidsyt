@@ -339,6 +339,18 @@ assert p.tone_tag("신나게") == "[excited]" and p.tone_tag("happily") == "[hap
 # 문장 속 기분 낱말이 LLM보다 먼저 ('신나게 뛰어놀았어요'에 LLM이 차분하게를 골랐다)
 p.llm, p._ask = (lambda model: contextlib.nullcontext()), (lambda *a: {"tones": ["차분하게", "차분하게", "다정하게"], "music": "m"})
 assert p.narration_plan(d, ["신나게 뛰어놀았어요.", "짠! 반갑게 인사해요.", "공을 굴려요."])["tones"] == ["신나게", "놀라서", "다정하게"]
+# 이미 읽은 문장은 그때 말투 그대로: 줄거리를 바꾸거나 다른 문장을 고쳐 다시 물어도 고치지 않은 문장은 같은 말투 (저장한 음성을 쓴다)
+p.remember_tones(d, {"공을 굴려요.": "밝게"})
+(d / "scenario.txt").write_text("퐁퐁이가 바닷가에 놀러 간다")
+p._ask = lambda *a: {"tones": ["차분하게", "차분하게", "아쉽게"], "music": "m"}
+assert p.narration_plan(d, ["새로 쓴 문장이에요.", "짠! 반갑게 인사해요.", "공을 굴려요."])["tones"] == ["차분하게", "놀라서", "밝게"]
+assert p._load(d / "narration_plan.json")["read"] == {"공을 굴려요.": "밝게"}
+# 대본을 고쳐 align.json을 지울 때(invalidate) 그 말투를 적어 둔다. 대본에 직접 적은 말투(planned False)는 빼고, 예전 표시 없는 줄은 넣는다
+p._save(d / "align.json", {"lines": [{"text": "가요.", "tone": "신나게", "planned": True}, {"text": "나요.", "tone": "놀라서", "planned": False},
+                                     {"text": "다요.", "tone": "다정하게"}]})
+p.invalidate(d, {"lyrics"})
+read = p._load(d / "narration_plan.json")["read"]
+assert read["가요."] == "신나게" and "나요." not in read and read["다요."] == "다정하게" and not (d / "align.json").exists()
 p.llm, p._ask = real_llm, real_ask
 
 # ── 동화 배경음악 ─────────────────────────────────────────────────

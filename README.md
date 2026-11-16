@@ -438,7 +438,7 @@ LLM(기획·검수)은 호출 구간이 어떻게 끝나든(정상·에러·**�
 - `preview.mp4`(편집 화면 미리보기 720p), `final.mp4`(최종 생성 1080p), 수정 전 완성 영상 `final_이전_<날짜>.mp4`, `run.log`,
   `settings.json`(키프레임 모델, 효과음 크기, 동화 모드 `"mode": "tale"`·내레이션 엔진 `tts`·목소리 `voice`: docs/pipeline-overview.md 5장),
   동화: `tts/<해시>.mp3`(문장별 내레이션 음성), `narration.json`(TTS로 만든 내레이션이라는 표시·말투), `narration_plan.json`(LLM이 고른
-  말투·음악 설명), `bgm/<해시>_<초>.mp3`(배경음악), `fx/<높이>p/bgm_<해시>.wav`(문장 동안 낮춘 배경음악 트랙).
+  말투·음악 설명, 이미 읽은 문장의 말투 `read`: 대본을 고쳐도 고치지 않은 문장은 같은 말투로), `bgm/<해시>_<초>.mp3`(배경음악), `fx/<높이>p/bgm_<해시>.wav`(문장 동안 낮춘 배경음악 트랙).
   미리보기·최종은 manifest·settings.json보다 오래되면 지금 편집을 담지 않은 것으로 본다
 - `edits/`: 편집기에서 올린 영상(`up_*.mp4`, 24fps H.264로 바꾼 것)·메모 그림(`memo_<id>_start|end|base.png`), 되돌리기 기록(`history/`).
   `thumbs/`: 타임라인 썸네일
