@@ -138,9 +138,9 @@ def save_slots(proj, slots):
 
     imgs, origs, walks = [], [], []
     for c in slots:
-        # 걷는 방식은 그대로 둔 캐릭터면 칸을 옮겨도 따라간다 (폴더를 다시 쓰기 전에 읽어 둔다). 바꾼 칸은 저장소 값(없으면 정하지 않음)
-        g = Path(c["old"]).with_suffix(".gait") if c["old"] else None
-        walks.append(g.read_text() if g and g.exists() else None)
+        # 걷는 방식·부르는 이름은 그대로 둔 캐릭터면 칸을 옮겨도 따라간다 (폴더를 다시 쓰기 전에 읽어 둔다). 바꾼 칸은 저장소 값
+        walks.append({ext: f.read_text() for ext in (".gait", ".nick")
+                      if c["old"] and (f := Path(c["old"]).with_suffix(ext)).exists()})
         if c["old"]:
             orig = Path(c["old"]).parent / "2d" / Path(c["old"]).name
             imgs.append(load(c["old"]))
@@ -156,8 +156,8 @@ def save_slots(proj, slots):
     (proj / "characters").mkdir(parents=True)
     for k, (im, orig, c, walk) in enumerate(zip(imgs, origs, slots, walks), 1):
         im.save(proj / "characters" / f"{k}.png")
-        if walk:
-            (proj / "characters" / f"{k}.gait").write_text(walk)
+        for ext, text in walk.items():
+            (proj / "characters" / f"{k}{ext}").write_text(text)
         if orig is not None:
             (proj / "characters" / "2d").mkdir(exist_ok=True)
             orig.save(p.char_2d(proj, k))
@@ -316,6 +316,13 @@ with st.sidebar:
                     if pick != g:
                         p.set_gait(proj, k, pick)
                         st.rerun()
+                    if not cname:  # 상황 프롬프트에서 이 이름을 쓰면 영어 별명으로 바꾼다 (저장소 캐릭터는 저장소 이름)
+                        nick = p.char_nick(proj, k) or ""
+                        new = st.text_input("이름", nick, key=f"nick_{project}_{k}_{ev}", placeholder="충치 괴물",
+                                            help="배경·상황 프롬프트에 이 이름을 쓰면 캐릭터로 알아봅니다").strip()
+                        if new != nick:
+                            (proj / "characters" / f"{k}.nick").write_text(new)
+                            st.rerun()
                     if not cname:  # 사진으로 추가했거나 저장소 전에 만든 캐릭터: 저장소에 넣으면 학습해 다른 영상에서도 쓴다
                         new = st.text_input("캐릭터 이름", key=f"reg_{project}_{k}_{ev}",
                                             placeholder="저장소에 넣으면 학습하고 다른 영상에서도 쓸 수 있다")
@@ -463,7 +470,11 @@ def status():
         st.rerun()  # 실행이 시작·종료됐거나 만드는 씬이 바뀌면 화면 전체(버튼·씬 카드)를 다시 그린다
 
 
-cut, mid, right, more = st.columns(4)
+kfb, cut, mid, right, more = st.columns(5)
+if kfb.button("키프레임 생성", disabled=running or editing, width="stretch",
+              help="내레이션·씬 분할·기획·키프레임까지 하고 멈춥니다. 씬마다 배경·상황 프롬프트를 고쳐 재생성한 뒤 전체 실행으로 영상을 만듭니다"):
+    p.start(proj, "keyframes")
+    st.rerun()
 with more.popover("다시 기획", disabled=running or editing or not m_has_plan(proj), width="stretch"):
     st.write("**표정·행동 다시 기획 (콘티부터)**: 씬마다 가사가 말하는 행동 하나와 표정(기쁨·놀람·힘주기·뿌듯함 등)을 콘티에서 다시 "
              "정하고, 동작은 유아가 따라 할 만큼 천천히, 카메라는 고정으로 키프레임·영상을 모두 새로 만듭니다 (기획부터 전체 실행). "
@@ -655,6 +666,21 @@ for s in scenes:
                 st.text(f"장소: {s.get('location', '-')} · 등장: {who}{spots} · 카메라: {s.get('camera', '-')}\n"
                         f"배경: {s.get('background', '-')}\n"
                         f"{kf_line}움직임: {p.motion_text(s, names, walk) if s.get('motion_prompt') else '-'}")
+        if s.get("keyframe_prompt") and start.exists():  # 배경·상황을 고치면 재생성 (그 씬 키프레임부터)
+            bg0, sit0 = s.get("background_ko") or s.get("background", ""), s.get("keyframe_prompt_ko") or s["keyframe_prompt"]
+            bg = info.text_area("배경 프롬프트", bg0, height=68, key=f"bg_{project}_{s['id']}_{hash(bg0)}", disabled=running or editing)
+            sit = info.text_area("상황 프롬프트", sit0, height=90, key=f"sit_{project}_{s['id']}_{hash(sit0)}", disabled=running or editing,
+                                 help="키프레임(시작 장면)과 영상 움직임에 같이 씁니다. 한국어로 써도 됩니다 (영어로 옮깁니다). 캐릭터는 "
+                                      "이름(퐁퐁이, 퐁퐁이 엄마, 화면에서 넣은 이름)으로 쓰면 영어 이름으로 바꿉니다")
+            like = info.selectbox("다른 씬 배경 가져오기", [None, *[t["id"] for t in scenes if t["id"] != s["id"] and t.get("background")]],
+                                  format_func=lambda i: "가져오지 않음" if i is None else f"{i + 1}번 씬: {scenes[i]['background'][:50]}",
+                                  key=f"like_{project}_{s['id']}", disabled=running or editing)
+            if (bg != bg0 or sit != sit0 or like is not None) and info.button(
+                    "재생성", type="primary", key=f"regen_{project}_{s['id']}", disabled=running or editing,
+                    help="이 씬과 같은 컷 뒤 씬의 키프레임을 다시 그립니다 (컷 안이면 앞 씬 영상도). 영상은 전체 실행에서"):
+                p.set_scene_prompts(proj, s["id"], bg if bg != bg0 else None, sit if sit != sit0 else None, like)
+                p.start(proj, "keyframes")
+                st.rerun()
         if kfqa.get("fallback"):
             info.warning(kfqa["fallback"])
         if qa.get("fallback"):

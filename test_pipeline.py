@@ -1702,4 +1702,33 @@ p.set_gait(d, 1, None)
 assert p.char_gait(d, 1) is None
 p.LIBRARY = real_lib
 
+# ── 씬 배경·상황 고치기 (재생성): 이름 → 영어 별명, 상황은 키프레임·움직임에 같이, 그 씬부터 같은 컷 끝까지·앞 씬 영상만 지운다 ──
+d = Path(tempfile.mkdtemp())
+(d / "characters").mkdir()
+for k, n in ((1, "퐁퐁이"), (2, "퐁퐁이 엄마")):
+    Image.new("RGB", (8, 8)).save(d / f"characters/{k}.png")
+    (d / f"characters/{k}.txt").write_text("-")
+    (d / f"characters/{k}.name").write_text(n)
+sc = [{"id": i, "start": i * 3.0, "end": i * 3.0 + 3, "shot": i in (0, 3), "cast": [1], "location": 1 + (i == 3),
+       "background": f"place {i}", "keyframe_prompt": f"pose {i}", "motion_prompt": f"move {i}", "keyframe_prompt_ko": "예전"}
+      for i in range(4)]
+p._save(d / "manifest.json", {"story": {"characters": ["the fluffball", "the moonball"]}, "scenes": sc})
+for i in range(4):
+    p.scene_dir(d, i).mkdir(parents=True)
+    for f_ in ("keyframe.png", "clip.mp4"):
+        (p.scene_dir(d, i) / f_).write_text("x")
+p.set_scene_prompts(d, 1, situation="@퐁퐁이 엄마가 퐁퐁이를 안아 준다")
+got = p._load(d / "manifest.json")["scenes"]
+assert got[1]["keyframe_prompt"] == got[1]["motion_prompt"] == "the moonball가 the fluffball를 안아 준다" and "keyframe_prompt_ko" not in got[1]
+assert p.needs_translate(got[1]) and got[0]["keyframe_prompt_ko"] == "예전"  # 한국어는 기획 단계가 영어로 옮긴다
+assert not p.scene_dir(d, 1).exists() and not p.scene_dir(d, 2).exists() and (p.scene_dir(d, 3) / "clip.mp4").exists()
+assert (p.scene_dir(d, 0) / "keyframe.png").exists() and not (p.scene_dir(d, 0) / "clip.mp4").exists()  # 앞 씬은 영상만
+(d / "characters/2.name").unlink()  # 사진으로 넣은 캐릭터: 화면에서 넣은 이름으로 부른다
+(d / "characters/2.nick").write_text("엄마 토끼")
+assert p.name_aliases(d, ["the fluffball", "the moonball"])("엄마 토끼와 퐁퐁이") == "the moonball와 the fluffball"
+p.set_scene_prompts(d, 3, like=0)  # 다른 씬 배경 가져오기: 문장·장소 그대로. 새 컷이라 앞 씬 영상은 그대로
+got = p._load(d / "manifest.json")["scenes"]
+assert (got[3]["background"], got[3]["location"]) == ("place 0", 1) and not p.scene_dir(d, 3).exists()
+assert "background" in p.TRANSLATE_KINDS and p.RUN_UNTIL["keyframes"] in p.RUN_START
+
 print("ok")

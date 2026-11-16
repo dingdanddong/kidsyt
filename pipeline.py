@@ -191,8 +191,8 @@ def _load(path):
 
 
 RUN_START = ("== 전체 실행합니다", "== 컷별 영상까지 실행합니다",
-             "== 최종 영상을 만듭니다")  # 화면 로그는 마지막 시작 줄부터
-RUN_UNTIL = {None: RUN_START[0], "clips": RUN_START[1], "final": RUN_START[2]}
+             "== 최종 영상을 만듭니다", "== 키프레임까지 실행합니다")  # 화면 로그는 마지막 시작 줄부터
+RUN_UNTIL = {None: RUN_START[0], "clips": RUN_START[1], "final": RUN_START[2], "keyframes": RUN_START[3]}
 
 
 def working(proj, scene=None, stage=None):
@@ -2000,7 +2000,7 @@ TRANSLATE_PROMPT = """어린이 3D 애니메이션의 {kind} 프롬프트를 사
 
 - prompt: 영어로 옮긴 프롬프트. 뜻을 더하거나 빼지 않는다. 이미 영어인 부분은 그대로 둔다.
   캐릭터는 위 영어 이름으로 부른다 (예: 병아리 → the chick). 따옴표 대사는 넣지 않는다."""
-TRANSLATE_KINDS = {"keyframe_prompt": "장면 이미지(키프레임)", "motion_prompt": "영상 움직임"}
+TRANSLATE_KINDS = {"keyframe_prompt": "장면 이미지(키프레임)", "motion_prompt": "영상 움직임", "background": "배경 장소"}
 
 
 def needs_translate(s):
@@ -3949,6 +3949,9 @@ def run(proj, until=None):
             return
         step("기획", False, lambda: plan(proj))
         step("키프레임", False, lambda: keyframes(proj))
+        if until == "keyframes":  # 씬마다 배경·상황 프롬프트를 보고 고친 뒤(재생성) 전체 실행으로 영상
+            print("== 키프레임까지 완료. 씬마다 배경·상황을 고쳐 재생성하고, 다 되면 전체 실행", flush=True)
+            return
         step("영상 생성·검수", False, lambda: clips(proj))
         working(proj)
         if until == "clips":  # 컷별 영상: 합성하지 않고 멈춘다. 씬마다 확인하고 영상 다시를 누른 뒤 전체 실행(합성만)
@@ -4135,6 +4138,51 @@ def _clear(proj, i):
     for f in scene_dir(proj, i).glob("*"):
         if f.name != "start.png" and f.name != "keyframe.png" and not f.name.startswith("kf"):
             f.unlink()
+
+
+def char_nick(proj, k):
+    """프롬프트에서 부르는 한국어 이름: 화면에서 넣은 이름(characters/<k>.nick, 사진으로 넣은 캐릭터), 없으면 저장소 이름."""
+    f = proj / "characters" / f"{k}.nick"
+    return (f.read_text().strip() if f.exists() else "") or char_name(proj, k)
+
+
+def name_aliases(proj, names):
+    """한국어 캐릭터 이름(char_nick, 앞에 @를 붙여도) → 프롬프트 속 영어 별명으로 바꾸는 함수. 긴 이름부터 ('퐁퐁이 엄마' 먼저)."""
+    pairs = sorted(((n, names[k - 1]) for k in range(1, min(len(names), len(characters(proj))) + 1) if (n := char_nick(proj, k))),
+                   key=lambda x: -len(x[0]))
+
+    def sub(text):
+        for ko, en in pairs:
+            text = text.replace(f"@{ko}", en).replace(ko, en)
+        return text
+    return sub
+
+
+def set_scene_prompts(proj, i, background=None, situation=None, like=None):
+    """씬 i의 배경·상황 프롬프트를 고치고 그 키프레임부터 다시 만들게 지운다 (화면의 재생성 → 키프레임까지 실행).
+    상황은 키프레임(시작 장면)과 영상 움직임에 같이 쓴다. 한국어면 기획 단계가 영어로 옮기고(_translate), 캐릭터 이름은 영어 별명으로.
+    like: 그 씬의 배경 문장·장소를 가져온다 (같은 장소의 첫 컷 키프레임이 배경 참조로 들어간다, LOCATION_REF).
+    지우는 것: 이 씬과 같은 컷의 뒤 씬(이 키프레임을 고쳐 그린다), 컷 안이면 앞 씬 영상(이 키프레임에서 끝난다)."""
+    m = _load(proj / "manifest.json")
+    scenes, s = m["scenes"], m["scenes"][i]
+    alias = name_aliases(proj, m.get("story", {}).get("characters") or [])
+    if like is not None:
+        s["background"], s["location"] = scenes[like].get("background", ""), scenes[like].get("location")
+    elif background is not None:
+        s["background"] = alias(background)
+    if situation is not None:
+        s["keyframe_prompt"] = s["motion_prompt"] = alias(situation)
+    for k in ([] if like is None and background is None else ["background_ko"]) + (
+            [] if situation is None else ["keyframe_prompt_ko", "motion_prompt_ko"]):
+        s.pop(k, None)  # 예전에 옮긴 한국어 원문 (화면에 보여 주는 값)
+    _save(proj / "manifest.json", m)
+    if i and not is_shot(s):
+        _clear(proj, i - 1)
+    for t in scenes[i:]:
+        if t["id"] > i and is_shot(t):
+            break
+        shutil.rmtree(scene_dir(proj, t["id"]), ignore_errors=True)
+    drop_videos(proj)
 
 
 def reset_scene(proj, i):
