@@ -216,12 +216,12 @@ def _fx_tab(proj, project, scenes, dis):
         c1, c2 = st.columns(2)
         k_e = f"fxe_{project}_{i}_{eff}"
         c1.selectbox("효과", list(fx.EFFECTS), index=list(fx.EFFECTS).index(eff), key=k_e, format_func=fx.EFFECTS.get,
-                     disabled=dis, on_change=lambda i=i, k=k_e: editor.set_fx(proj, i, effect=st.session_state[k]))
+                     disabled=dis, on_change=lambda i=i, k=k_e: editor.set_fx(proj, i, effect=st.session_state[k]), filter_mode=None)
         if p.is_shot(s) and i > 0:
             k_r = f"fxr_{project}_{i}_{trans}"
             c2.selectbox("들어올 때 전환", list(fx.TRANSITIONS), index=list(fx.TRANSITIONS).index(trans), key=k_r,
                          format_func=fx.TRANSITIONS.get, disabled=dis,
-                         on_change=lambda i=i, k=k_r: editor.set_fx(proj, i, transition=st.session_state[k]))
+                         on_change=lambda i=i, k=k_r: editor.set_fx(proj, i, transition=st.session_state[k]), filter_mode=None)
         else:
             c2.caption("전환은 새 컷의 첫 씬에만 넣습니다.")
     st.caption("화면 위쪽 큰 글자는 /로 나누면 차례로 바뀝니다 (예: 3/2/1/출발!). 바꾸면 영상은 그대로 두고 재생성 때 합성만 다시 합니다.")

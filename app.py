@@ -89,7 +89,7 @@ def char_slot(key, slot=None, old_desc=""):
     options.append(PHOTO)
     choice = st.selectbox("캐릭터", options, index=options.index(cur) if cur else None, key=f"{key}_lib",
                           placeholder="학습한 캐릭터 고르기 또는 사진으로 추가",
-                          format_func=lambda n: n if n in (KEEP, PHOTO) else characters_page.label(n))
+                          format_func=lambda n: n if n in (KEEP, PHOTO) else characters_page.label(n), filter_mode=None)
     empty = {"old": None, "lib": None, "img": None, "photo": False, "desc": ""}
     if choice is None:
         return empty
@@ -184,7 +184,7 @@ def voice_picker(key, current=None):
     ids = [v["id"] for v in voices]
     i = st.selectbox("내레이션 목소리 (ElevenLabs)", range(len(voices)), format_func=lambda i: voices[i]["label"], key=key,
                      index=ids.index(current["id"]) if current and current.get("id") in ids else None, placeholder="목소리 고르기",
-                     help="공유 라이브러리 목소리는 처음 쓸 때 내 계정 목소리에 추가된다 (요금제마다 목소리 수 한도가 있다)")
+                     help="공유 라이브러리 목소리는 처음 쓸 때 내 계정 목소리에 추가된다 (요금제마다 목소리 수 한도가 있다)", filter_mode=None)
     if i is None:
         return None
     if voices[i].get("preview"):
@@ -220,7 +220,7 @@ with st.sidebar:
         st.session_state.project = st.session_state.pop("select_next")
     if st.session_state.get("project") not in [NEW, *names]:
         st.session_state.project = names[0] if names else NEW
-    project = st.selectbox("프로젝트", [NEW, *names], key="project")
+    project = st.selectbox("프로젝트", [NEW, *names], key="project", filter_mode=None)
     st.divider()
     if project == NEW:
         # form은 안에서 칸을 늘릴 수 없어서 일반 입력칸으로 둔다. 만들고 나면 fv를 올려 입력칸을 비운다.
@@ -675,7 +675,7 @@ for s in scenes:
                                       "이름(퐁퐁이, 퐁퐁이 엄마, 화면에서 넣은 이름)으로 쓰면 영어 이름으로 바꿉니다")
             like = info.selectbox("다른 씬 배경 가져오기", [None, *[t["id"] for t in scenes if t["id"] != s["id"] and t.get("background")]],
                                   format_func=lambda i: "가져오지 않음" if i is None else f"{i + 1}번 씬: {scenes[i]['background'][:50]}",
-                                  key=f"like_{project}_{s['id']}", disabled=running or editing)
+                                  key=f"like_{project}_{s['id']}", disabled=running or editing, filter_mode=None)
             if (bg != bg0 or sit != sit0 or like is not None) and info.button(
                     "재생성", type="primary", key=f"regen_{project}_{s['id']}", disabled=running or editing,
                     help="이 씬과 같은 컷 뒤 씬의 키프레임을 다시 그립니다 (컷 안이면 앞 씬 영상도). 영상은 전체 실행에서"):

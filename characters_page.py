@@ -94,7 +94,7 @@ def render():
             st.session_state.char = st.session_state.pop("char_next")
         if st.session_state.get("char") not in [NEW_CHAR, *names]:
             st.session_state.char = names[0] if names else NEW_CHAR
-        name = st.selectbox("캐릭터", [NEW_CHAR, *names], key="char", format_func=label)
+        name = st.selectbox("캐릭터", [NEW_CHAR, *names], key="char", format_func=label, filter_mode=None)
         st.caption("🔴 학습 전, 기준 미달 학습 이미지 있음 · ⏳ 학습 중 · ✅ 학습 완료")
         st.divider()
         if name == NEW_CHAR:

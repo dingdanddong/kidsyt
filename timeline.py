@@ -4,7 +4,7 @@
 휴대폰에서 손가락으로 쓰게 만들었다.
 - '정지' 표시: 캐릭터가 거의 안 움직이는 씬, '빠름': 유아가 보기에 동작이 빠른 씬 (둘 다 메모로 다시 만들 곳).
 - 조각 누르기: 고르기 + 영상을 그 시점으로 옮기기. '범위' 켜고 두 번째 조각을 누르면 그 사이를 모두 고른다.
-- 경계 손잡이 끌기: 컷 경계 옮기기 (놓으면 저장). '박자'가 켜져 있으면 가까운 박자에 붙는다 (눈금자의 작은 눈금이 박자).
+- 경계 손잡이 끌기: 컷 경계 옮기기 (놓으면 저장). 휴대폰은 '길이'를 켰을 때만 손잡이가 나온다 (밀어 넘기다 건드려 길이가 바뀌었다). '박자'가 켜져 있으면 가까운 박자에 붙는다 (눈금자의 작은 눈금이 박자).
 - 자막 막대: 가운데를 끌면 그 줄이 통째로, 양 끝을 끌면 시작·끝이 옮겨진다 (가사 정렬이 틀린 줄 고치기). 박자에 붙는다.
 - '순서' 켜고 조각을 다른 조각 위로 끌어 놓기: 두 자리 영상 맞바꾸기.
 - 재생 중에는 빨간 재생선이 영상 시점을 따라가고 화면도 따라 넘어간다 (같은 페이지의 st.video를 찾아 쓴다: VIDEO_KEY 컨테이너).
@@ -59,6 +59,8 @@ CSS = """
   display: flex; justify-content: center; align-items: center; cursor: ew-resize; }
 .hdl::after { content: ""; width: 6px; height: 34px; border-radius: 3px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.45); }
 .hdl.drag::after { background: #ff4b4b; }
+.bar [data-a=resize] { display: none; }
+@media (pointer: coarse) { .tl:not(.resize) .hdl, .tl:not(.resize) .lyr .eg { display: none; } .bar [data-a=resize] { display: inline-block; } }
 .tip { position: absolute; top: -2px; z-index: 5; transform: translateX(-50%); background: #ff4b4b; color: #fff; font-size: 12px;
   padding: 1px 6px; border-radius: 6px; pointer-events: none; }
 .snapline { position: absolute; top: 12px; width: 2px; height: 112px; background: #ffd84d; z-index: 4; pointer-events: none; }
@@ -79,7 +81,7 @@ export default function (component) {
   const K = `kidsyt-${data.key || ""}-`;  // 프로젝트마다 따로 기억
   const store = (k, v) => { try { if (v === undefined) return sessionStorage.getItem(K + k); sessionStorage.setItem(K + k, v); } catch (e) { return null; } };
   let zoom = parseFloat(store("zoom")) || 40;          // 1초당 px
-  const mode = { range: false, move: false, snap: store("snap") !== "0" };
+  const mode = { range: false, move: false, snap: store("snap") !== "0", resize: false };
   const sel = data.sel || [-1, -1];
   const total = slots.length ? slots[slots.length - 1].end : 0;
   const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
@@ -92,7 +94,7 @@ export default function (component) {
   root.innerHTML = `
     <div class="bar">
       <button data-a="out" title="작게">－</button><button data-a="in" title="크게">＋</button>
-      <button data-a="range">범위</button><button data-a="move">순서</button><button data-a="snap">박자</button>
+      <button data-a="range">범위</button><button data-a="move">순서</button><button data-a="snap">박자</button><button data-a="resize">길이</button>
       <span class="time"></span>
     </div>
     <div class="scroll"><div class="track"><div class="ruler"></div><div class="ph"></div></div></div>
@@ -101,7 +103,8 @@ export default function (component) {
   const ph = root.querySelector(".ph"), timeEl = root.querySelector(".time"), hint = root.querySelector(".hint");
   const video = () => document.querySelector(data.video);
   const hints = {
-    none: "조각을 누르면 고르고 그 시점으로 갑니다. 흰 손잡이를 끌면 컷 경계, 아래 자막 막대를 끌면 자막 시간을 옮깁니다 (휴대폰은 막대 양 끝).",
+    none: "조각을 누르면 고르고 그 시점으로 갑니다. 흰 손잡이를 끌면 컷 경계, 아래 자막 막대를 끌면 자막 시간을 옮깁니다 (휴대폰은 '길이'를 켜고 막대 양 끝).",
+    resize: "길이: 흰 손잡이를 끌면 컷 경계, 자막 막대 양 끝을 끌면 자막 시간이 옮겨집니다. 다 하면 '길이'를 끄세요.",
     range: "범위: 처음 조각을 누른 뒤 마지막 조각을 누르세요.",
     move: "순서: 조각을 끌어 다른 조각 위에 놓으면 두 자리 영상이 바뀝니다.",
   };
@@ -283,9 +286,10 @@ export default function (component) {
   });
 
   const paint = () => {
-    root.querySelectorAll(".bar [data-a=range],.bar [data-a=move],.bar [data-a=snap]").forEach((b) => b.classList.toggle("on", mode[b.dataset.a]));
+    root.querySelectorAll(".bar [data-a=range],.bar [data-a=move],.bar [data-a=snap],.bar [data-a=resize]").forEach((b) => b.classList.toggle("on", mode[b.dataset.a]));
     root.classList.toggle("moving", mode.move);
-    hint.textContent = hints[mode.range ? "range" : mode.move ? "move" : "none"];
+    root.classList.toggle("resize", mode.resize);
+    hint.textContent = hints[mode.range ? "range" : mode.move ? "move" : mode.resize ? "resize" : "none"];
   };
   root.querySelector(".bar").addEventListener("click", (e) => {
     const a = e.target.dataset && e.target.dataset.a;
