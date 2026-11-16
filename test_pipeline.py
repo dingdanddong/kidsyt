@@ -375,13 +375,18 @@ def wf_of(name):
     return json.loads((p.WORKFLOWS / name).read_text())
 
 
-# 영상 샘플러: FastWan 학습 궤적(lcm, 시그마 1.0→0.94→0.85, 3스텝). 기본 KSampler는 쓰지 않는다. 마지막 프레임은 PNG로도 저장
+# 영상 샘플러: FastWan 학습 궤적(lcm, 시그마 1.0→0.94→0.85, 3스텝, cfg 1). 기본 KSampler는 쓰지 않는다. 마지막 프레임은 PNG로도 저장.
+# cfg·부정 프롬프트는 pipeline이 채운다 (cfg 1이면 부정 프롬프트는 계산되지 않는다)
 for name in ("i2v.json", "i2v_ref.json"):
     wf = wf_of(name)
     kinds = {v["class_type"]: v["inputs"] for v in wf.values()}
     assert "KSampler" not in kinds and kinds["KSamplerSelect"]["sampler_name"] == "lcm", name
     assert [float(x) for x in kinds["ManualSigmas"]["sigmas"].split(",")] == [1.0, 0.9397, 0.8452, 0.0]
+    assert "FastWan" in kinds["LoraLoaderModelOnly"]["lora_name"]
+    assert kinds["CFGGuider"]["cfg"] == "{{CFG}}" and "{{NEGATIVE}}" in [v["inputs"].get("text") for v in wf.values()]
     assert kinds["ImageFromBatch"]["batch_index"] == "{{LAST}}" and "SaveImage" in kinds and links_ok(wf), name
+assert (p.CLIP_CFG, p.SEEDS, p.CLIP_TRIES) == (1.0, 1, 2) and "倒着走" in p.WAN_NEGATIVE
+assert wf_of("i2v_ref.json")["8"]["inputs"]["gutter_width"] == "{{GUTTER}}" and p.GUTTER_W % 16 == 0
 # 참조 패널: 패널 latent → 디코드 → 잘라낸 화면이 영상·마지막 프레임으로. 토큰별 시간값 노드가 LoRA와 샘플링 사이에
 wf = wf_of("i2v_ref.json")
 crop = next(k for k, v in wf.items() if v["class_type"] == "ImageCrop")
@@ -389,6 +394,7 @@ assert [v["inputs"]["images" if v["class_type"] == "CreateVideo" else "image"][0
         if v["class_type"] in ("CreateVideo", "ImageFromBatch")] == [crop, crop]
 tt = next(k for k, v in wf.items() if v["class_type"] == "KidsytWanTokenTimesteps")
 assert wf[next(k for k, v in wf.items() if v["class_type"] == "ModelSamplingSD3")]["inputs"]["model"] == [tt, 0]
+assert wf[wf[tt]["inputs"]["model"][0]]["class_type"] == "LoraLoaderModelOnly"  # 가속 LoRA 뒤에
 assert any(v["inputs"].get("image") == "{{REF}}" for v in wf.values())
 # Animate 2: GGUF를 animate2 종류로 불러오는 노드, 참조 이미지·뼈대 영상 자리표시자
 wf = wf_of("animate.json")
@@ -558,15 +564,20 @@ p._save(sd / "scores.json", {"c0_0.mp4": {"dino": 0.9, "flicker": 1, "motion": 7
 p.judge(d, s)  # 모두 빠르면 덜 빠른 것을 쓰고 알린다
 qa = p._load(sd / "qa.json")
 assert qa["selected"] == "c0_1.mp4" and qa["fast"].startswith("동작이 빠른 후보") and not qa.get("fallback")
-# 시도는 한 번(CLIP_TRIES): 모두 미달이어도 다시 만들지 않고 바로 대체 화면 (후보 3개)
+# 시도는 두 번(CLIP_TRIES), 시도마다 후보 1개(SEEDS): 첫 후보가 미달이면 시드를 바꿔 한 번 더, 그것도 미달이면 대체 화면
 (sd / "clip.mp4").unlink()
 p._save(sd / "qa.json", {"attempt": 0, "vlm": {}})
-p._save(sd / "scores.json", {f"c0_{k}.mp4": {"dino": 0.1, "flicker": 1} for k in range(3)})
+p._save(sd / "scores.json", {"c0_0.mp4": {"dino": 0.1, "flicker": 1}})
 stills, real_still = [], p.still_clip
 p.still_clip = lambda kf, out, frames, end=None: (stills.append(out.name), out.write_text("still"))
 p.judge(d, s)
 qa = p._load(sd / "qa.json")
-assert p.CLIP_TRIES == 1 and qa["attempt"] == 0 and stills == ["clip.mp4"] and qa["fallback"].startswith("후보 3개 모두 기준 미달"), qa
+assert p.CLIP_TRIES == 2 and p.SEEDS == 1 and qa["attempt"] == 1 and stills == [] and "fallback" not in qa, qa
+(sd / "c1_0.mp4").write_text("clip1 0")
+p._save(sd / "scores.json", {"c0_0.mp4": {"dino": 0.1, "flicker": 1}, "c1_0.mp4": {"dino": 0.1, "flicker": 1}})
+p.judge(d, s)
+qa = p._load(sd / "qa.json")
+assert qa["attempt"] == 1 and stills == ["clip.mp4"] and "모두 기준 미달" in qa["fallback"], qa
 p.still_clip = real_still
 # 두 번 모두 움직임만 모자라면(예전 설정으로 두 번 만든 씬): 정지 화면 줌 대신 그중 가장 움직이는 후보 (VLM 통과)를 쓰고 알린다.
 # 다른 미달이 섞인 후보는 쓰지 않는다
@@ -637,12 +648,15 @@ p.httpx = FakeHttp
 p._ffmpeg = lambda *a, **kw: Path(a[-1]).write_bytes(Path(a[1]).read_bytes())  # 소리 빼기 대신 그대로 복사
 d = Path(tempfile.mkdtemp())
 p.comfy("i2v_ref.json", Image.new("RGB", (8, 8)), d / "c.mp4", files={"REF": Image.new("RGB", (8, 8))},
-        also=[d / "c_last.png"], prompt="hop", seed=1, width=64, height=32, frames=9, fps=24, last=7, panel=32)
+        also=[d / "c_last.png"], prompt="hop", seed=1, width=64, height=32, frames=9, fps=24, last=7, panel=32, gutter=32,
+        cfg=p.CLIP_CFG, negative=p.WAN_NEGATIVE)
 assert (d / "c.mp4").read_bytes() == b"a.mp4" and (d / "c_last.png").read_bytes() == b"a_last.png"
 assert not list(d.glob("*.part")) and len(uploads) == 2
 kinds = {v["class_type"]: v["inputs"] for v in sent.values()}
 assert kinds["LoadImage"]["image"] in ("up1", "up2") and kinds["ImageFromBatch"]["batch_index"] == 7
 assert kinds["KidsytWanRefPanelLatent"]["panel_width"] == 32 and "{{" not in json.dumps(sent)
+assert kinds["KidsytWanRefPanelLatent"]["gutter_width"] == 32
+assert kinds["CFGGuider"]["cfg"] == 1.0 and p.WAN_NEGATIVE in [v["inputs"].get("text") for v in sent.values()]
 sent.clear()
 p.comfy("keyframe.json", [Image.new("RGB", (8, 8))] * 2, d / "k.png", seed=1, width=64, height=32, regions=[
     {"text": "bg", "images": [], "mask": None, "strength": 0.3, "lora": None},
@@ -830,10 +844,10 @@ p.clips(d)
 assert rounds == [0, 1, 2, 3, 4] and ends == {0: "001", 1: "002", 2: None, 3: "004", 4: None}
 # 시도를 다 쓴 씬(시도 횟수를 줄이기 전에 다시 만들기로 했던 씬)은 더 만들지 않고 바로 검수(구제·대체)로
 (d / "scenes/002/clip.mp4").unlink()
-p._save(d / "scenes/002/qa.json", {"attempt": 1, "vlm": {}})
+p._save(d / "scenes/002/qa.json", {"attempt": p.CLIP_TRIES, "vlm": {}})
 ends.clear(), rounds.clear()
 p.clips(d)
-assert rounds == [2] and ends == {} and not list((d / "scenes/002").glob("c1_*"))
+assert rounds == [2] and ends == {} and not list((d / "scenes/002").glob(f"c{p.CLIP_TRIES}_*"))
 p._clip, p.comfy_free, p._sub, p.judge, p.unload = real
 # 다시 만들기: 그 씬 영상만 (뒤 씬은 자기 키프레임에서 시작)
 p.reset_scene(d, 1)
@@ -852,7 +866,8 @@ p.httpx, sent, uploads = FakeHttp, {}, []
 p._ffmpeg = lambda *a, **kw: Path(a[-1]).write_bytes(Path(a[1]).read_bytes())
 d2 = Path(tempfile.mkdtemp())
 p.comfy("i2v_ref.json", Image.new("RGB", (8, 8)), d2 / "c.mp4", files={"REF": None, "END": Image.new("RGB", (8, 8))},
-        also=[d2 / "c_last.png"], prompt="hop", seed=1, width=64, height=32, frames=9, fps=24, last=7, panel=0)
+        also=[d2 / "c_last.png"], prompt="hop", seed=1, width=64, height=32, frames=9, fps=24, last=7, panel=0, gutter=32,
+        cfg=p.CLIP_CFG, negative=p.WAN_NEGATIVE)
 latent = next(v["inputs"] for v in sent.values() if v["class_type"] == "KidsytWanRefPanelLatent")
 assert "ref_image" not in latent and "end_image" in latent and links_ok(sent) and "{{" not in json.dumps(sent)
 p.httpx, p._ffmpeg = real
@@ -1098,9 +1113,80 @@ p.char_bases(d)
 assert not made and p.char_3d(d, 2) and Image.open(d / "characters/2.png").getpixel((0, 0)) == (128, 0, 128)
 p.LIBRARY = real_lib
 p.comfy, p.comfy_free, p.comfy_has, p.plan = real
-# 3D 화풍: 기획 지시·키프레임·영역 프롬프트가 같은 3D 문장을 쓴다
-assert "3D animated movie" in p.STYLE and p.STYLE in p.KEYFRAME_FIELD and "2D" not in p.KEYFRAME_FIELD
+# 화풍: 기획 지시의 화풍 문장은 프로젝트 화풍으로 채운다 (3D 기본). 3D 기준 그림·영역 프롬프트는 3D 문장, 2D 기준 그림은 2D 문장
+assert "3D animated movie" in p.STYLE and "{style}" in p.KEYFRAME_FIELD and "{style}" in p.TALE_KEYFRAME_FIELD
+assert p.STYLES["2d"] in p.TALE_KEYFRAME_FIELD.format(face="", style=p.STYLES["2d"]) and "2D" not in p.KEYFRAME_FIELD
 assert "3D 애니메이션" in p.STORY_PROMPT and p.STYLE in p.region_bg_text({"background": "a farm"}) and p.STYLE in p.BASE_PROMPT
+assert p.STYLES["2d"] in p.FLAT_PROMPT and "3D" not in p.FLAT_PROMPT
+
+# ── 2D 화풍 (프로젝트마다): 2D 기준 그림, 그 화풍 LoRA, 화풍 문장 바꾸기, 12fps 생성 ─────────────────
+d = Path(tempfile.mkdtemp())
+(d / "characters/2d").mkdir(parents=True)
+Image.new("RGB", (8, 8), "blue").save(d / "characters/1.png")  # 3D 기준 그림을 고른 캐릭터: 원본은 2d/
+Image.new("RGB", (8, 8), "yellow").save(d / "characters/2d/1.png")
+Image.new("RGB", (8, 8), "red").save(d / "characters/2.png")  # 사진으로 넣은 캐릭터 (3D 그림 그대로)
+for k in (1, 2):
+    (d / f"characters/{k}.txt").write_text("a pup")
+sc = [{"id": 0, "start": 0.0, "end": 3.3, "shot": True, "cast": [1], "location": 1, "background": "a farm",
+       "keyframe_prompt": f"A 3D animated scene showing the pup. {p.STYLE}", "motion_prompt": "The pup hops in 3D style."}]
+p._save(d / "manifest.json", {"story": {"characters": ["the pup", "the dino"]}, "scenes": sc})
+assert p.style_of(d) == "3d" and p.gen_fps(d) == 24 and [f.name for f, _ in p.characters(d)] == ["1.png", "2.png"]
+(d / "scenes/000").mkdir(parents=True)
+(d / "scenes/000/keyframe.png").write_text("x")
+p.set_style(d, "2d")  # 화풍을 바꾸면 키프레임부터 다시 (3D 기준 그림은 그대로 남는다)
+assert p.style_of(d) == "2d" and not (d / "scenes").exists() and (d / "characters/1.png").exists()
+assert p.gen_fps(d) == 12 and p.clip_sec(d) < p.CLIP_SEC["3d"]
+# 2D 기준 그림을 고르기 전에는 원본(3D로 바꾸기 전 그림), 고르면 그 그림. 기준 그림을 다 골라야 기획으로 넘어간다
+assert [str(f.relative_to(d)) for f, _ in p.characters(d)] == ["characters/2d/1.png", "characters/2.png"] and not p.bases_ready(d)
+made, real = [], (p.comfy, p.comfy_free)
+p.comfy = lambda wf, images, out, **kw: (made.append((out.name, kw["prompt"][:30], images.getpixel((0, 0)))),
+                                         Image.new("RGB", (8, 8), "green").save(out))
+p.comfy_free = lambda: None
+p.char_bases(d)  # 2D 후보는 원본으로 만든다 (2D 문장으로)
+assert sorted(m[0] for m in made) == sorted(f"{k}_{i}.png" for k in (1, 2) for i in range(p.BASE_CANDS))
+assert all(m[1] == p.FLAT_PROMPT[:30] for m in made) and {m[2] for m in made} == {(255, 255, 0), (255, 0, 0)}
+p.pick_flat(d, 1)  # 원본 그대로 (원본이 2D 그림일 때)
+p.pick_flat(d, 2, "2_1.png")
+assert p.bases_ready(d) and Image.open(p.characters(d)[0][0]).getpixel((0, 0))[:3] == (255, 255, 0)
+assert p.characters(d)[1][0].name == "2.png" and p.characters(d)[1][0].parent.name == "flat"
+p.unpick_flat(d, 2)
+assert not p.bases_ready(d) and p.flat_candidates(d, 2)
+p.redo_flats(d, 2)
+assert not p.flat_candidates(d, 2)
+p.comfy, p.comfy_free = real
+# 저장소 캐릭터: 프로젝트 화풍으로 학습한 LoRA만 건다. 2D 학습은 library/<이름>/2d/, 예전(3D 전) 2D 학습 기록도 2D로 본다.
+# 저장소에서 고른 2D 기준 그림은 그대로 가져온다
+real_lib, p.LIBRARY = p.LIBRARY, d / "library"
+(p.LIBRARY / "pup/2d").mkdir(parents=True)
+(d / "characters/1.name").write_text("pup")
+p._save(p.LIBRARY / "pup/lora.json", {"state": "done", "style": "3d", "file": "k3.safetensors", "trigger": "kdsx"})
+assert p.char_lora(d, 1) is None  # 2D 프로젝트에 3D LoRA는 걸지 않는다
+p._save(p.LIBRARY / "pup/2d/lora.json", {"state": "done", "style": "2d", "file": "k2.safetensors", "trigger": "kdsx"})
+assert p.char_lora(d, 1) == ("k2.safetensors", "kdsx")
+p.set_style(d, "3d")
+assert p.char_lora(d, 1) == ("k3.safetensors", "kdsx")
+p._save(p.LIBRARY / "pup/lora.json", {"state": "done", "file": "old.safetensors", "trigger": "kdsx"})  # 예전 2D 학습
+(p.LIBRARY / "pup/2d/lora.json").unlink()
+assert p.char_lora(d, 1) is None and p.lib_lora("pup", "2d")["file"] == "old.safetensors"
+p.set_style(d, "2d")
+assert p.char_lora(d, 1) == ("old.safetensors", "kdsx")
+Image.new("RGB", (8, 8), "white").save(p.LIBRARY / "pup/2d/base.png")
+p.unpick_flat(d, 1)
+p.sync_flats(d)
+assert Image.open(p.char_flat(d, 1)).getpixel((0, 0))[:3] == (255, 255, 255)
+p.LIBRARY = real_lib
+# 화풍 문장 바꾸기: 다른 화풍으로 기획한 프롬프트의 화풍 문장·낱말을 이 화풍으로
+assert p.restyle(sc[0]["keyframe_prompt"], "2d") == f"A 2D animated scene showing the pup. {p.STYLES['2d']}"
+assert p.restyle(f"A 2D cartoon. {p.STYLES['2d']}", "3d") == f"A 3D cartoon. {p.STYLE}"
+assert p.restyle("The pup hops.", "2d") == "The pup hops."
+# 12fps: 씬 길이를 영상 모델의 초당 프레임으로 센다 (3.3초 → 24fps 79, 12fps 40), 움직임은 초당 값이라 초당 프레임과 상관없이 같다
+assert p.scene_frames(sc[0]) == 79 and p.scene_frames(sc[0], 12) == 40
+moving24 = np.stack([blob(40 + 2 * t) for t in range(24)])
+moving12 = moving24[::2]
+assert abs(p.motion_amount(moving12, fps=12) - p.motion_amount(moving24)) < 0.15 * p.motion_amount(moving24)
+clip12 = d / "c12.mp4"
+_sp.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=64x32:r=12:d=0.5", "-pix_fmt", "yuv420p", str(clip12)], check=True)
+assert p.clip_fps(clip12) == 12 and p.clip_fps(d / "없는 영상.mp4") == p.FPS
 
 # 다시 만들기 범위: 영상만 (컷 안 뒤 씬은 자기 키프레임에서 시작)
 d = Path(tempfile.mkdtemp())
@@ -1567,5 +1653,41 @@ assert not (d / "scenes").exists()
 os.environ["ELEVENLABS_API_KEY"] = " sk-env \n"
 assert p.eleven_key() == "sk-env"
 del os.environ["ELEVENLABS_API_KEY"]
+
+# ── 걷는 방식: 걷기·달리기가 나오는 프롬프트에만 문장을, 두 발 캐릭터만 움직이는 씬은 부정 프롬프트에 네 발 걷기를 ─────────
+d = Path(tempfile.mkdtemp())
+(d / "characters").mkdir()
+for k in (1, 2):
+    Image.new("RGB", (8, 8)).save(d / f"characters/{k}.png")
+    (d / f"characters/{k}.txt").write_text("a cute puppy-like character")
+names = ["the fluffball", "the dino"]
+assert p.char_gait(d, 1) is None and p.gaits(d) == {}
+p.set_gait(d, 1, "two")
+p.set_gait(d, 2, "four")
+walk = p.gaits(d)
+assert walk == {1: "two", 2: "four"}
+run = {"cast": [1], "motion_prompt": "The fluffball runs toward the door, tail wagging.", "keyframe_prompt": "The fluffball sits."}
+assert "The fluffball stands, walks and runs upright on its two legs" in p.motion_text(run, names, walk)
+assert p.motion_text(run, names, walk).startswith(run["motion_prompt"])  # 주 동작 바로 뒤
+assert "upright" not in p.keyframe_text({**run, "background": "a room"}, names, walk)  # 앉아 있는 장면에는 붙이지 않는다
+assert "upright" in p.keyframe_text({**run, "keyframe_prompt": "The fluffball stands by the sink.", "background": "a room"}, names, walk)
+assert "upright" in p.anchor_text({**run, "keyframe_prompt": "The fluffball walks to the sink.", "background": "a room"}, names, walk)
+assert "upright" not in p.motion_text({**run, "motion_prompt": "The fluffball sways gently."}, names, walk)
+assert p.motion_text(run, names) == run["motion_prompt"]  # 걷는 방식을 모르면 그대로
+assert p.gait_negative(run, walk) == p.GAIT_NEGATIVE
+assert p.gait_negative({**run, "cast": [1, 2]}, walk) == ""  # 네 발 캐릭터가 섞이면 넣지 않는다
+assert p.gait_negative({**run, "motion_prompt": "The fluffball sways."}, walk) == ""
+assert "all four legs" in p.motion_text({**run, "cast": [2], "motion_prompt": "The dino walks slowly."}, names, walk)
+assert p.with_gait(d, p.characters(d))[0][1].endswith("It stands, walks and runs upright on its two legs like a person, never on all fours.")
+# 저장소 캐릭터는 프로젝트에서 정하지 않았으면 저장소 값, 프로젝트에서 '정하지 않음'으로 바꾸면 저장소 값도 쓰지 않는다
+real_lib, p.LIBRARY = p.LIBRARY, d / "library"
+(p.LIBRARY / "퐁").mkdir(parents=True)
+p._save(p.LIBRARY / "퐁" / "meta.json", {"id": "x", "desc": "-", "gait": "two"})
+(d / "characters/1.gait").unlink()
+(d / "characters/1.name").write_text("퐁")
+assert p.char_gait(d, 1) == "two"
+p.set_gait(d, 1, None)
+assert p.char_gait(d, 1) is None
+p.LIBRARY = real_lib
 
 print("ok")

@@ -68,7 +68,21 @@ for kw in ({"panel_width": 0, "ref_image": ref}, {"panel_width": 64}):
     lat = kn.KidsytWanRefPanelLatent().build(FakeVAE(), start, end_image=end, width=128, height=64, length=9, batch_size=1, **kw)[0]
     assert lat["samples"].shape == (1, 48, 3, 4, 8) and (lat["noise_mask"][:, :, 1] == 1).all()
     assert (lat["noise_mask"][:, :, 0] == 0).all() and (lat["noise_mask"][:, :, -1] == 0).all()
-assert set(kn.KidsytWanRefPanelLatent.INPUT_TYPES()["optional"]) == {"ref_image", "end_image"}
+assert set(kn.KidsytWanRefPanelLatent.INPUT_TYPES()["optional"]) == {"ref_image", "end_image", "gutter_width"}
+# 여백(gutter): [화면 8 | 여백 2 | 패널 4]. 첫·끝 프레임의 여백은 그림 오른쪽 끝 열을 늘린 것, 가운데 프레임의 여백은 생성.
+# 패널 없이 끝 프레임만이면 여백도 없다 (경계가 없다)
+edge = torch.full((1, 64, 128, 3), 0.25)
+edge[:, :, -16:] = 0.6  # 오른쪽 끝 열 (FakeVAE는 16px 칸 평균이라 끝 칸이 이 값)
+lat = kn.KidsytWanRefPanelLatent().build(FakeVAE(), edge, ref_image=ref, end_image=end, width=128, height=64, panel_width=64,
+                                         length=9, batch_size=1, gutter_width=32)[0]
+x, mg = lat["samples"], lat["noise_mask"]
+assert x.shape == (1, 48, 3, 4, 14)
+assert (mg[:, :, 1, :, :10] == 1).all() and (mg[:, :, :, :, 10:] == 0).all() and (mg[:, :, 0] == 0).all() and (mg[:, :, -1] == 0).all()
+assert torch.allclose(x[0, 0, 0, :, 8:10], torch.tensor(0.6)) and torch.allclose(x[0, 0, 0, :, 10:], torch.tensor(0.75))
+assert torch.allclose(x[0, 0, -1, :, 8:10], torch.tensor(0.5)) and torch.allclose(x[0, 0, 1, :, :10], torch.tensor(100.0))
+lat = kn.KidsytWanRefPanelLatent().build(FakeVAE(), start, end_image=end, width=128, height=64, panel_width=0, length=9,
+                                         batch_size=1, gutter_width=32)[0]
+assert lat["samples"].shape == (1, 48, 3, 4, 8)
 
 # 토큰별 시간값: mask를 2×2 패치로 줄여 토큰마다. 프레임 단위 mask면 ComfyUI 원래 계산(프레임 평균)과 같다
 t = torch.tensor([500.0, 250.0])

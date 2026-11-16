@@ -1,4 +1,4 @@
-"""품질 개선 묶음 확인: 효과음, 같은 배경 색 맞추기, 자막 시간 고치기, 검수 기준 자동 보정, 검수 VLM 고르기, 영상 후보정.
+"""품질 개선 묶음 확인: 효과음, 같은 배경 색 맞추기, 자막 시간 고치기, 검수 기준 자동 보정, 검수 VLM 고르기, 영상 후보정(키프레임에 맞추기).
 모델 없이 돈다 (ffmpeg만). 실행: .venv/bin/python test_quality.py"""
 
 import json
@@ -244,37 +244,43 @@ for prompt in (p.KF_VLM_PROMPT, p.VLM_PROMPT):
 # 부분 클로즈업은 이빨을 보여 주려는 컷이 있어(티라노) 이빨이 보이는 것만으로는 미달이 아니다
 assert "아이가 무서워할" in p.DETAIL_RULE and "이빨이면 이빨이\n보이는 것은 정상" in p.DETAIL_RULE
 
-# ── 영상 후보정 (grade.py: 부드럽게 보통 + 조명 낮춤) ─────────────────
+# ── 영상 후보정 (grade.py: 키프레임에 맞추기) ─────────────────────────
 rng = np.random.default_rng(0)
 px = rng.integers(0, 256, (1, 64, 64, 3), dtype=np.uint8)
 assert np.abs(grade.from_lab(grade.to_lab(px)).astype(int) - px).max() <= 1  # Lab 왕복
-# 밝은 곳은 흰색으로 날아가지 않고(어깨), 조명을 낮추고, 진한 색만 누르고(파스텔은 그대로), 모든 프레임에 같은 변환
-f = np.zeros((2, 64, 128, 3), np.uint8)
-f[:, :, :32] = 255  # 흰색 (눈부신 곳)
-f[:, :, 32:64] = (230, 120, 40)  # 진한 주황
-f[:, :, 64:96] = (235, 215, 200)  # 크림·파스텔
-f[:, :, 96:] = 60  # 어두운 곳
-st = grade.clip_stats(f)
-g = grade.grade_frames(f, st)  # 시작 그림 없음: 대비는 그대로
-L0, L1 = grade.to_lab(f)[..., 0], grade.to_lab(g)[..., 0]
-assert L1[:, :, :32].max() < 92 and L1.mean() < L0.mean(), (L1[:, :, :32].max(), L1.mean(), L0.mean())
-chroma = lambda x: np.hypot(*np.moveaxis(grade.to_lab(x)[..., 1:], -1, 0))  # noqa: E731
-c0, c1 = chroma(f), chroma(g)
-assert c1[:, 30:, 40:56].mean() < c0[:, 30:, 40:56].mean() * 0.75  # 진한 주황은 눌린다
-assert abs(c1[:, 30:, 72:88].mean() - c0[:, 30:, 72:88].mean()) < 4  # 크림색(채도 30 아래)은 거의 그대로
-assert (g[0] == g[1]).all()  # 같은 프레임은 같은 결과 (깜빡이지 않는다)
-# 대비: 시작 그림이 덜 대비되면 그쪽으로 줄이고, 더 대비되어도 키우지는 않는다
-flat, sharp = np.full((1, 64, 128, 3), 128, np.uint8), f[:1]
-soft_ref = grade.lab_stats(grade.to_lab(((f[0].astype(int) + 128) // 2).astype(np.uint8)))
-hard_ref = grade.lab_stats(grade.to_lab(np.concatenate([np.zeros((64, 64, 3)), np.full((64, 64, 3), 255)], 1).astype(np.uint8)))
-no_glow = {**grade.GRADE, "glow": (0, 4.0)}
-Ls = grade.to_lab(grade.grade_frames(sharp, st, soft_ref, no_glow))[..., 0].std()
-Ln = grade.to_lab(grade.grade_frames(sharp, st, None, no_glow))[..., 0].std()
-Lh = grade.to_lab(grade.grade_frames(sharp, st, hard_ref, no_glow))[..., 0].std()
-assert Ls < Ln * 0.9 and abs(Lh - Ln) < 1e-3, (Ls, Ln, Lh)
-# 번짐: 경계가 부드러워진다 (가장 센 경계가 약해진다)
-edge = lambda x: np.abs(np.diff(grade.to_lab(x)[0, 32, :, 0])).max()  # noqa: E731
-assert edge(grade.grade_frames(sharp, st)) < edge(grade.grade_frames(sharp, st, None, no_glow))
+# 키프레임(크림·하늘색 파스텔)에서 시작해 영상 모델 버릇대로 0.25초 만에 어두워지고(L −10) 진해지는(채도 1.5배) 클립
+kf = np.zeros((64, 128, 3), np.uint8)
+kf[:, :64], kf[:, 64:] = (235, 205, 180), (190, 220, 240)
+kf_lab = grade.to_lab(kf)
+
+
+def drifted(t):
+    lab = kf_lab.copy()
+    lab[..., 0] -= 10 * t
+    lab[..., 1:] *= 1 + 0.5 * t
+    return grade.from_lab(lab)
+
+
+clip = np.stack([drifted(min(1.0, i / 6)) for i in range(48)])
+ref = grade.stats(kf_lab)
+g = grade.grade_frames(clip, ref)
+Lm = lambda x: grade.to_lab(x)[..., 0].mean()  # noqa: E731
+chroma = lambda x: np.hypot(*np.moveaxis(grade.to_lab(x)[..., 1:], -1, 0)).mean()  # noqa: E731
+assert Lm(clip[30]) < Lm(kf) - 9 and abs(Lm(g[30]) - Lm(kf)) < 1.5, (Lm(clip[30]), Lm(g[30]), Lm(kf))  # 밝기를 되돌린다
+assert chroma(clip[30]) > chroma(kf) * 1.4 and abs(chroma(g[30]) / chroma(kf) - 1) < 0.1, (chroma(g[30]), chroma(kf))  # 채도도
+assert abs(Lm(g[0]) - Lm(kf)) < 3  # 첫 프레임(키프레임과 같다)은 거의 그대로
+same = np.repeat(clip[30:31], 8, 0)
+assert (np.diff(grade.grade_frames(same, ref).astype(int), axis=0) == 0).all()  # 같은 프레임은 같은 결과 (깜빡이지 않는다)
+# 끝 그림(다음 씬 키프레임)이 있으면 목표가 시간에 따라 그쪽으로 간다
+kf2 = kf_lab.copy()
+kf2[..., 0] -= 10
+g2 = grade.grade_frames(np.repeat(kf[None], 24, 0), ref, grade.stats(kf2))
+assert abs(Lm(g2[0]) - Lm(kf)) < 2 and abs(Lm(g2[-1]) - (Lm(kf) - 10)) < 2, (Lm(g2[0]), Lm(g2[-1]), Lm(kf))
+# 시작 그림이 없으면 하이라이트 어깨만 (흰색이 없는 화면은 그대로)
+assert np.abs(grade.grade_frames(clip[:4]).astype(int) - clip[:4]).max() <= 1
+# 흰 화면은 키프레임도 흰색이어도 눈부시게 날아가지 않는다
+white = np.full((4, 32, 32, 3), 255, np.uint8)
+assert grade.to_lab(grade.grade_frames(white, grade.stats(grade.to_lab(white[0]))))[..., 0].max() < 98
 
 # 합성 전 후보정: 생성 영상마다 한 번(복사해 넣은 씬은 같은 파일), 영상이 바뀌면 다시, 안 쓰는 파일은 지운다, 실패하면 원본
 d = Path(tempfile.mkdtemp())
@@ -293,7 +299,12 @@ g0 = d / got["scenes/000/clip.mp4"]
 assert g0.name.startswith("000_") and grade.probe(g0)[:2] == (128, 72)
 assert len(grade.read_frames(g0, 128, 72)) == len(grade.read_frames(d / "scenes/000/clip.mp4", 128, 72))
 white = grade.read_frames(d / got["scenes/003/clip.mp4"], 128, 72)
-assert grade.to_lab(white)[..., 0].max() < 93  # 흰 화면도 눈부시지 않게
+assert grade.to_lab(white)[..., 0].max() < 98  # 흰 화면도 눈부시지 않게
+raw0 = grade.read_frames(d / "scenes/000/clip.mp4", 128, 72)[5].reshape(-1, 3).mean(0)
+assert np.abs(grade.read_frames(g0, 128, 72)[5].reshape(-1, 3).mean(0) - (200, 120, 60)).sum() < np.abs(raw0 - (200, 120, 60)).sum()
+# 끝 그림이 바뀌어도 다시 만든다 (편집기 메모의 끝 그림)
+Image.new("RGB", (128, 72), (90, 60, 40)).save(d / "end.png")
+assert p.graded_path(d, {**sc[0], "end_override": "end.png"}, sc) != p.graded_path(d, sc[0], sc)
 assert p.clip_color(d, sc[0]) and p._load(p.scene_dir(d, 0) / "color.json")["file"] == g0.name  # 색 맞추기는 후보정한 영상으로
 mt = g0.stat().st_mtime
 assert p.grade_clips(d, sc) == got and g0.stat().st_mtime == mt  # 그대로면 다시 만들지 않는다

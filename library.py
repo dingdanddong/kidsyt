@@ -8,8 +8,11 @@ library/<이름>/
   training/      학습 이미지: 00.png(3D 기준 그림), <번호>.png(고른 것), <번호>_a<시도>.png(생성 시도), picked.json
   lora.json      학습 상태 {"state", "kernel"(Kaggle)·"pod"(RunPod), "url", "file", "trigger", "message", ...}
   job.log        학습 이미지 생성·학습 작업 기록 (화면에 보여준다)
+  2d/            2D 화풍 학습 (2D 프로젝트용): base/, base.png(2D 기준 그림), training/, lora.json, samples/ 등 위와 같은 구성.
+                 3D 학습 파일은 그대로 두고 따로 학습한다. LoRA 파일은 kidsyt_<id>2d.safetensors, 트리거 단어는 3D와 같다
 
-작업은 프로젝트 실행처럼 별도 프로세스로 돌아서 브라우저를 닫아도 계속된다: python library.py base|images|train|resume|runpod <이름>
+작업은 프로젝트 실행처럼 별도 프로세스로 돌아서 브라우저를 닫아도 계속된다:
+python library.py base|images|train|resume|runpod <이름> [3d|2d]
 """
 
 import json
@@ -123,6 +126,17 @@ def set_desc(name, desc):
     p._save(char_dir(name) / "meta.json", m)
 
 
+def set_gait(name, gait):
+    """걷는 방식 (two·four, 그 밖: 정하지 않음). 이 캐릭터를 쓰는 프로젝트는 프로젝트에서 따로 정하지 않았으면 이 값을 쓴다
+    (pipeline.char_gait). 학습 이미지·LoRA와는 상관없다 (영상·키프레임 프롬프트에 문장으로 들어간다)."""
+    m = meta(name)
+    if gait in p.GAITS:
+        m["gait"] = gait
+    else:
+        m.pop("gait", None)
+    p._save(char_dir(name) / "meta.json", m)
+
+
 def users(name):
     """이 캐릭터를 쓰는 프로젝트 [(프로젝트 폴더, 캐릭터 번호)] (프로젝트의 characters/<번호>.name이 이 이름)."""
     out = []
@@ -145,7 +159,7 @@ def delete(name):
         return "학습·생성 중에는 지울 수 없습니다. 끝나거나 중지한 뒤에 지우세요."
     if busy := [proj.name for proj, _ in users(name) if p.running(proj)]:
         return f"이 캐릭터를 쓰는 프로젝트가 실행 중입니다: {', '.join(busy)}. 끝나거나 중지한 뒤에 지우세요."
-    for f in {lora_file(name), (lora(name) or {}).get("file")} - {None, ""}:
+    for f in {x for st in p.STYLES for x in (lora_file(name, st), lora(name, st).get("file"))} - {None, ""}:
         (p.COMFY_LORAS / f).unlink(missing_ok=True)
     for proj, k in users(name):
         (proj / "characters" / f"{k}.name").unlink()
@@ -169,16 +183,26 @@ def copy_to_project(name, proj, k):
     (out / f"{k}.name").write_text(name)
 
 
+def sdir(name, style="3d"):
+    """화풍별 학습 폴더: 3D는 캐릭터 폴더 그대로(예전 구성), 2D는 그 안의 2d/."""
+    return char_dir(name) if style == "3d" else char_dir(name) / "2d"
+
+
+def train_id(name, style="3d"):
+    """학습 결과·Kaggle 데이터셋·노트북 이름에 쓰는 id (2D는 뒤에 2d를 붙여 3D와 섞이지 않게)."""
+    return meta(name)["id"] + ("" if style == "3d" else style)
+
+
 def trigger(name):
-    return f"kds{meta(name)['id']}"  # 실제 단어와 겹치지 않는 고유 단어
+    return f"kds{meta(name)['id']}"  # 실제 단어와 겹치지 않는 고유 단어 (화풍마다 같다: 한 프로젝트에는 한 화풍 LoRA만 건다)
 
 
-def lora_file(name):
-    return f"kidsyt_{meta(name)['id']}.safetensors"
+def lora_file(name, style="3d"):
+    return f"kidsyt_{train_id(name, style)}.safetensors"
 
 
-def lora(name):
-    return p._load(char_dir(name) / "lora.json") or {}
+def lora(name, style="3d"):
+    return p._load(sdir(name, style) / "lora.json") or {}
 
 
 def lora_2d(name):
@@ -190,45 +214,59 @@ def lora_2d(name):
 # ── 3D 기준 그림 ─────────────────────────────────────────────────
 
 
-def base(name):
-    """고른 3D 기준 그림 (없으면 None)."""
-    return f if (f := char_dir(name) / "base.png").exists() else None
+def base(name, style="3d"):
+    """고른 기준 그림 (그 화풍, 없으면 None)."""
+    return f if (f := sdir(name, style) / "base.png").exists() else None
 
 
-def base_candidates(name):
-    return sorted((char_dir(name) / "base").glob("c_*.png"))
+def base_candidates(name, style="3d"):
+    return sorted((sdir(name, style) / "base").glob("c_*.png"))
 
 
-def make_base(name):
-    """원본으로 3D 기준 그림 후보를 새로 만든다 (예전 후보는 지운다)."""
-    for f in base_candidates(name):
+def make_base(name, style="3d"):
+    """원본으로 그 화풍의 기준 그림 후보를 새로 만든다 (예전 후보는 지운다)."""
+    for f in base_candidates(name, style):
         f.unlink()
+    kind = p.STYLE_NAMES[style]
     try:
-        p.working(char_dir(name), "base", "3D 기준 그림 후보 만드는 중")
-        p.make_bases(char_dir(name) / "image.png", char_dir(name) / "base", "c")
+        p.working(char_dir(name), "base", f"{kind} 기준 그림 후보 만드는 중")
+        make = p.make_flats if style == "2d" else p.make_bases
+        make(char_dir(name) / "image.png", sdir(name, style) / "base", "c")
     finally:
         p.comfy_free()
         p.working(char_dir(name))
-    print(f"== 3D 기준 그림 후보 {p.BASE_CANDS}장 완료. 화면에서 하나를 고르세요.", flush=True)
+    print(f"== {kind} 기준 그림 후보 {p.BASE_CANDS}장 완료. 화면에서 하나를 고르세요.", flush=True)
 
 
-def set_base(name, cand=None, data=None):
-    """후보(cand: 파일 이름)나 직접 올린 3D 그림(data)을 기준 그림으로. 학습 이미지는 예전 기준 그림으로 만든 것이라 지운다
-    (다시 만든다). 이미 학습한 LoRA는 남지만, 기준 그림이 바뀌었으니 다시 학습해야 맞다."""
-    src = char_dir(name) / "base" / cand if cand else BytesIO(data)
-    _save_png(ImageOps.exif_transpose(Image.open(src)), char_dir(name) / "base.png")
-    shutil.rmtree(train_dir(name), ignore_errors=True)
+def set_base(name, cand=None, data=None, style="3d", original=False):
+    """후보(cand: 파일 이름)나 직접 올린 그림(data), original이면 원본(이미 그 화풍 그림일 때)을 그 화풍의 기준 그림으로.
+    학습 이미지는 예전 기준 그림으로 만든 것이라 지운다 (다시 만든다). 이미 학습한 LoRA는 남지만, 기준 그림이 바뀌었으니
+    다시 학습해야 맞다."""
+    src = (char_dir(name) / "image.png" if original else sdir(name, style) / "base" / cand if cand else BytesIO(data))
+    sdir(name, style).mkdir(exist_ok=True)
+    _save_png(ImageOps.exif_transpose(Image.open(src)), sdir(name, style) / "base.png")
+    shutil.rmtree(train_dir(name, style), ignore_errors=True)
 
 
 # ── 학습 이미지 ──────────────────────────────────────────────────
 
 
-def spec():
-    return json.loads(PROMPTS.read_text())
+# 2D 학습 이미지: training/prompts.json의 공통 문장 중 3D 화풍 부분만 2D로 바꾼다 (각도·표정·동작 항목은 같다)
+COMMON_3D = "3D animated movie look (soft rounded shapes, smooth materials, soft lighting)"
+COMMON_2D = "2D cartoon look (flat colors, clean outlines, simple shading)"
 
 
-def train_dir(name):
-    return char_dir(name) / "training"
+def spec(style="3d"):
+    sp = json.loads(PROMPTS.read_text())
+    if style == "2d":
+        if COMMON_3D not in sp["common"]:
+            raise RuntimeError("training/prompts.json의 공통 문장에서 3D 화풍 부분을 찾지 못했습니다 (2D 학습 이미지용으로 바꿀 곳).")
+        sp["common"] = sp["common"].replace(COMMON_3D, COMMON_2D)
+    return sp
+
+
+def train_dir(name, style="3d"):
+    return sdir(name, style) / "training"
 
 
 def best_attempt(sims):
@@ -245,24 +283,24 @@ def _scorer(ref):
     return lambda f: round((embed([Image.open(f).convert("RGB")]) @ base.T).item(), 3)
 
 
-def current(info, it):
-    """고른 학습 이미지 기록(info)이 지금 항목(it)·화풍으로 만든 것인지. 예전 2D로 만든 이미지는 다시 만든다."""
-    return bool(info) and info.get("name") == it["name"] and info.get("style") == p.STYLE_ID
+def current(info, it, style="3d"):
+    """고른 학습 이미지 기록(info)이 지금 항목(it)·화풍으로 만든 것인지. 예전(3D 전) 2D로 만든 이미지는 다시 만든다."""
+    return bool(info) and info.get("name") == it["name"] and info.get("style") == style
 
 
-def make_images(name, score=None):
-    """학습 이미지를 만든다. 3D 기준 그림을 참조로 번호마다 1장 만들어 기준 그림과 유사도를 재고, SIM_MIN 미만이면 RETRIES번까지
+def make_images(name, score=None, style="3d"):
+    """학습 이미지를 만든다. 그 화풍의 기준 그림을 참조로 번호마다 1장 만들어 기준 그림과 유사도를 재고, SIM_MIN 미만이면 RETRIES번까지
     다시 만든다. 가장 나은 시도를 <번호>.png로 둔다. 이미 고른 번호(직접 올린 것 포함)는 건너뛴다. score: 시험용 대체 점수 함수.
-    prompts.json이 바뀌어 번호의 항목이 달라졌거나 예전 화풍(2D)으로 만든 번호는 예전 시도를 지우고 새로 만든다."""
-    if not base(name):
-        raise RuntimeError("3D 기준 그림을 먼저 고르세요 (캐릭터 화면 위쪽).")
-    d, sp = train_dir(name), spec()
+    prompts.json이 바뀌어 번호의 항목이 달라졌거나 다른 화풍으로 만든 번호는 예전 시도를 지우고 새로 만든다."""
+    if not base(name, style):
+        raise RuntimeError(f"{p.STYLE_NAMES[style]} 기준 그림을 먼저 고르세요 (캐릭터 화면 위쪽).")
+    d, sp = train_dir(name, style), spec(style)
     d.mkdir(parents=True, exist_ok=True)
-    ref = p._on_white(base(name))
-    _save_png(ref, d / "00.png")  # 기준 그림도 학습에 넣는다 (2D 원본은 넣지 않는다: 화풍이 섞인다)
+    ref = p._on_white(base(name, style))
+    _save_png(ref, d / "00.png")  # 기준 그림도 학습에 넣는다 (원본은 넣지 않는다: 화풍이 섞일 수 있다)
     picked = p._load(d / "picked.json") or {}
     scores = p._load(d / "scores.json") or {}
-    todo = [it for it in sp["items"] if not current(picked.get(it["no"]), it)]
+    todo = [it for it in sp["items"] if not current(picked.get(it["no"]), it, style)]
     for it in todo:  # 예전 항목으로 만든 시도·점수가 새 항목에 섞이지 않게
         for f in d.glob(f"{it['no']}_a*.png"):
             f.unlink()
@@ -285,7 +323,7 @@ def make_images(name, score=None):
                 if ok:
                     break
             _copy(d / best, d / f"{no}.png")
-            picked[no] = {"name": it["name"], "from": best, "sim": scores[best], "ok": ok, "style": p.STYLE_ID}
+            picked[no] = {"name": it["name"], "from": best, "sim": scores[best], "ok": ok, "style": style}
             p._save(d / "picked.json", picked)
             mark = "" if ok else f" ⚠ {1 + RETRIES}번 모두 {SIM_MIN} 미만"
             print(f"학습 이미지 {n}/{len(todo)}: {no} {it['name']} · 유사도 {scores[best]}{mark}", flush=True)
@@ -295,25 +333,25 @@ def make_images(name, score=None):
     print("== 학습 이미지 완료. 빨간색 이미지는 다시 올리거나 그대로 학습할 수 있습니다.", flush=True)
 
 
-def reupload(name, no, file):
+def reupload(name, no, file, style="3d"):
     """직접 그린 이미지로 바꾼다. 직접 올린 이미지는 유사도를 재지 않는다."""
-    d = train_dir(name)
+    d = train_dir(name, style)
     d.mkdir(parents=True, exist_ok=True)
     _save_png(p._on_white(file), d / f"{no}.png")
     picked = p._load(d / "picked.json") or {}
-    picked[no] = {"name": next(it["name"] for it in spec()["items"] if it["no"] == no), "uploaded": True, "style": p.STYLE_ID}
+    picked[no] = {"name": next(it["name"] for it in spec()["items"] if it["no"] == no), "uploaded": True, "style": style}
     p._save(d / "picked.json", picked)
 
 
-def images(name):
+def images(name, style="3d"):
     """번호마다 {"no", "name", "path", "sim", "state"}. state: ok, low(기준 미달), uploaded(직접 올림), missing.
-    다른 항목(prompts.json이 바뀌기 전)이나 예전 화풍(2D)으로 만든 이미지는 missing으로 본다."""
-    d = train_dir(name)
+    다른 항목(prompts.json이 바뀌기 전)이나 다른 화풍으로 만든 이미지는 missing으로 본다."""
+    d = train_dir(name, style)
     picked = p._load(d / "picked.json") or {}
     out = []
     for it in spec()["items"]:
         info, f = picked.get(it["no"]), d / f"{it['no']}.png"
-        if not current(info, it):
+        if not current(info, it, style):
             info = None
         state = ("missing" if not info or not f.exists() else "uploaded" if info.get("uploaded")
                  else "ok" if info["ok"] else "low")
@@ -321,8 +359,8 @@ def images(name):
     return out
 
 
-def low_count(name):
-    return sum(i["state"] == "low" for i in images(name))
+def low_count(name, style="3d"):
+    return sum(i["state"] == "low" for i in images(name, style))
 
 
 # ── Kaggle 학습 ──────────────────────────────────────────────────
@@ -346,14 +384,22 @@ def kaggle_api():
     return api
 
 
-def notebook(name):
-    """학습 노트북에 이 캐릭터의 설정(이름·트리거 단어)과 현재 프롬프트의 설명 글을 넣는다."""
+# 2D 학습 노트북: DOP 일반 이름과 확인용 그림 문장의 화풍만 바꾼다
+NOTEBOOK_2D = {'DOP_CLASS = "3D cartoon character"': 'DOP_CLASS = "2D cartoon character"',
+               "3D animated movie style, soft lighting": "2D cartoon style, flat colors, clean outlines"}
+
+
+def notebook(name, style="3d"):
+    """학습 노트북에 이 캐릭터의 설정(이름·트리거 단어)과 현재 프롬프트의 설명 글을 넣는다. 2D는 화풍 문장도 2D로."""
     nb = json.loads(NOTEBOOK.read_text())
     caps = "CAPTIONS = {  # training/prompts.json의 번호별 설명 글\n" + "".join(
         f'    "{it["no"]}": "{it["caption"]}",\n' for it in spec()["items"]) + "}\n"
     for c in nb["cells"]:
         src = "".join(c["source"])
-        src = re.sub(r'^NAME = "[^"]*"', f'NAME = "{meta(name)["id"]}"', src, flags=re.M)
+        if style == "2d":
+            for a, b in NOTEBOOK_2D.items():
+                src = src.replace(a, b)
+        src = re.sub(r'^NAME = "[^"]*"', f'NAME = "{train_id(name, style)}"', src, flags=re.M)
         src = re.sub(r'^TRIGGER = "[^"]*"', f'TRIGGER = "{trigger(name)}"', src, flags=re.M)
         src = re.sub(r"^CAPTIONS = \{.*?^\}\n", lambda _: caps, src, flags=re.M | re.S)
         c["source"] = src.splitlines(True)
@@ -386,42 +432,42 @@ def _publish(api, ds, data, title, notes):
         raise RuntimeError(f"Kaggle 데이터셋 올리기 실패: {resp.error}")
 
 
-def _upload(api, name, user, work, sleep=time.sleep):
+def _upload(api, name, user, work, sleep=time.sleep, style="3d"):
     """학습 이미지를 비공개 데이터셋으로 올리고(있으면 새 버전) 준비될 때까지 기다린다."""
-    cid = meta(name)["id"]
-    ds = f"{user}/kidsyt-{cid}"
+    c = train_id(name, style)
+    ds = f"{user}/kidsyt-{c}"
     data = work / "data"
     shutil.rmtree(data, ignore_errors=True)
     data.mkdir(parents=True)
-    shutil.copy(train_dir(name) / "00.png", data / "00.png")
-    for it in images(name):  # 지금 목록의 이미지만 (예전 목록에서 남은 번호 파일은 올리지 않는다)
+    shutil.copy(train_dir(name, style) / "00.png", data / "00.png")
+    for it in images(name, style):  # 지금 목록의 이미지만 (예전 목록에서 남은 번호 파일은 올리지 않는다)
         shutil.copy(it["path"], data / it["path"].name)
-    _publish(api, ds, data, f"kidsyt {cid}", "학습 이미지 갱신")
+    _publish(api, ds, data, f"kidsyt {c}", "학습 이미지 갱신")
     return _wait_ready(api, ds, sleep)
 
 
-def _upload_resume(api, name, user, work, ckpt, sleep=time.sleep):
+def _upload_resume(api, name, user, work, ckpt, sleep=time.sleep, style="3d"):
     """이어서 학습할 중간본(LoRA + optimizer.pt)을 따로 비공개 데이터셋으로 올린다. 노트북의 이어하기 칸이 찾아 쓴다.
     파일이 수백 MB라 준비되는 데 더 오래 걸릴 수 있다."""
-    cid = meta(name)["id"]
-    ds = f"{user}/kidsyt-{cid}-resume"
+    rid = train_id(name, style)
+    ds = f"{user}/kidsyt-{rid}-resume"
     data = work / "resume_data"
     shutil.rmtree(data, ignore_errors=True)
     data.mkdir(parents=True)
     shutil.copy(ckpt, data / ckpt.name)
     if (opt := ckpt.parent / "optimizer.pt").exists():
         shutil.copy(opt, data / "optimizer.pt")
-    _publish(api, ds, data, f"kidsyt {cid} resume", ckpt.stem)
+    _publish(api, ds, data, f"kidsyt {rid} resume", ckpt.stem)
     return _wait_ready(api, ds, sleep, minutes=30)
 
 
-def _push(api, name, user, sources, work):
+def _push(api, name, user, sources, work, style="3d"):
     """학습 노트북을 비공개로 올린다. 올리면 Kaggle이 GPU에서 바로 실행한다. sources: 붙일 데이터셋 (학습 이미지, 이어할 중간본)."""
-    cid = meta(name)["id"]
+    cid = train_id(name, style)
     kernel = work / "kernel"
     shutil.rmtree(kernel, ignore_errors=True)
     kernel.mkdir(parents=True)
-    (kernel / "train.ipynb").write_text(json.dumps(notebook(name), ensure_ascii=False))
+    (kernel / "train.ipynb").write_text(json.dumps(notebook(name, style), ensure_ascii=False))
     p._save(kernel / "kernel-metadata.json", {
         "id": f"{user}/kidsyt-train-{cid}", "title": f"kidsyt train {cid}", "code_file": "train.ipynb",
         "language": "python", "kernel_type": "notebook", "is_private": True, "enable_gpu": True,
@@ -469,19 +515,19 @@ def _resume_ck(api, info, cid, work):
     return ck
 
 
-def _install(name, out, info, save):
+def _install(name, out, info, save, style="3d"):
     """받은 학습 결과(out)의 LoRA를 ComfyUI에 넣고 확인용 그림을 저장소에 둔다."""
-    cid, d = meta(name)["id"], char_dir(name)
-    found = next(out.rglob(f"{cid}.safetensors"), None)
+    c, d = train_id(name, style), sdir(name, style)
+    found = next(out.rglob(f"{c}.safetensors"), None)
     if not found:
         raise RuntimeError("학습 결과에 LoRA 파일이 없습니다. 학습 기록을 확인하세요.")
     p.COMFY_LORAS.mkdir(parents=True, exist_ok=True)
-    shutil.copy(found, p.COMFY_LORAS / lora_file(name))
+    shutil.copy(found, p.COMFY_LORAS / lora_file(name, style))
     shutil.rmtree(d / "samples", ignore_errors=True)  # 학습 중 만든 확인용 그림
-    if (samples := out / "output" / cid / "samples").exists():
+    if (samples := out / "output" / c / "samples").exists():
         shutil.copytree(samples, d / "samples")
-    save(state="done", file=lora_file(name), trigger=trigger(name), message="")
-    print(f"== 학습 완료: {lora_file(name)} (트리거 단어 {trigger(name)})"
+    save(state="done", file=lora_file(name, style), trigger=trigger(name), message="")
+    print(f"== 학습 완료: {lora_file(name, style)} (트리거 단어 {trigger(name)})"
           + (f" · {info['partial']} 중간본" if info.get("partial") else ""), flush=True)
 
 
@@ -491,14 +537,15 @@ def _progress(out, cid):
     return json.loads(f.read_text()) if f else None
 
 
-def train(name, api=None, sleep=time.sleep, resume=False):
+def train(name, api=None, sleep=time.sleep, resume=False, style="3d"):
     """학습 이미지를 Kaggle에 올려 학습을 맡기고, 끝날 때까지 상태를 확인해 결과 LoRA를 ComfyUI에 넣는다.
     이미 맡긴 학습이 진행 중이면(화면을 다시 띄운 경우 등) 올리지 않고 상태 확인부터 이어 한다.
     Kaggle은 한 번에 12시간까지만 돌려서, 노트북이 그 전에 마지막 중간 저장에서 스스로 멈춘다. 그러면 그 중간본을 받아 따로 올리고
-    다음 실행에서 이어 학습한다 (KAGGLE_RUNS번까지 자동). resume: 실패한 학습을 마지막 중간본에서 이어 한다 (화면의 이어서 학습)."""
-    d, work = char_dir(name), char_dir(name) / "kaggle"
-    cid = meta(name)["id"]
-    info = lora(name)
+    다음 실행에서 이어 학습한다 (KAGGLE_RUNS번까지 자동). resume: 실패한 학습을 마지막 중간본에서 이어 한다 (화면의 이어서 학습).
+    style: 학습할 화풍 (2D는 library/<이름>/2d/)."""
+    d, work = sdir(name, style), sdir(name, style) / "kaggle"
+    cid = train_id(name, style)
+    info = lora(name, style)
     api = api or kaggle_api()
     user = api.get_config_value(api.CONFIG_NAME_USER)
 
@@ -510,11 +557,11 @@ def train(name, api=None, sleep=time.sleep, resume=False):
         save(state="uploading")
         if ck:  # 이어 할 때 학습 이미지는 그대로다 (이미 올린 데이터셋을 다시 붙인다)
             print(f"{ck[0]}스텝 중간본을 올립니다 (수백 MB라 몇 분 걸릴 수 있다)", flush=True)
-            sources = [f"{user}/kidsyt-{cid}", _upload_resume(api, name, user, work, ck[1], sleep)]
+            sources = [f"{user}/kidsyt-{cid}", _upload_resume(api, name, user, work, ck[1], sleep, style)]
         else:
             print("Kaggle에 학습 이미지를 올립니다", flush=True)
-            sources = [_upload(api, name, user, work, sleep)]
-        kernel, url = _push(api, name, user, sources, work)
+            sources = [_upload(api, name, user, work, sleep, style)]
+        kernel, url = _push(api, name, user, sources, work, style)
         save(state="queued", kernel=kernel, url=url)
         print(f"학습을 맡겼습니다 ({info['run']}번째 실행" + (f", {ck[0]}스텝부터" if ck else "") + f"): {url}", flush=True)
 
@@ -531,7 +578,7 @@ def train(name, api=None, sleep=time.sleep, resume=False):
                                        "있다). Kaggle로 학습(처음부터)이나 RunPod로 학습을 누르세요. 이제 노트북이 12시간 전에 스스로 멈춰 중간본을 남깁니다.")
             run = info.get("run", 1) + 1 if ck else 1
             info.clear()
-            save(started=time.strftime("%Y-%m-%d %H:%M"), style=p.STYLE_ID, run=run, resumed_from=ck[0] if ck else 0)
+            save(started=time.strftime("%Y-%m-%d %H:%M"), style=style, run=run, resumed_from=ck[0] if ck else 0)
             launch(ck)
         while True:
             state = _wait(api, info, save, sleep)
@@ -558,7 +605,7 @@ def train(name, api=None, sleep=time.sleep, resume=False):
                 raise RuntimeError(f"Kaggle 실행 {KAGGLE_RUNS}번으로도 끝나지 않았습니다 (마지막 중간본 {ck[0]}스텝). "
                                    "이어서 학습을 누르면 한 번 더 이어 합니다.")
             raise RuntimeError(f"Kaggle 학습이 끝나지 못했습니다 ({state}). {info.get('failure') or ''}".strip())
-        _install(name, out, info, save)
+        _install(name, out, info, save, style)
     except Exception as e:
         if info.get("kernel"):  # 실패 원인을 볼 수 있게 Kaggle 실행 기록을 받아 둔다
             try:
@@ -617,20 +664,20 @@ def _sh(args):
     return r.stdout
 
 
-def runpod_script(name):
+def runpod_script(name, style="3d"):
     """학습 노트북의 코드 칸을 이어 붙인 스크립트. 경로를 Pod에 맞추고, Kaggle 12시간 제한 대신 RunPod 요금 상한까지 돈다."""
-    code = "\n\n".join("".join(c["source"]) for c in notebook(name)["cells"] if c["cell_type"] == "code")
+    code = "\n\n".join("".join(c["source"]) for c in notebook(name, style)["cells"] if c["cell_type"] == "code")
     code = code.replace("/kaggle/input", f"{RUNPOD_DIR}/input").replace("/kaggle/working", f"{RUNPOD_DIR}/working")
     return re.sub(r"^TIME_LIMIT_H = [\d.]+", f"TIME_LIMIT_H = {float(RUNPOD_HOURS)}", code, flags=re.M)
 
 
-def train_runpod(name, rp=None, sh=None, sleep=time.sleep):
+def train_runpod(name, rp=None, sh=None, sleep=time.sleep, style="3d"):
     """RunPod Pod를 빌려 학습 이미지(끊긴 학습이 있으면 그 마지막 중간본도)와 학습 스크립트를 SSH로 올려 돌리고,
     끝나면 결과 LoRA를 받아 ComfyUI에 넣는다. 끝나든 실패하든 중지하든 Pod는 지운다.
-    학습이 도는 중에 이 프로세스만 다시 뜨면(상태 다시 확인) 올리지 않고 상태 확인부터 이어 한다."""
-    d, work = char_dir(name), char_dir(name) / "runpod"
-    cid = meta(name)["id"]
-    info = lora(name)
+    학습이 도는 중에 이 프로세스만 다시 뜨면(상태 다시 확인) 올리지 않고 상태 확인부터 이어 한다. style: 학습할 화풍."""
+    d, work = sdir(name, style), sdir(name, style) / "runpod"
+    cid = train_id(name, style)
+    info = lora(name, style)
     rp, sh = rp or runpod_api, sh or _sh
     D = RUNPOD_DIR
 
@@ -667,7 +714,7 @@ def train_runpod(name, rp=None, sh=None, sleep=time.sleep):
             if stale := info.get("pod"):  # 준비하다 끊긴 Pod가 남아 있으면 지운다
                 rp("DELETE", f"/pods/{stale}")
             info.clear()
-            save(state="uploading", started=time.strftime("%Y-%m-%d %H:%M"), style=p.STYLE_ID, run=run,
+            save(state="uploading", started=time.strftime("%Y-%m-%d %H:%M"), style=style, run=run,
                  resumed_from=ck[0] if ck else 0)
             if not RUNPOD_SSH.exists():
                 RUNPOD_SSH.parent.mkdir(parents=True, exist_ok=True)
@@ -697,10 +744,10 @@ def train_runpod(name, rp=None, sh=None, sleep=time.sleep):
             stage = work / "upload"
             shutil.rmtree(stage, ignore_errors=True)
             (stage / "data").mkdir(parents=True)
-            shutil.copy(train_dir(name) / "00.png", stage / "data/00.png")
-            for it in images(name):
+            shutil.copy(train_dir(name, style) / "00.png", stage / "data/00.png")
+            for it in images(name, style):
                 shutil.copy(it["path"], stage / "data" / it["path"].name)
-            (stage / "train.py").write_text(runpod_script(name))
+            (stage / "train.py").write_text(runpod_script(name, style))
             (stage / "cleanup.py").write_text(RUNPOD_CLEANUP)
             print("학습 이미지" + (f"와 {ck[0]}스텝 중간본" if ck else "") + "을 올립니다", flush=True)
             up([stage / "data"], f"{D}/input/")
@@ -745,7 +792,7 @@ def train_runpod(name, rp=None, sh=None, sleep=time.sleep):
         if (prog := _progress(out, cid)) and not prog.get("done"):
             info["partial"] = f"{prog['step']}/{prog['steps']}스텝"
             print(f"RunPod 요금 상한({RUNPOD_HOURS}시간) 안에 끝내지 못해 {info['partial']} 중간본을 씁니다", flush=True)
-        _install(name, out, info, save)
+        _install(name, out, info, save, style)
     except BaseException as e:  # 중지(SIGTERM → SystemExit)도 실패로 남긴다
         save(state="error", message=str(e) or type(e).__name__)
         raise
@@ -762,11 +809,11 @@ def train_runpod(name, rp=None, sh=None, sleep=time.sleep):
             save()
 
 
-def log_tail(name, n=20):
+def log_tail(name, n=20, style="3d"):
     """마지막 Kaggle 실행 기록에서 실패 원인 부분: 마지막 오류(Traceback·Error·SystemExit)부터, 없으면 끝 n줄.
     기록은 [{"stream_name", "time", "data"}, ...] 형식이고, 끝에는 Kaggle이 노트북을 HTML로 바꾸는 nbconvert 기록이
     붙어 실패 원인을 가리므로 뺀다."""
-    logs = sorted((char_dir(name) / "kaggle" / "output").glob("*.log"))
+    logs = sorted((sdir(name, style) / "kaggle" / "output").glob("*.log"))
     if not logs:
         return ""
     text = logs[-1].read_text()
@@ -795,17 +842,18 @@ def log_tail(name, n=20):
 # ── 작업 실행 ────────────────────────────────────────────────────
 
 
-def start(name, job):
-    """3D 기준 그림 후보(base), 학습 이미지 생성(images), Kaggle 학습(train), 이어서 학습(resume)을 별도 프로세스로 띄운다."""
+def start(name, job, style="3d"):
+    """기준 그림 후보(base), 학습 이미지 생성(images), Kaggle 학습(train), 이어서 학습(resume), RunPod 학습(runpod)을 별도
+    프로세스로 띄운다. style: 3d·2d (캐릭터 하나에 작업은 화풍과 상관없이 한 번에 하나)."""
     d = char_dir(name)
     if p.running(d):
         return
-    cmd = [sys.executable, __file__, job, name]
+    cmd = [sys.executable, __file__, job, name, style]
     # 잠자기 방지: 생성은 이 Mac에서 돌고, RunPod 학습은 끝나면 결과를 받아 Pod를 지워야 한다 (Kaggle 학습은 Kaggle에서 돈다)
     if job in ("base", "images", "runpod") and Path("/usr/bin/caffeinate").exists():
         cmd = ["/usr/bin/caffeinate", "-i", *cmd]
     with open(d / "job.log", "a") as log:  # 화면은 마지막 시작 줄부터만 보여준다
-        log.write(JOB_TITLE[job] + "\n")
+        log.write(JOB_TITLE[job].replace("3D ", "") + f" ({p.STYLE_NAMES[style]})\n")
         log.flush()
         subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, cwd=p.ROOT)
 
@@ -813,12 +861,13 @@ def start(name, job):
 def job_log(name):
     f = char_dir(name) / "job.log"
     lines = f.read_text().splitlines() if f.exists() else []
-    starts = [i for i, line in enumerate(lines) if line.startswith(tuple(JOB_TITLE.values()))]
+    starts = [i for i, line in enumerate(lines) if line.startswith(tuple(JOB_TITLE.values()) + tuple(t.replace("3D ", "") for t in JOB_TITLE.values()))]
     return lines[starts[-1]:] if starts else lines
 
 
 if __name__ == "__main__":
     job, name = sys.argv[1], sys.argv[2]
+    style = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] in p.STYLES else "3d"
     d = char_dir(name)
     for _ in range(20):  # 화면이 실행 여부를 확인하느라 잠깐 잠금을 쥘 수 있다
         if lock := p._lock(d):
@@ -828,5 +877,6 @@ if __name__ == "__main__":
         sys.exit("이미 실행 중입니다.")
     (d / "run.pid").write_text(str(os.getpgrp()))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("중지됨"))
-    {"base": make_base, "images": make_images, "train": train, "resume": lambda n: train(n, resume=True),
-     "runpod": train_runpod}[job](name)
+    {"base": lambda n: make_base(n, style), "images": lambda n: make_images(n, style=style),
+     "train": lambda n: train(n, style=style), "resume": lambda n: train(n, resume=True, style=style),
+     "runpod": lambda n: train_runpod(n, style=style)}[job](name)

@@ -79,15 +79,25 @@ FRAME_STEP = 4  # 영상 모델의 프레임 수 규칙: Wan 4n+1 (LTX로 바꾸
 # 화면을 늘려 채운다 (응가송 긴 씬들은 0.08~0.25초). 끝 화면은 다음 씬 키프레임이라 잠깐 멈췄다 이어진다
 CLIP_FRAMES_MAX = 109
 SCENE_MIN, SCENE_MAX = 3.0, 5.0
-# 화풍: 영상은 모두 3D 애니메이션 영화풍이다. 키프레임·영역·Animate 프롬프트, 기획 지시, 3D 기준 그림·학습 이미지가 이 문장을 쓴다.
-# STYLE_ID는 학습 이미지·LoRA·프로젝트 캐릭터 그림이 어느 화풍으로 만들어졌는지 적는 표시다 (예전 2D로 만든 것은 다시 만든다)
-STYLE = ("3D animated movie style, soft rounded shapes, smooth detailed materials, soft cinematic lighting with gentle shadows, "
-         "children's animation.")
+# 화풍: 프로젝트마다 3D(기본)·2D를 고른다 (settings.json "style", style_of). 키프레임·Animate 프롬프트, 기획 지시, 캐릭터 기준 그림·
+# 학습 이미지가 그 화풍 문장을 쓴다. 2D는 윤곽선 있는 단색 면이라 작은 영상 모델(5B)이 프레임마다 다시 그려도 덜 무너졌다
+# (충치 괴물 씬 30·36: 키프레임 유사도 2D 0.81·0.92, 3D 0.72·0.73). 3D는 털·재질이 살아 있는 대신 큰 동작에서 뭉개진다.
+# STYLE_ID는 학습 이미지·LoRA를 3D로 만들었다는 표시다 (2D 학습은 library/<이름>/2d/에 따로 둔다)
+STYLES = {"3d": ("3D animated movie style, soft rounded shapes, smooth detailed materials, soft cinematic lighting with gentle "
+                 "shadows, children's animation."),
+          "2d": "2D cartoon, flat colors, clean outlines, children's animation style."}
+STYLE_NAMES = {"3d": "3D", "2d": "2D"}
+STYLE = STYLES["3d"]
 STYLE_ID = "3d"
-SEEDS = 3  # 씬당 후보 수
-# 씬당 영상 생성 시도 횟수 (시도마다 후보 SEEDS개). 다 쓰고도 통과한 후보가 없으면 움직임만 모자란 후보(구제), 그것도 없으면
-# 대체 화면(줌·서서히 바뀜)으로 간다. 예전에는 2 (미달이면 시드를 바꿔 한 번 더). 고칠 씬은 편집기 메모로
-CLIP_TRIES = 1
+# 영상 모델이 만드는 초당 프레임. 2D는 12fps(On Twos: 한 그림을 두 프레임씩)로 만들어 합성 때 24fps로 늘린다. 프레임이 절반이라
+# 생성이 40~46% 빨랐고(3스텝 기준 146~157초 → 83~91초) 2D에서는 끊김이 어색하지 않다. 영상 모델은 프레임마다 비슷한 만큼 움직여
+# 초당 움직임은 줄어든다 (달리는 씬은 절반). 8fps는 소품이 사라지고 손이 번져 쓰지 않는다. 3D는 끊겨 보여 24fps
+GEN_FPS = {"3d": 24, "2d": 12}
+# 씬당 후보 수와 시도 횟수: 후보 1개를 만들어 검수하고, 미달이면 시드를 바꿔 1개 더 (시도마다 후보 SEEDS개). 다 쓰고도 통과한
+# 후보가 없으면 움직임만 모자란 후보(구제), 그것도 없으면 대체 화면(줌·서서히 바뀜)으로 간다. 고칠 씬은 편집기 메모로.
+# 예전에는 후보 3개 × 1번 (셋 중 검수가 고름)
+SEEDS = 1
+CLIP_TRIES = 2
 # 한 컷에서 앞 씬의 마지막 프레임으로 이어 붙이는 최대 씬 수. 넘으면 새 키프레임으로 다시 시작해 변형이 쌓이지 않게 한다.
 # 3이었을 때 입·눈이 뭉개진 마지막 프레임을 다음 씬이 물려받아 얼굴이 점점 무섭게 바뀌어서 2로 줄였다. 그래도 쌓이면 1(씬마다 새 키프레임)
 SHOT_MAX = 2
@@ -97,7 +107,19 @@ LOCATION_REF = True  # 같은 장소가 앞 컷에 나왔으면 그 키프레임
 # 뭉개진 프레임을 물려받아 컷 안에서 변형이 쌓였다. 끝을 고정하면 움직임이 그 사이를 채우게 돼 관절이 꺾이는 일도 줄 것으로 본다
 # (Wan 2.2 5B는 끝 프레임 조건으로 학습되지 않아 효과는 샘플 곡으로 확인한다). False면 예전처럼 마지막 프레임에서 잇는다
 ANCHORS = True
-CLIP_SEC = 170  # 클립 하나 생성 시간 (M5 Max, FastWan 4스텝). 1024×576 실측 85초 → 1280×704(+참조 패널)는 토큰이 약 1.5배라 약 2배로 어림
+# 영상 생성: Wan 2.2 5B + FastWan 3스텝 가속 (lcm, cfg 1, workflows/i2v*.json). 정식 단계(가속 없이 uni_pc 20스텝, cfg 5)도
+# 시험했다 (충치 괴물 씬 1·30·36, 2D·3D): 가만히 있는 씬은 색이 키프레임과 비슷하게 남아 더 좋았지만, 달리기·두 캐릭터 씬은
+# 프롬프트를 곧이곧대로 따라 뒤돌아 달려가거나('욕실 쪽으로') 띠 효과를 그리고('힘차게') 화면이 뿌옇거나 소품이 손에서 떨어졌다.
+# 가속은 프롬프트를 약하게 따라 첫 장면을 살짝 움직여 형태를 지켰다. 클립당 시간도 5~6배(3D 약 14분)라 가속을 쓴다.
+# 가속이 진하게 바꾸는 색(1초 안에 어두워지고 채도·대비가 오름)은 합성 때 후보정(grade.py)이 키프레임에 맞춰 되돌린다
+CLIP_CFG = 1.0  # FastWan은 cfg 1로 증류됐다 (cfg 1이면 부정 프롬프트는 계산하지 않는다)
+# Wan 공식 부정 프롬프트 (워크플로의 {{NEGATIVE}}). cfg가 1보다 클 때만 걸린다
+WAN_NEGATIVE = ("色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，"
+                "残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，"
+                "背景人很多，倒着走")
+# 클립 하나 생성 시간 (M5 Max, 3스텝 가속, 1280×704 + 참조 패널). 3D 81프레임 실측 146~160초, 2D 12fps 41프레임 83~91초.
+# 예상 시간 안내에 쓴다
+CLIP_SEC = {"3d": 155, "2d": 90}
 # 키프레임 영역 분할: 캐릭터가 둘 이상인 컷은 화면을 캐릭터마다 세로 띠로 나눠, 띠마다 그 캐릭터의 프롬프트·참조·LoRA만 보게 한다
 # (두 캐릭터가 한 몸으로 섞이는 것을 막는다). 배경은 화면 전체에 약하게(KF_GLOBAL_W) 깐다. 띠 경계는 KF_REGION_FEATHER px씩 섞는다.
 # 껐다: klein으로 퐁퐁이+황금응가를 그려 보니 화면이 뿌옇게 바래고 캐릭터가 복제되거나 변기와 합쳐졌다 (유사도 0.36~0.63).
@@ -109,6 +131,7 @@ KF_REGION_FEATHER = 48
 # comfy_nodes). 학습 없는 in-context 방식이라 효과는 샘플 곡으로 확인한다. 캔버스가 넓어져 클립 생성이 느려진다
 REF_PANEL = True
 PANEL_W = 320
+GUTTER_W = 32  # 화면과 참조 패널 사이 여백 (comfy_nodes의 gutter_width). 모델이 경계에 그리는 칸막이 선(정식 단계는 거의 매 프레임, 3스텝 가속도 가끔)을 여기로 보낸다
 # 특수 동작: 씬에 뼈대(막대기 인간 등) 영상을 올리면 그 씬만 Wan Animate 2로 뼈대의 움직임을 캐릭터에 입힌다 (workflows/animate.json)
 DRIVE = "drive"  # 프로젝트 안 뼈대 영상 폴더: drive/<씬 번호 3자리>.<확장자>
 # 만화 캐릭터 검수 (checks.py): SAM2로 캐릭터를 하나씩 찾아 잘라 원본과 비교하고, 영상에서는 따라가며 모양이 갑자기 바뀌는지 본다.
@@ -197,9 +220,10 @@ def scene_dir(proj, i):
     return proj / "scenes" / f"{i:03d}"
 
 
-def scene_frames(s):
-    """씬 경계를 전체 타임라인의 프레임 번호로 반올림해서, 씬이 많아도 오디오와 어긋나지 않는다."""
-    return round(s["end"] * FPS) - round(s["start"] * FPS)
+def scene_frames(s, fps=FPS):
+    """씬 경계를 전체 타임라인의 프레임 번호로 반올림해서, 씬이 많아도 오디오와 어긋나지 않는다. fps: 영상 모델이 만드는 초당 프레임
+    (2D는 12, gen_fps). 합성은 늘 FPS(24)로 한다."""
+    return round(s["end"] * fps) - round(s["start"] * fps)
 
 
 def gen_frames(n):
@@ -801,11 +825,11 @@ def retime_tale(proj):
         reset_keyframes(proj)
         split_tale(proj)
         return
-    redo = []
+    redo, fps = [], gen_fps(proj)
     for s, t in zip(m["scenes"], new):
-        had = min(gen_frames(scene_frames(s)), CLIP_FRAMES_MAX)  # 지금 영상이 가진 프레임 수
+        had = min(gen_frames(scene_frames(s, fps)), CLIP_FRAMES_MAX)  # 지금 영상이 가진 프레임 수
         s["start"], s["end"] = t["start"], t["end"]
-        if scene_frames(s) > had + round(RETIME_SLACK * FPS) and (scene_dir(proj, s["id"]) / "clip.mp4").exists():
+        if scene_frames(s, fps) > had + round(RETIME_SLACK * fps) and (scene_dir(proj, s["id"]) / "clip.mp4").exists():
             _clear(proj, s["id"])
             redo.append(s["id"] + 1)
     m.pop("retime", None)
@@ -1113,7 +1137,7 @@ SCENE_PROMPT = """너는 유아(만 1~5세)용 동요 3D 애니메이션 연출�
 # 표정을 콘티에서 정한 씬은 얼굴 묘사를 코드가 붙인다 (expression_text). LLM이 또 쓰면 big happy smile과 부딪힌다
 KEYFRAME_FIELD = f"""- keyframe_prompt: 이 컷 첫 장면 이미지 프롬프트, 영어 2~3문장. 등장 캐릭터가 배경 속에서 이 씬의 주 동작을 막 시작한
   자세: 가사가 말하는 행동이 그림 한 장으로도 보이게 몸 방향, 팔다리·머리 위치, 닿아 있는 물건을 쓴다.
-  캐릭터 얼굴이 화면 쪽으로 보이게 한다. {{face}} {STYLE}"""
+  캐릭터 얼굴이 화면 쪽으로 보이게 한다. {{face}} {{style}}"""
 FACE_FIELD = {True: "얼굴 표정은 쓰지 않는다 (위 '표정'의 얼굴 묘사가 따로 붙는다).", False: "표정도 쓴다."}
 DETAIL_FIELD = """  카메라가 extreme close-up이다: {name}의 어느 부위(예: 이빨, 발톱, 등판, 꼬리)를 화면 가득 크게 보여 주는지
   첫 문장에 쓴다 (예: An extreme close-up of {name}'s big round teeth). 몸 전체나 다른 캐릭터는 그리지 않는다."""
@@ -1220,7 +1244,7 @@ TALE_SCENE_PROMPT = """너는 어린이(만 3~7세)용 3D 애니메이션 동화
 
 TALE_KEYFRAME_FIELD = f"""- keyframe_prompt: 이 컷 첫 장면 이미지 프롬프트, 영어 2~3문장. 등장 캐릭터가 배경 속에서 이 씬의 행동을 막 시작한
   자세: 내레이션이 말하는 장면이 그림 한 장으로도 보이게 몸 방향, 팔다리·머리 위치, 닿아 있는 물건을 쓴다.
-  캐릭터 얼굴이 화면 쪽으로 보이게 한다. {{face}} {STYLE}"""
+  캐릭터 얼굴이 화면 쪽으로 보이게 한다. {{face}} {{style}}"""
 TALE_MOTION_FIELD = """- motion_prompt: 이 씬 {dur:.0f}초 동안의 움직임 프롬프트, 영어 1~2문장. {start}
   위 '장면'의 행동 하나를 씬 처음부터 끝까지 자연스럽게, 또렷하게 한다. 동작을 여러 개 늘어놓지 않는다 (주 동작 하나에, 꼭 필요하면
   작은 곁동작 하나). 캐릭터는 씬이 끝날 때까지 움직임을 이어 간다 (가만히 서 있기·바라보기·기다리기만으로 끝내지 않는다).
@@ -1369,10 +1393,29 @@ def emotion_names(s, names):
 
 
 def characters(proj):
-    """[(원본 이미지, 설명), ...]. 캐릭터 번호는 1부터: characters/1.png, characters/1.txt
+    """[(이 프로젝트 화풍의 캐릭터 그림, 설명), ...]. 캐릭터 번호는 1부터: characters/1.png(3D 기준 그림 또는 올린 그림),
+    characters/1.txt. 2D 프로젝트는 2D 기준 그림 characters/flat/1.png (아직 안 골랐으면 원본). 키프레임 참조·참조 패널·검수가 쓴다.
     캐릭터 저장소에서 가져온 캐릭터는 characters/1.name에 저장소 이름이 있다."""
     pngs = sorted((proj / "characters").glob("*.png"), key=lambda f: int(f.stem))
-    return [(f, f.with_suffix(".txt").read_text().strip()) for f in pngs]
+    style = style_of(proj)
+    return [(char_ref(proj, int(f.stem), style), f.with_suffix(".txt").read_text().strip()) for f in pngs]
+
+
+def char_main(proj, k):
+    """캐릭터 k의 그림 파일 characters/<k>.png (3D 기준 그림을 골랐으면 그 그림, 아니면 올린 그림). 화풍과 상관없이 칸의 본 그림."""
+    return proj / "characters" / f"{k}.png"
+
+
+def char_original(proj, k):
+    """캐릭터 k의 원본 (3D 기준 그림을 고르기 전 그림): characters/2d/<k>.png, 고른 적 없으면 지금 그림."""
+    return f if (f := char_2d(proj, k)).exists() else char_main(proj, k)
+
+
+def char_ref(proj, k, style=None):
+    """화풍별 캐릭터 그림: 3D는 characters/<k>.png, 2D는 고른 2D 기준 그림(flat/<k>.png), 아직이면 원본."""
+    if (style or style_of(proj)) == "2d":
+        return f if (f := char_flat(proj, k)).exists() else char_original(proj, k)
+    return char_main(proj, k)
 
 
 def char_name(proj, k):
@@ -1381,12 +1424,79 @@ def char_name(proj, k):
     return f.read_text().strip() if f.exists() else None
 
 
+# 걷는 방식: 캐릭터마다 두 발(two)·네 발(four). 영상 모델은 캐릭터 설명을 받지 않고 움직임 프롬프트와 첫 프레임만 본다. 퐁퐁이는
+# 학습 이미지에서 두 발로 걷는데, 설명('puppy-like', 'front paws')과 기획 LLM이 쓴 프롬프트('paws', 'tail wagging', 'runs')가
+# 강아지 낱말뿐이라 영상에서 강아지처럼 몸을 숙이고 네 발로 달렸다. 정해 두면 기획 LLM이 읽는 캐릭터 설명과, 걷기·서기·달리기가 나오는
+# 키프레임·영상 프롬프트에 문장을 붙이고, 두 발 캐릭터만 나오는 씬은 부정 프롬프트에 네 발 걷기를 넣는다 (네 발 공룡이 섞이면 안 넣는다.
+# 부정 프롬프트는 cfg가 1보다 클 때만 걸린다: 3스텝 가속(cfg 1)에서는 문장만 효과가 있다).
+# 프로젝트 characters/<번호>.gait (none: 정하지 않음), 없으면 저장소 캐릭터의 meta.json "gait"
+GAITS = {"two": "두 발", "four": "네 발"}
+GAIT_TEXT = {"two": "{name} stands, walks and runs upright on its two legs like a person, never on all fours.",
+             "four": "{name} walks and runs on all four legs."}
+GAIT_NEGATIVE = "四足行走，四肢着地奔跑，像狗一样趴着跑"
+MOVE_WORDS = re.compile(r"\b(walk|run|step|jump|hop|stand|rush|dash|chase|march|skip|leap|stride|scurr|trot|gallop|bounc|crouch|"
+                        r"approach|move[sd]? (forward|toward|away|back|closer))", re.I)
+
+
+def char_gait(proj, k):
+    """캐릭터 k의 걷는 방식 (two·four) 또는 None (정하지 않음)."""
+    f = proj / "characters" / f"{k}.gait"
+    if f.exists():
+        g = f.read_text().strip()
+    else:
+        name = char_name(proj, k)
+        g = (_load(LIBRARY / name / "meta.json") or {}).get("gait") if name else None
+    return g if g in GAITS else None
+
+
+def set_gait(proj, k, gait):
+    """프로젝트 캐릭터 k의 걷는 방식 (None: 정하지 않음 — 저장소 캐릭터의 값도 쓰지 않는다)."""
+    (proj / "characters" / f"{k}.gait").write_text(gait if gait in GAITS else "none")
+
+
+def gaits(proj):
+    """{캐릭터 번호: 걷는 방식} (정한 캐릭터만)."""
+    return {k: g for k in range(1, len(characters(proj)) + 1) if (g := char_gait(proj, k))}
+
+
+def gait_text(s, names, gaits, text):
+    """text(키프레임·움직임 프롬프트)에 걷기·서기·달리기가 나오면 등장 캐릭터마다 걷는 방식 문장. 앉아 있는 장면에 붙이면 일으켜
+    세울 수 있어서 움직임 낱말이 있을 때만."""
+    if not gaits or not names or not MOVE_WORDS.search(text or ""):
+        return ""
+    return " ".join(GAIT_TEXT[g].format(name=f"{names[k - 1][:1].upper()}{names[k - 1][1:]}")
+                    for k in s.get("cast") or [] if (g := gaits.get(k)) and k <= len(names))
+
+
+def gait_negative(s, gaits):
+    """두 발 캐릭터만 나오고 움직이는 씬이면 영상 부정 프롬프트에 붙일 네 발 걷기."""
+    who = s.get("cast") or []
+    return GAIT_NEGATIVE if who and all(gaits.get(k) == "two" for k in who) and MOVE_WORDS.search(s.get("motion_prompt") or "") else ""
+
+
+def with_gait(proj, chars):
+    """기획 LLM에 줄 캐릭터 설명에 걷는 방식 문장을 붙인다 (프롬프트에 'paws'로 네 발 걸음을 쓰지 않게)."""
+    return [(f, desc + (" " + GAIT_TEXT[g].format(name="It") if (g := char_gait(proj, k)) else ""))
+            for k, (f, desc) in enumerate(chars, 1)]
+
+
+def lib_lora(name, style):
+    """저장소 캐릭터의 그 화풍 학습 기록 (없으면 {}). 3D는 library/<이름>/lora.json, 2D는 library/<이름>/2d/lora.json.
+    3D로 바꾸기 전에 2D로 학습한 예전 기록(lora.json에 화풍 표시가 없음)은 2D 학습으로 본다 (3D로 다시 학습하면 덮인다)."""
+    if style == "2d":
+        info = _load(LIBRARY / name / "2d" / "lora.json") or {}
+        old = _load(LIBRARY / name / "lora.json") or {}
+        return info or (old if old.get("style") in (None, "2d") else {})
+    info = _load(LIBRARY / name / "lora.json") or {}
+    return info if info.get("style") == STYLE_ID else {}
+
+
 def char_lora(proj, k):
-    """캐릭터 k가 학습을 마친 저장소 캐릭터면 (LoRA 파일 이름, 트리거 단어), 아니면 None."""
+    """캐릭터 k가 프로젝트 화풍으로 학습을 마친 저장소 캐릭터면 (LoRA 파일 이름, 트리거 단어), 아니면 None.
+    다른 화풍으로 학습한 LoRA는 그 화풍 프롬프트와 부딪혀 쓰지 않는다 (참조 그림만으로 그린다)."""
     name = char_name(proj, k)
-    info = _load(LIBRARY / name / "lora.json") if name else None
-    # 예전 2D 학습 이미지로 학습한 LoRA는 3D 프롬프트와 부딪혀 쓰지 않는다 (캐릭터 화면에서 3D로 다시 학습)
-    return (info["file"], info["trigger"]) if info and info.get("state") == "done" and info.get("style") == STYLE_ID else None
+    info = lib_lora(name, style_of(proj)) if name else {}
+    return (info["file"], info["trigger"]) if info.get("state") == "done" else None
 
 
 def is_shot(s):
@@ -1521,7 +1631,7 @@ def plan(proj):
     scenes = m["scenes"]
     if "story" not in m and all(s.get("motion_prompt") for s in scenes):
         return
-    chars = characters(proj)
+    chars = with_gait(proj, characters(proj))  # 설명에 걷는 방식 문장을 붙여 기획 LLM이 네 발 걸음을 쓰지 않게
     scenario = (proj / "scenario.txt").read_text().strip()
     views = lyric_views(scenes, subtitle_lines(proj, m))  # 씬마다 실제로 불리는 가사와 주 가사
     with llm(PLAN_MODEL):
@@ -1539,7 +1649,7 @@ def plan(proj):
                 _save(proj / "manifest.json", m)
         for s in scenes:
             if not s.get("motion_prompt") or needs_anchor(s):  # 이 기능 전에 기획한 이어지는 씬은 시작 장면만 채운다
-                _plan_scene(s, m, scenario, views)
+                _plan_scene(s, m, scenario, views, style_text(proj))
                 _save(proj / "manifest.json", m)
                 print(f"기획 {s['id'] + 1}/{len(scenes)}: {s['description']}"
                       + (f" [{emotion_names(s, m['story']['characters'])}]" if s.get("emotions") else ""), flush=True)
@@ -1691,7 +1801,7 @@ def _plan_story(m, chars, scenario, views=None):
                  layout=layout(story["characters"], f["cast"], f["positions"]))
 
 
-def _plan_scene(s, m, scenario, views=None):
+def _plan_scene(s, m, scenario, views=None, style=STYLE):
     """한 씬의 키프레임 프롬프트(새 컷만)·움직임 프롬프트를 받아 s에 넣는다. views: 씬별 가사 (lyric_views)."""
     scenes, names = m["scenes"], m["story"]["characters"]
     views = views or lyric_views(scenes, [])
@@ -1710,7 +1820,7 @@ def _plan_scene(s, m, scenario, views=None):
     face = FACE_FIELD[bool(expression_text(s, names))]
     tale_mode = m.get("mode") == "tale"  # 동화: 가사·후렴·박자 대신 내레이션 문장 (TALE_* 프롬프트)
     kf_field, mo_field = (TALE_KEYFRAME_FIELD, TALE_MOTION_FIELD) if tale_mode else (KEYFRAME_FIELD, MOTION_FIELD)
-    fields = ([(kf_field if shot else ANCHOR_FIELD).format(face=face)] if "keyframe_prompt" in keys else []) + (
+    fields = ([(kf_field if shot else ANCHOR_FIELD).format(face=face, style=style)] if "keyframe_prompt" in keys else []) + (
         [DETAIL_FIELD.format(name=names[s["cast"][0] - 1])] if "keyframe_prompt" in keys and detail(s) else []) + (
         [mo_field.format(dur=dur, start=start)] if "motion_prompt" in keys else [])
     # 같은 가사를 부른 가장 앞 씬의 움직임: 같은 가사는 같은 동작으로 (아이는 되풀이를 알아보고 따라 한다)
@@ -2364,8 +2474,62 @@ def make_bases(src, out_dir, prefix, n=BASE_CANDS):
             comfy("keyframe.json", ref, f, prompt=BASE_PROMPT, seed=random.randrange(2**31), width=BASE_W, height=BASE_H)
 
 
+# 2D 기준 그림 (2D 프로젝트): 원본이 2D 그림이면 원본을 그대로 고를 수 있고, 원본이 3D 그림(사진으로 넣은 충치괴물 등)이면 2D로
+# 옮긴 후보 중에서 고른다. characters/flat/<k>.png, 후보는 characters/flat_cands/<k>_<n>.png. 저장소 캐릭터는 저장소에서 고른
+# 2D 기준 그림(library/<이름>/2d/base.png)을 가져온다. 3D 기준 그림(characters/<k>.png)은 그대로 두어 화풍을 바꿔도 남는다
+FLAT_PROMPT = ("Turn the character in the reference image into a 2D cartoon character drawing. Keep its design exactly the same: "
+               "body shape, proportions (head, body and leg size), colors, patterns and every item it wears or holds. Do not add "
+               f"anything it does not have. {STYLES['2d']} Simple flat shading. Front view, standing still, calm expression, full "
+               "body, centered. Plain pure white background, no floor and no shadow on the ground. Only this one character.")
+
+
+def make_flats(src, out_dir, prefix, n=BASE_CANDS):
+    """캐릭터 그림 한 장 → 2D 기준 그림 후보 n장 (<prefix>_<번호>.png). 이미 있는 후보는 건너뛴다."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ref = _on_white(src)
+    for i in range(n):
+        if not (f := out_dir / f"{prefix}_{i}.png").exists():
+            comfy("keyframe.json", ref, f, prompt=FLAT_PROMPT, seed=random.randrange(2**31), width=BASE_W, height=BASE_H)
+
+
+def char_flat(proj, k):
+    """캐릭터 k의 2D 기준 그림 (고르면 생긴다)."""
+    return proj / "characters" / "flat" / f"{k}.png"
+
+
+def flat_candidates(proj, k):
+    return sorted((proj / "characters" / "flat_cands").glob(f"{k}_*.png"))
+
+
+def pick_flat(proj, k, cand=None, data=None):
+    """후보(cand)나 직접 올린 그림(data)을 캐릭터 k의 2D 기준 그림으로. 둘 다 없으면 원본 그대로 (원본이 2D 그림일 때).
+    2D 프로젝트면 참조 그림이 바뀌었으니 키프레임부터 다시 만든다."""
+    src = (proj / "characters" / "flat_cands" / cand if cand else BytesIO(data) if data is not None else char_original(proj, k))
+    char_flat(proj, k).parent.mkdir(exist_ok=True)
+    ImageOps.exif_transpose(Image.open(src)).convert("RGBA").save(char_flat(proj, k))
+    if style_of(proj) == "2d":
+        reset_keyframes(proj)
+
+
+def unpick_flat(proj, k):
+    """2D 기준 그림을 다시 고른다 (후보는 남는다)."""
+    if char_flat(proj, k).exists():
+        char_flat(proj, k).unlink()
+        if style_of(proj) == "2d":
+            reset_keyframes(proj)
+
+
+def sync_flats(proj):
+    """저장소 캐릭터가 저장소에서 2D 기준 그림을 골라 두었으면 그 그림을 쓴다."""
+    for k in range(1, len(characters(proj)) + 1):
+        name = char_name(proj, k)
+        if name and not char_flat(proj, k).exists() and (f := LIBRARY / name / "2d" / "base.png").exists():
+            char_flat(proj, k).parent.mkdir(exist_ok=True)
+            shutil.copy(f, char_flat(proj, k))
+
+
 def char_2d(proj, k):
-    """캐릭터 k의 원본 2D 그림 (3D 기준 그림을 고르면 여기로 옮겨 둔다)."""
+    """캐릭터 k의 원본 그림 (3D 기준 그림을 고르면 여기로 옮겨 둔다. 이름과 달리 원본이 3D 그림일 수도 있다)."""
     return proj / "characters" / "2d" / f"{k}.png"
 
 
@@ -2379,7 +2543,9 @@ def base_candidates(proj, k):
 
 
 def bases_ready(proj):
-    return all(char_3d(proj, k) for k in range(1, len(characters(proj)) + 1))
+    """캐릭터마다 프로젝트 화풍의 기준 그림을 골랐는지 (3D: 3D 기준 그림, 2D: 2D 기준 그림)."""
+    ready = (lambda k: char_flat(proj, k).exists()) if style_of(proj) == "2d" else (lambda k: char_3d(proj, k))
+    return all(ready(k) for k in range(1, len(characters(proj)) + 1))
 
 
 def _set_base(proj, k, img):
@@ -2414,6 +2580,12 @@ def redo_bases(proj, k):
         f.unlink()
 
 
+def redo_flats(proj, k):
+    """캐릭터 k의 2D 기준 그림 후보를 지운다. 다음 실행에서 새로 만든다."""
+    for f in flat_candidates(proj, k):
+        f.unlink()
+
+
 def sync_bases(proj):
     """저장소 캐릭터가 저장소에서 3D 기준 그림을 골라 두었으면 그 그림을 쓴다 (3D 전에 만든 프로젝트도)."""
     for k in range(1, len(characters(proj)) + 1):
@@ -2423,12 +2595,16 @@ def sync_bases(proj):
 
 
 def char_bases(proj):
-    """3D 기준 그림이 없는 캐릭터마다 후보를 만든다 (저장소에서 고른 그림이 있으면 그것을 쓴다).
-    사람이 화면에서 고를 때까지 기획·키프레임으로 넘어가지 않는다 (run)."""
-    sync_bases(proj)
+    """프로젝트 화풍의 기준 그림이 없는 캐릭터마다 후보를 만든다 (저장소에서 고른 그림이 있으면 그것을 쓴다).
+    사람이 화면에서 고를 때까지 기획·키프레임으로 넘어가지 않는다 (run). 2D 후보는 원본(3D로 바꾸기 전 그림)으로 만든다."""
+    flat = style_of(proj) == "2d"
+    sync_flats(proj) if flat else sync_bases(proj)
     try:
         for k in range(1, len(characters(proj)) + 1):
-            if not char_3d(proj, k) and not base_candidates(proj, k):
+            if flat and not char_flat(proj, k).exists() and not flat_candidates(proj, k):
+                make_flats(char_original(proj, k), proj / "characters" / "flat_cands", str(k))
+                print(f"캐릭터 {k}: 2D 기준 그림 후보 {BASE_CANDS}장", flush=True)
+            elif not flat and not char_3d(proj, k) and not base_candidates(proj, k):
                 make_bases(proj / "characters" / f"{k}.png", proj / "characters" / "base", str(k))
                 print(f"캐릭터 {k}: 3D 기준 그림 후보 {BASE_CANDS}장", flush=True)
     finally:
@@ -2450,26 +2626,31 @@ def expression_text(s, names):
                     for k, e in zip(who, em) if e in EMOTIONS and k <= len(names))
 
 
-def motion_text(s, names=None):
+def motion_text(s, names=None, gaits=None):
     """영상 모델에 넣는 움직임 프롬프트. 자동 기획한 씬(pace 표시)은 주 동작 뒤에 표정 유지·빠르기·고정 카메라 문장을 붙인다:
     기획 LLM에 맡기면 씬마다 rapidly·energetic과 카메라 움직임을 썼다. 표정은 시작 그림(키프레임)이 정하고, 말로도 알려 줘야
-    영상 모델이 움직이며 입을 벌린 웃는 얼굴로 바꾸지 않는다. 예전 기획과 메모로 쓴 씬(사람이 정한 빠르기·카메라)은 그대로."""
+    영상 모델이 움직이며 입을 벌린 웃는 얼굴로 바꾸지 않는다. 예전 기획과 메모로 쓴 씬(사람이 정한 빠르기·카메라)은 그대로.
+    걷거나 달리는 씬은 캐릭터의 걷는 방식(gaits) 문장을 주 동작 바로 뒤에 붙인다."""
+    walk = gait_text(s, names, gaits, s["motion_prompt"])
     if s.get("pace") not in PACE:
-        return s["motion_prompt"]
+        return " ".join(x for x in (s["motion_prompt"].strip(), walk) if x)
     em, who = s.get("emotions") or [], s.get("cast") or []
     mood = " ".join(f"{names[k - 1][:1].upper()}{names[k - 1][1:]} is {EMOTIONS[e]['mood']}."
                     for k, e in zip(who, em) if e in EMOTIONS and k <= len(names)) if names and len(em) == len(who) else ""
-    return " ".join(x for x in (s["motion_prompt"].strip(), "" if detail(s) else mood, PACE[s["pace"]][1], CAMERA_STILL) if x)
+    return " ".join(x for x in (s["motion_prompt"].strip(), walk, "" if detail(s) else mood, PACE[s["pace"]][1], CAMERA_STILL)
+                    if x)
 
 
-def keyframe_text(s, names=None):
+def keyframe_text(s, names=None, gaits=None):
     """컷 첫 장면 프롬프트에 표정·배경·캐릭터 배치를 확실히 넣는다.
     흰·단색 배경 표현은 씬 배경으로 바꾸고, 따옴표 대사는 지우고, 표정(콘티의 emotions, names를 알 때)·배치(왼쪽부터 누구)·배경·
-    부드러운 조명·글자 없음 문장을 끝에 붙인다. 센 빛 표현은 부드러운 말로 바꾼다 (예전 콘티의 배경 문장도)."""
+    부드러운 조명·글자 없음 문장을 끝에 붙인다. 센 빛 표현은 부드러운 말로 바꾼다 (예전 콘티의 배경 문장도).
+    서거나 걷는 장면이면 캐릭터의 걷는 방식(gaits) 문장도 붙인다."""
     bg = soft_light(s.get("background", "").strip().rstrip("."))
+    walk = gait_text(s, names, gaits, s["keyframe_prompt"])
     if not bg:
-        return s["keyframe_prompt"]
-    return " ".join(x for x in (_clean_kf(s["keyframe_prompt"], bg), expression_text(s, names), camera_text(s),
+        return " ".join(x for x in (s["keyframe_prompt"], walk) if x)
+    return " ".join(x for x in (_clean_kf(s["keyframe_prompt"], bg), walk, expression_text(s, names), camera_text(s),
                                 None if detail(s) else s.get("layout"),
                                 f"The background is {bg}, filling the whole frame.", SOFT_LIGHT, NO_TEXT) if x)
 
@@ -2546,14 +2727,15 @@ def kf_lock(proj, scenes):
     return qa.get("recipes", {}).get(qa.get("selected"))
 
 
-def anchor_text(s, names=None):
+def anchor_text(s, names=None, gaits=None):
     """이어지는 씬의 키프레임 프롬프트: 앞 씬 키프레임(첫 참조 이미지)을 고쳐 그린다. 장소·빛·색감·구도·화풍은 그대로,
     자세·표정(콘티의 emotions)·위치만 바꾼다. 캐릭터 생김새는 캐릭터 원본(나머지 참조)대로: 원본은 웃는 얼굴이라, 표정이 정해진 씬은
     자세와 표정만은 원본을 따르지 말라고 적는다 (그러지 않으면 원본의 웃는 얼굴로 되돌아간다)."""
     bg = s.get("background", "").strip().rstrip(".")
     face = expression_text(s, names)
     return " ".join(x for x in (
-        "Edit the first reference image.", _clean_kf(s["keyframe_prompt"], bg) if bg else s["keyframe_prompt"], face,
+        "Edit the first reference image.", _clean_kf(s["keyframe_prompt"], bg) if bg else s["keyframe_prompt"],
+        gait_text(s, names, gaits, s["keyframe_prompt"]), face,
         "Keep the same place, background, lighting, colors, camera framing and art style as the first reference image.",
         "Keep every character exactly as in its own reference image: same shape, colors, outfit and accessories"
         + (" (only the pose and the facial expression change)." if face else "."),
@@ -2650,8 +2832,9 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
             refs = [_on_white(chars[k - 1][0]) for k in who if lora_ref or k != lk or strength is None]
             base_img = [Image.open(prev).convert("RGB")] if prev else []  # 이어지는 씬: 앞 씬 키프레임이 첫 참조
             refs = base_img + refs
-            prompt = ((memo_text(s) if s.get("memo") else anchor_text(s, names) if prev else keyframe_text(s, names))
-                      + size_text(s, chars, names))
+            walk = gaits(proj)
+            prompt = restyle((memo_text(s) if s.get("memo") else anchor_text(s, names, walk) if prev else keyframe_text(s, names, walk))
+                             + size_text(s, chars, names), style_of(proj))
             if strength is not None:
                 prompt += f" {names[lk - 1] if names else 'The character'} is {lora[1]}."
             if bg and refs:
@@ -2833,7 +3016,7 @@ def score(proj):
                 # 캐릭터 자리는 시작 그림 좌표다. 해상도를 올리기 전에 만든 시작 그림(1024×576)이면 배율이 다르다
                 scores[c.name].update(checker.track(pick, char_refs(proj, who), found, scale=(W // 2) / start_size(proj, s)[0],
                                                     sim_min=CHAR_SIM_MIN))
-            mo = clip_motion(frames, motion_boxes(proj, s, frames.shape[2] / start_size(proj, s)[0]))
+            mo = clip_motion(frames, motion_boxes(proj, s, frames.shape[2] / start_size(proj, s)[0]), clip_fps(c))
             scores[c.name]["motion"] = mo
             if mo < MOTION_MIN:
                 scores[c.name].setdefault("problems", []).append(f"{MOTION_LOW} (변화량 {mo} < {MOTION_MIN})")
@@ -2843,12 +3026,12 @@ def score(proj):
 MOTION_LOW = "움직임 적음"
 
 
-def motion_amount(frames, box=None, step=FPS // 4):
+def motion_amount(frames, box=None, fps=FPS):
     """클립이 얼마나 움직이는지: 1초에 box 폭의 몇 %만큼 움직이는지 (box가 없으면 화면 폭 대비).
     step 프레임(0.25초) 간격 밝기 변화를 밝기 기울기로 나눠 움직인 픽셀 수를 어림한다 (|∂I/∂t| ≈ |∇I|·속도). 그냥 밝기 변화량을 쓰면
     단색 캐릭터는 가장자리만 바뀌어 크게 뛰어도 작게 나온다. 장면이 서서히 바뀌는 순간에 흔들리지 않게 프레임 쌍의 가운뎃값을 쓴다.
     box(x0, y0, x1, y1, frames 좌표)가 있으면 그 안만 (캐릭터가 움직였는지를 보려고 나머지 배경은 뺀다)."""
-    g = np.asarray(frames, np.float32).mean(-1)
+    g, step = np.asarray(frames, np.float32).mean(-1), max(1, round(fps / 4))  # 0.25초 간격 (2D 12fps 클립은 3프레임)
     if box:
         x0, y0, x1, y1 = (int(round(v)) for v in box)
         g = g[:, max(y0, 0):max(y1, 0), max(x0, 0):max(x1, 0)]
@@ -2858,7 +3041,7 @@ def motion_amount(frames, box=None, step=FPS // 4):
     a, b = g[:-step], g[step:]
     gy, gx = np.gradient(a, axis=(1, 2))
     px = np.abs(b - a).sum((1, 2)) / (np.hypot(gx, gy).sum((1, 2)) + 1e-6)
-    return round(float(np.median(px) / g.shape[2] * 100 * FPS / step), 2)
+    return round(float(np.median(px) / g.shape[2] * 100 * fps / step), 2)
 
 
 def start_size(proj, s):
@@ -2887,9 +3070,9 @@ def motion_boxes(proj, s, scale):
     return out
 
 
-def clip_motion(frames, boxes):
+def clip_motion(frames, boxes, fps=FPS):
     """클립의 움직임: 가장 많이 움직인 캐릭터 기준 (한 명이라도 움직이면 정지가 아니고, 한 명이라도 너무 빠르면 빠르다)."""
-    return max(motion_amount(frames, b) for b in boxes) if boxes else motion_amount(frames)
+    return max(motion_amount(frames, b, fps) for b in boxes) if boxes else motion_amount(frames, fps=fps)
 
 
 def scene_motion(proj, s):
@@ -3204,13 +3387,14 @@ def _clip(proj, s, out, drive, names, n_chars, n, end=None):
     프레임(<이름>_last.png: 완성 영상에 나오는 n-1번째 프레임)을 함께 받는다."""
     start, who = _on_white(start_image(proj, s)), cast(s, n_chars)
     frames = min(gen_frames(n), CLIP_FRAMES_MAX)  # 긴 씬은 모자란 끝을 합성 때 마지막 화면으로 채운다
-    common = dict(seed=random.randrange(2**31), width=W, height=H, frames=frames, fps=FPS, last=min(n, frames) - 1,
+    fps = FPS if drive else gen_fps(proj)  # n은 이 초당 프레임으로 센 씬 길이 (2D 12fps). 뼈대 영상은 24fps로 맞춰 둔다
+    common = dict(seed=random.randrange(2**31), width=W, height=H, frames=frames, fps=fps, last=min(n, frames) - 1,
                   also=[out.with_name(out.stem + "_last.png")])
     if drive:
         prep = scene_dir(proj, s["id"]) / "drive.mp4"
         if not prep.exists():
             _drive_clip(drive, prep, frames)
-        prompt = ANIMATE_PROMPT.format(cast=", ".join(names[k - 1] for k in who) if names else "the characters", style=STYLE,
+        prompt = ANIMATE_PROMPT.format(cast=", ".join(names[k - 1] for k in who) if names else "the characters", style=style_text(proj),
                                        bg=s.get("background") or "the same place as in the reference image")
         comfy("animate.json", start, out, files={"VIDEO": prep}, prompt=prompt, pose=s["motion_prompt"], **common)
         return  # 뼈대 영상은 끝 프레임을 고정할 수 없다 (다음 씬은 이 영상 마지막 프레임에서 잇는다, anchored)
@@ -3220,16 +3404,19 @@ def _clip(proj, s, out, drive, names, n_chars, n, end=None):
             print("ComfyUI의 kidsyt 노드가 예전 판이라 끝 프레임을 고정하지 않습니다. ./setup.sh 후 ComfyUI를 다시 시작하세요",
                   flush=True)
         end = None
-    prompt = motion_text(s, names)  # 주 동작 + (자동 기획 씬이면) 표정 유지·빠르기·고정 카메라
+    walk = gaits(proj)
+    prompt = restyle(motion_text(s, names, walk), style_of(proj))  # 주 동작 + 걷는 방식 + (자동 기획 씬이면) 표정·빠르기·고정 카메라
+    sampling = dict(cfg=CLIP_CFG, negative="，".join(x for x in (WAN_NEGATIVE, gait_negative(s, walk)) if x))
     if (REF_PANEL or end) and (WORKFLOWS / "i2v_ref.json").exists() and comfy_has("KidsytWanRefPanelLatent"):
         files = {"REF": panel_image(proj, who) if REF_PANEL else None, "END": _on_white(end) if end else None}
-        comfy("i2v_ref.json", start, out, files=files, prompt=prompt, panel=PANEL_W if REF_PANEL else 0, **common)
+        comfy("i2v_ref.json", start, out, files=files, prompt=prompt, panel=PANEL_W if REF_PANEL else 0, gutter=GUTTER_W,
+              **common, **sampling)
     else:
         if REF_PANEL and "panel" not in _warned:
             _warned.add("panel")
             print("ComfyUI에 참조 패널 노드(comfy_nodes)가 없어 패널 없이 만듭니다. ./setup.sh 후 ComfyUI를 다시 시작하세요",
                   flush=True)
-        comfy("i2v.json", start, out, prompt=prompt, **common)
+        comfy("i2v.json", start, out, prompt=prompt, **common, **sampling)
 
 
 def clips(proj):
@@ -3249,7 +3436,7 @@ def clips(proj):
                 if (prev / "last.png").exists():
                     shutil.copy(prev / "last.png", start)
                 else:  # 무손실 마지막 프레임을 저장하기 전에 만든 클립
-                    last_frame(prev / "clip.mp4", start, scene_frames(scenes[s["id"] - 1]))
+                    last_frame(prev / "clip.mp4", start, scene_frames(scenes[s["id"] - 1], round(clip_fps(prev / "clip.mp4"))))
             if start.exists():
                 ready.append(s)
         if not ready:
@@ -3266,11 +3453,12 @@ def clips(proj):
                           "(ComfyUI 업데이트, ./setup.sh 후 ComfyUI 다시 시작)", flush=True)
                     drive = None
                 working(proj, s["id"], f"{'뼈대 영상으로 ' if drive else ''}영상 만드는 중 (시도 {attempt + 1})")
-                n = scene_frames(s)
+                n = scene_frames(s, FPS if drive else gen_fps(proj))  # 영상 모델이 만들 프레임 수 (2D는 12fps로 센다)
                 for k in range(SEEDS):
                     out = d / f"c{attempt}_{k}.mp4"
                     if not out.exists():
                         _clip(proj, s, out, drive, names, n_chars, n, None if drive else end_image(proj, s, scenes))
+                        comfy_free()  # 후보마다 내린다: 정식 단계를 시험할 때 안 내리고 둘째 클립을 만들자 스왑으로 한 단계가 19분이 됐다
                 print(f"영상 생성 씬 {s['id'] + 1}/{len(scenes)} (시도 {attempt + 1}{', 뼈대 영상' if drive else ''})",
                       flush=True)
                 # 씬마다 모델을 내린다 (키프레임 단계처럼). 내리지 않고 씬 12개를 이어 만들었더니 ComfyUI가 42GB(RAM 36GB)까지 쌓여
@@ -3390,8 +3578,9 @@ COLOR_STRENGTH = 0.7
 COLOR_GAIN = (0.85, 1.15)
 COLOR_SHIFT = 12  # 0~255 밝기에서 채널마다 최대 이동
 SFX_FOLLOW = (-12.0, 6.0)  # 효과음 크기를 노래 음량에 따라 옮기는 범위 (dB)
-# 생성 영상 후보정 (grade.py: 부드럽게 '보통' + 조명 '낮춤'으로 고정). 영상 모델이 진하게·눈부시게 바꾼 색을 참고 영상(인형 느낌)
-# 쪽으로 되돌린다. 원본 클립과 검수는 그대로 두고 합성할 때만 쓴다 (graded/<씬>_<해시>.mp4, 영상·시작 그림이 바뀌면 다시 만든다)
+# 생성 영상 후보정 (grade.py: 키프레임에 맞추기). 영상 모델(3스텝 가속)이 어둡고 진하게 바꾼 밝기·대비·채도를 프레임마다 시작 그림
+# (키프레임) → 끝 그림(다음 씬 키프레임) 쪽으로 되돌린다. 원본 클립과 검수는 그대로 두고 합성할 때만 쓴다
+# (graded/<씬>_<해시>.mp4, 영상·시작·끝 그림이 바뀌면 다시 만든다)
 GRADE_ON = True
 GRADE_JOBS = 4  # 동시에 후보정하는 클립 수 (클립당 메모리 약 1.5GB)
 GRADED = "graded"
@@ -3405,15 +3594,20 @@ def _has_encoder(name, _cache={}):
 
 
 def graded_path(proj, s, scenes=None):
-    """씬 s 확정 영상의 후보정 파일 (프로젝트 기준 경로). 이름에 영상·시작 그림의 크기·시각과 후보정 값을 넣어, 하나라도 바뀌면
-    새로 만든다. 후보정을 껐거나 영상이 없으면 None."""
+    """씬 s 확정 영상의 후보정 파일 (프로젝트 기준 경로). 이름에 영상·시작·끝 그림의 크기·시각과 후보정 값을 넣어, 하나라도
+    바뀌면 새로 만든다. 후보정을 껐거나 영상이 없으면 None."""
     clip = scene_dir(proj, s["id"]) / "clip.mp4"
     if not GRADE_ON or not clip.exists():
         return None
-    ref = start_image(proj, s, scenes)
-    key = [clip.stat().st_size, clip.stat().st_mtime_ns, [ref.stat().st_size, ref.stat().st_mtime_ns] if ref.exists() else None,
-           grade.GRADE, grade.VERSION]
+    key = [[f.stat().st_size, f.stat().st_mtime_ns] if f and f.exists() else None for f in (clip, *grade_refs(proj, s, scenes))]
+    key += [grade.GRADE, grade.VERSION]
     return f"{GRADED}/{s['id']:03d}_{hashlib.sha1(json.dumps(key).encode()).hexdigest()[:12]}.mp4"
+
+
+def grade_refs(proj, s, scenes=None):
+    """후보정 목표 그림: (시작 그림, 끝 그림). 없는 것은 None (끝은 FLF로 고정한 씬만)."""
+    start, end = start_image(proj, s, scenes), end_image(proj, s, scenes)
+    return (start if start.exists() else None), (end if end and end.exists() else None)
 
 
 def grade_clips(proj, scenes):
@@ -3447,9 +3641,9 @@ def grade_clips(proj, scenes):
     for raw in todo:
         if len(running) >= GRADE_JOBS:
             finish()
-        part, ref = out[raw].replace(".mp4", ".part.mp4"), start_image(proj, scene_of[raw], scenes)
+        part, refs = out[raw].replace(".mp4", ".part.mp4"), grade_refs(proj, scene_of[raw], scenes)
         running.append((raw, part, subprocess.Popen([sys.executable, str(Path(grade.__file__).resolve()), raw, part,
-                                                      str(ref.resolve()) if ref.exists() else ""], cwd=proj)))
+                                                      *(str(f.resolve()) if f else "" for f in refs)], cwd=proj)))
     while running:
         finish()
     used = set(out.values())
@@ -3602,7 +3796,7 @@ def compose(proj, quality=None):
     title, logo = brand(proj, "title"), brand(proj, "logo")
     title_end = title_span(proj) if title else 0.0
     used, inputs, parts = set(), [], []
-    graded = grade_clips(proj, scenes)  # 생성 영상 후보정 (부드럽게·조명 낮춤). 같은 배경 색 맞추기도 후보정한 영상으로 잰다
+    graded = grade_clips(proj, scenes)  # 생성 영상 후보정 (키프레임에 맞추기). 같은 배경 색 맞추기도 후보정한 영상으로 잰다
     fixes = color_fixes(proj, scenes)
     half = round(overlays.TRANS_SEC / 2 * FPS)  # 겹치는 전환에서 컷 앞뒤로 늘리는 프레임
     xf = [xfade_in(s) for s in scenes]
@@ -3737,9 +3931,10 @@ def run(proj, until=None):
         step("씬 분할", (proj / "manifest.json").exists(), lambda: split_scenes(proj))
         step("노래 분석", not needs_music(_load(proj / "manifest.json")), lambda: analyze_music(proj))
     try:
-        step("캐릭터 3D 기준 그림", bases_ready(proj), lambda: char_bases(proj))
+        kind = STYLE_NAMES[style_of(proj)]
+        step(f"캐릭터 {kind} 기준 그림", bases_ready(proj), lambda: char_bases(proj))
         if not bases_ready(proj):
-            print("== 캐릭터 3D 기준 그림 후보를 만들었습니다. 화면에서 캐릭터마다 고른 뒤 다시 실행하세요", flush=True)
+            print(f"== 캐릭터 {kind} 기준 그림 후보를 만들었습니다. 화면에서 캐릭터마다 고른 뒤 다시 실행하세요", flush=True)
             return
         step("기획", False, lambda: plan(proj))
         step("키프레임", False, lambda: keyframes(proj))
@@ -3841,6 +4036,51 @@ def retire_final(proj):
 def settings(proj):
     """프로젝트 설정 (settings.json)."""
     return _load(proj / "settings.json") or {}
+
+
+def style_of(proj):
+    """프로젝트 화풍: 3d(기본, 화풍을 고르기 전 프로젝트 포함) 또는 2d."""
+    st = settings(proj).get("style")
+    return st if st in STYLES else "3d"
+
+
+def style_text(proj):
+    return STYLES[style_of(proj)]
+
+
+def gen_fps(proj):
+    """영상 모델이 만드는 초당 프레임 (2D 12, 3D 24). 합성은 24fps로 한다 (12fps 클립은 한 그림이 두 프레임씩)."""
+    return GEN_FPS[style_of(proj)]
+
+
+def clip_sec(proj):
+    """클립 하나 생성 시간 어림 (예상 시간 안내)."""
+    return CLIP_SEC[style_of(proj)]
+
+
+def clip_fps(video):
+    """영상 파일의 초당 프레임 (2D는 12, 예전·3D 클립은 24). 못 읽으면 FPS."""
+    try:
+        return float(grade.probe(video)[2])
+    except (StopIteration, AttributeError, ValueError, OSError):
+        return float(FPS)
+
+
+def set_style(proj, style):
+    """프로젝트 화풍을 바꾼다. 캐릭터 그림·화풍 문장·초당 프레임이 바뀌니 키프레임부터 다시 만든다 (기획은 그대로: 프롬프트 속
+    화풍 문장은 restyle이 바꾼다. 이전 완성 영상은 final_이전_<시각>.mp4로 남는다). 3D 기준 그림과 2D 기준 그림은 둘 다 남는다."""
+    if style in STYLES and style != style_of(proj):
+        set_setting(proj, "style", style)
+        reset_keyframes(proj)
+
+
+def restyle(text, style):
+    """프롬프트 속 다른 화풍 문장·낱말을 이 화풍으로 바꾼다. 기획 LLM이 '3D animated scene'처럼 화풍을 써 넣고, 화풍을 바꾼 프로젝트는
+    예전 화풍으로 기획한 프롬프트가 남아 있다."""
+    for other, t in STYLES.items():
+        if other != style:
+            text = text.replace(t, STYLES[style])
+    return re.sub(r"\b[23]D\b", STYLE_NAMES[style], text)
 
 
 def set_setting(proj, key, value):

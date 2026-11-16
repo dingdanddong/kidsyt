@@ -485,9 +485,46 @@ lib.set_base("뽀삐", data=buf.getvalue())
 assert Image.open(lib.base("뽀삐")).getpixel((0, 0)) == (0, 128, 0) and not d.exists()
 assert all(i["state"] == "missing" for i in lib.images("뽀삐"))
 
-# 작업 기록: 마지막 시작 줄부터
+# 작업 기록: 마지막 시작 줄부터 (화풍을 붙인 새 시작 줄도)
 (tmp / "library/뽀삐/job.log").write_text("== 학습 이미지를 만듭니다\nold\n== 학습을 시작합니다\nnew\n")
 assert lib.job_log("뽀삐") == ["== 학습을 시작합니다", "new"]
+(tmp / "library/뽀삐/job.log").write_text("== 학습을 시작합니다 (3D)\nold\n== 기준 그림 후보를 만듭니다 (2D)\nnew\n")
+assert lib.job_log("뽀삐") == ["== 기준 그림 후보를 만듭니다 (2D)", "new"]
+
+# 2D 학습: 3D 학습 파일은 그대로 두고 library/<이름>/2d/에 따로. 학습 결과·Kaggle 이름은 id 뒤에 2d, 트리거 단어는 같다
+three = {f.relative_to(lib.char_dir("뽀삐")) for f in lib.char_dir("뽀삐").rglob("*")}
+assert lib.sdir("뽀삐", "2d") == lib.char_dir("뽀삐") / "2d" and lib.train_dir("뽀삐", "2d") == lib.char_dir("뽀삐") / "2d/training"
+assert lib.train_id("뽀삐", "2d") == cid + "2d" and lib.lora_file("뽀삐", "2d") == f"kidsyt_{cid}2d.safetensors"
+assert lib.base("뽀삐", "2d") is None and lib.lora("뽀삐", "2d") == {}
+try:
+    lib.make_images("뽀삐", score=fake_score, style="2d")
+    raise AssertionError("2D 기준 그림 없이 만들면 안 된다")
+except RuntimeError as e:
+    assert "2D 기준 그림" in str(e)
+calls.clear()
+made_prompts = []
+p.comfy = lambda workflow, image, out, **values: (made_prompts.append(values["prompt"]), fake_comfy(workflow, image, out))
+lib.make_base("뽀삐", "2d")  # 2D 후보는 2D 문장으로
+assert len(lib.base_candidates("뽀삐", "2d")) == p.BASE_CANDS and all(x == p.FLAT_PROMPT for x in made_prompts)
+lib.set_base("뽀삐", style="2d", original=True)  # 원본 그대로 (이미 2D 그림일 때)
+assert lib.base("뽀삐", "2d") == lib.char_dir("뽀삐") / "2d/base.png"
+made_prompts.clear()
+lib.make_images("뽀삐", score=fake_score, style="2d")
+assert lib.COMMON_2D in made_prompts[0] and "3D" not in made_prompts[0] and lib.COMMON_3D in lib.spec()["common"]
+assert all(i["state"] in ("ok", "low") for i in lib.images("뽀삐", "2d"))
+assert all(i["state"] == "missing" for i in lib.images("뽀삐"))  # 3D 학습 이미지는 따로 (위에서 지운 그대로)
+assert {f.relative_to(lib.char_dir("뽀삐")) for f in lib.char_dir("뽀삐").rglob("*") if "2d" not in f.parts} <= three | {Path("job.log")}
+p.comfy = fake_comfy
+src2 = "".join("".join(c["source"]) for c in lib.notebook("뽀삐", "2d")["cells"])
+assert f'NAME = "{cid}2d"' in src2 and f'TRIGGER = "kds{cid}"' in src2 and 'DOP_CLASS = "2D cartoon character"' in src2
+assert "3D" not in src2.split("SAMPLES = [")[1].split("]")[0]
+assert "3D animated movie style" in "".join("".join(c["source"]) for c in lib.notebook("뽀삐")["cells"])  # 3D는 그대로
+# 작업은 화풍을 넘겨 띄운다
+started, real_popen = [], lib.subprocess.Popen
+lib.subprocess.Popen = lambda cmd, **kw: started.append(cmd)
+lib.start("뽀삐", "images", "2d")
+lib.subprocess.Popen = real_popen
+assert started[0][-3:] == ["images", "뽀삐", "2d"] and lib.job_log("뽀삐")[0] == "== 학습 이미지를 만듭니다 (2D)"
 
 # 키프레임 LoRA: 모델을 불러오는 노드 뒤에 LoRA를 차례로 붙이고, 모델을 쓰던 노드는 마지막 LoRA를 쓴다
 wf = p._add_loras(json.loads((p.WORKFLOWS / "keyframe.json").read_text()), [("a.safetensors", 0.6), ("b.safetensors", 0.8)])
@@ -509,6 +546,8 @@ lib.create("남길캐릭터", img, "파란 공")
 p._save(lib.char_dir("지울캐릭터") / "lora.json", {"state": "done", "file": lib.lora_file("지울캐릭터"), "trigger": "x", "style": "3d"})
 p.COMFY_LORAS.mkdir(parents=True, exist_ok=True)
 (p.COMFY_LORAS / lib.lora_file("지울캐릭터")).write_text("lora")
+(p.COMFY_LORAS / lib.lora_file("지울캐릭터", "2d")).write_text("lora 2d")  # 2D LoRA도 함께 지운다
+deleted_2d = lib.lora_file("지울캐릭터", "2d")
 (p.COMFY_LORAS / lib.lora_file("남길캐릭터")).write_text("lora")
 for proj_name, k in (("가", 2), ("나", 1)):
     cd = p.PROJECTS / proj_name / "characters"
@@ -525,6 +564,7 @@ deleted_lora = lib.lora_file("지울캐릭터")
 assert lib.delete("지울캐릭터") is None
 assert "지울캐릭터" not in lib.names() and not lib.char_dir("지울캐릭터").exists()
 assert not (p.COMFY_LORAS / deleted_lora).exists() and (p.COMFY_LORAS / lib.lora_file("남길캐릭터")).exists()  # 그 캐릭터 LoRA만
+assert not (p.COMFY_LORAS / deleted_2d).exists()
 cg = p.PROJECTS / "가" / "characters"
 assert not (cg / "2.name").exists() and (cg / "2.png").exists() and (cg / "2.txt").read_text() == "빨간 공"
 assert (cg / "1.name").read_text() == "남길캐릭터" and p.char_name(p.PROJECTS / "가", 2) is None
