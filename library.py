@@ -119,8 +119,8 @@ def create(name, image, desc, base=None):
 
 
 def set_desc(name, desc):
-    """설명만 바꾼다. 학습 이미지·LoRA는 설명을 쓰지 않아 그대로 둔다.
-    이미 만든 프로젝트는 설명을 복사해 가지고 있어 바뀌지 않는다 (프로젝트 화면의 수정에서 바꾼다)."""
+    """설명만 바꾼다. 학습 이미지·LoRA는 설명을 쓰지 않아 그대로 둔다. 이 캐릭터를 쓰는 프로젝트는 이 설명을 바로 쓴다
+    (pipeline.char_desc. 이미 기획한 프롬프트는 그대로라, 바뀐 설명대로 다시 그리려면 그 프로젝트에서 기획부터 다시)."""
     m = meta(name)
     m["desc"] = desc
     p._save(char_dir(name) / "meta.json", m)

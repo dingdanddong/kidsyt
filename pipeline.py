@@ -1409,7 +1409,14 @@ def characters(proj):
     캐릭터 저장소에서 가져온 캐릭터는 characters/1.name에 저장소 이름이 있다."""
     pngs = sorted((proj / "characters").glob("*.png"), key=lambda f: int(f.stem))
     style = style_of(proj)
-    return [(char_ref(proj, int(f.stem), style), f.with_suffix(".txt").read_text().strip()) for f in pngs]
+    return [(char_ref(proj, int(f.stem), style), char_desc(proj, int(f.stem))) for f in pngs]
+
+
+def char_desc(proj, k):
+    """캐릭터 설명: 저장소 캐릭터는 캐릭터 화면의 설명(meta.json)을 늘 따라가고, 사진으로 넣은 캐릭터는 characters/<k>.txt."""
+    name = char_name(proj, k)
+    meta = _load(LIBRARY / name / "meta.json") if name else None
+    return (meta or {}).get("desc") or (proj / "characters" / f"{k}.txt").read_text().strip()
 
 
 def char_main(proj, k):

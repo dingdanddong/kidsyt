@@ -103,7 +103,11 @@ def char_slot(key, slot=None, old_desc=""):
         return {**empty, "img": img, "photo": True, "desc": desc.strip()}
     keep = choice == cur
     st.image(slot["old"] if keep else str(lib.base(choice) or lib.char_dir(choice) / "image.png"))
-    desc = st.text_input("설명", old_desc if keep else lib.meta(choice)["desc"], key=f"{key}_desc_{choice}")
+    if choice == KEEP:
+        desc = st.text_input("설명", old_desc, key=f"{key}_desc_{choice}")
+    else:  # 저장소 캐릭터: 캐릭터 화면의 설명을 그대로 쓴다 (고치면 이 캐릭터를 쓰는 프로젝트 모두에 바로 적용)
+        desc = lib.meta(choice)["desc"]
+        st.caption(f"설명: {desc} (캐릭터 화면에서 고칩니다)")
     return {**empty, "old": slot["old"] if keep else None, "lib": None if choice == KEEP else choice, "desc": desc.strip()}
 
 

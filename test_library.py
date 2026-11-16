@@ -33,6 +33,9 @@ assert lib.clean_name(' 뽀/삐. ') == "뽀삐"
 proj = tmp / "proj"
 lib.copy_to_project("뽀삐", proj, 1)
 assert p.char_name(proj, 1) == "뽀삐" and (proj / "characters/1.txt").read_text() == "주황 강아지"
+lib.set_desc("뽀삐", "주황 강아지, 빨간 모자")  # 캐릭터 화면에서 고친 설명은 이미 만든 프로젝트에도 바로 따라간다
+assert p.characters(proj)[0][1] == "주황 강아지, 빨간 모자"
+lib.set_desc("뽀삐", "주황 강아지")
 assert p.char_name(proj, 2) is None and p.char_lora(proj, 1) is None  # 학습 전에는 LoRA 없음
 
 # 고르기: 원본을 거의 그대로 낸 시도는 0점, 가장 나은 것과 기준 통과 여부

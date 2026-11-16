@@ -120,8 +120,8 @@ def render():
     with right.popover("설명 수정"):
         dv = st.session_state.setdefault("desc_v", 0)  # 저장하면 올려서 입력칸을 새 설명으로 다시 채운다
         new = st.text_area("설명", desc, height=180, key=f"desc_{name}_{dv}").strip()
-        st.caption("앞으로 이 캐릭터를 고르는 프로젝트부터 새 설명이 들어갑니다. 이미 만든 프로젝트는 프로젝트 화면의 "
-                   "**수정**에서 바꿉니다. 학습 이미지·LoRA는 설명을 쓰지 않아 다시 만들 필요가 없습니다.")
+        st.caption("이 캐릭터를 쓰는 프로젝트 모두에 바로 적용됩니다 (이미 기획한 프롬프트는 그대로라, 새 설명대로 다시 그리려면 그 "
+                   "프로젝트에서 기획부터 다시). 학습 이미지·LoRA는 설명을 쓰지 않아 다시 만들 필요가 없습니다.")
         if st.button("저장", type="primary", key=f"desc_save_{name}", disabled=not new or new == desc):
             lib.set_desc(name, new)
             st.session_state.desc_v = dv + 1
