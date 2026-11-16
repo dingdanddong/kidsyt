@@ -639,6 +639,7 @@ current = (p._load(proj / "current.json") or {}) if running else {}
 
 if scenes:
     st.subheader(f"씬 {len(scenes)}개")
+regen_all, pending = st.empty(), []  # 배경·상황을 고친 씬들을 한 번에 재생성 (씬 카드를 다 그린 뒤 맨 끝에서 버튼을 채운다)
 for s in scenes:
     d = p.scene_dir(proj, s["id"])
     start = p.start_image(proj, s, scenes)
@@ -680,12 +681,14 @@ for s in scenes:
             like = info.selectbox("다른 씬 배경 가져오기", [None, *[t["id"] for t in scenes if t["id"] != s["id"] and t.get("background")]],
                                   format_func=lambda i: "가져오지 않음" if i is None else f"{i + 1}번 씬: {scenes[i]['background'][:50]}",
                                   key=f"like_{project}_{s['id']}", disabled=running or editing, filter_mode=None)
-            if (bg != bg0 or sit != sit0 or like is not None) and info.button(
-                    "재생성", type="primary", key=f"regen_{project}_{s['id']}", disabled=running or editing,
-                    help="이 씬과 같은 컷 뒤 씬의 키프레임을 다시 그립니다 (컷 안이면 앞 씬 영상도). 영상은 전체 실행에서"):
-                p.set_scene_prompts(proj, s["id"], bg if bg != bg0 else None, sit if sit != sit0 else None, like)
-                p.start(proj, "keyframes")
-                st.rerun()
+            edit = (s["id"], bg if bg != bg0 else None, sit if sit != sit0 else None, like)
+            if edit[1:] != (None, None, None):
+                pending.append(edit)
+                if info.button("재생성", type="primary", key=f"regen_{project}_{s['id']}", disabled=running or editing,
+                               help="이 씬과 같은 컷 뒤 씬의 키프레임을 다시 그립니다 (컷 안이면 앞 씬 영상도). 영상은 전체 실행에서"):
+                    p.set_scene_prompts(proj, *edit)
+                    p.start(proj, "keyframes")
+                    st.rerun()
         if kfqa.get("fallback"):
             info.warning(kfqa["fallback"])
         if qa.get("fallback"):
@@ -732,3 +735,10 @@ for s in scenes:
                         args=(proj, s["id"]), disabled=running or editing,
                         help="이 씬 영상을 다시 만듭니다. 같은 컷의 뒤 씬이 이 씬 마지막 프레임에서 이어지면(예전 방식) 그 씬도 "
                              "함께 다시 만듭니다. 자기 키프레임에서 시작하는 씬은 그대로 둡니다")
+
+if pending and regen_all.button(f"고친 씬 {len(pending)}개 모두 재생성", type="primary", disabled=running or editing,
+                                help="배경·상황을 고친 씬들의 키프레임을 한 번에 다시 그립니다. 영상은 전체 실행에서"):
+    for edit in sorted(pending, key=lambda e: e[3] is not None):  # 배경 가져오기는 마지막에 (같이 고친 배경을 가져가게)
+        p.set_scene_prompts(proj, *edit)
+    p.start(proj, "keyframes")
+    st.rerun()
