@@ -126,7 +126,7 @@ def slots_error(slots):
 
 STYLE_HELP = ("3D: 3D 애니메이션 영화풍 (털·재질이 살아 있다, 24fps). 2D: 윤곽선 있는 만화풍 (12fps로 만들어 생성이 약 절반 시간, "
               "작은 영상 모델이 다시 그려도 캐릭터가 덜 무너진다). 캐릭터 화면에서 그 화풍으로 학습한 캐릭터는 LoRA가 걸리고, "
-              "아니면 기준 그림만으로 그린다. 프로젝트 화면에서 나중에 바꿀 수 있다 (키프레임부터 다시)")
+              "아니면 기준 그림만으로 그린다. 이미 만든 프로젝트도 수정에서 바꿀 수 있다 (키프레임부터 다시, 내레이션·기획은 그대로)")
 
 
 def save_slots(proj, slots):
@@ -291,6 +291,8 @@ with st.sidebar:
             st.text_input("이름", project, disabled=True, key=f"v_name_{project}_{ev}")
             st.text_area("줄거리" if tale else "시나리오", (proj / "scenario.txt").read_text(), disabled=True,
                          key=f"v_scenario_{project}_{ev}")
+            st.radio("화풍", [p.STYLE_NAMES[p.style_of(proj)]], disabled=True, horizontal=True, key=f"v_style_{project}_{ev}",
+                     help="바꾸려면 아래 수정")
             st.caption(narration_caption(proj) if tale else "음원")
             if any(proj.glob("song.*")):
                 st.audio(str(p.song(proj)))
@@ -359,6 +361,8 @@ with st.sidebar:
             tale = p.tale(proj)
             scenario = st.text_area("줄거리" if tale else "시나리오", (proj / "scenario.txt").read_text(),
                                     key=f"e_scenario_{project}_{ev}")
+            style = st.radio("화풍", list(p.STYLES), index=list(p.STYLES).index(p.style_of(proj)), format_func=p.STYLE_NAMES.get,
+                             horizontal=True, key=f"e_style_{project}_{ev}", help=STYLE_HELP)
             cur_voice, voice = p.tale_voice(proj), None
             if tale:
                 voice = voice_picker(f"e_voice_{project}_{ev}", cur_voice)
@@ -397,6 +401,8 @@ with st.sidebar:
                     or [(c["old"], c["desc"], c["lib"]) for c in edited]
                     != [(str(p.char_main(proj, k)), desc, p.char_name(proj, k)) for k, (_, desc) in enumerate(chars, 1)]):
                 changed.add("plan")
+            if style != p.style_of(proj):
+                changed.add("style")
             if changed:
                 m = p._load(proj / "manifest.json")
                 if "song" in changed:
@@ -405,6 +411,8 @@ with st.sidebar:
                 elif "lyrics" in changed:
                     redo = ("대본이 바뀌어 **내레이션·씬 분할부터** 다시 합니다 (같은 문장은 다시 읽지 않습니다)." if tale
                             else "가사가 바뀌어 **가사 정렬·씬 분할부터** 다시 합니다 (보컬 분리는 그대로).")
+                elif changed == {"style"}:
+                    redo = f"화풍이 {p.STYLE_NAMES[style]}로 바뀌어 **키프레임부터** 다시 합니다 (내레이션·기획은 그대로)."
                 elif "voice" in changed and "plan" not in changed:
                     redo = ("목소리가 바뀌어 **내레이션만** 다시 읽고 씬 시간을 맞춥니다. 기획·키프레임·영상은 그대로 두고, "
                             f"길어져 영상이 모자란 씬({p.RETIME_SLACK}초 넘게)만 다시 만듭니다.")
@@ -435,6 +443,7 @@ with st.sidebar:
                         (proj / f"song{Path(song.name).suffix.lower()}").write_bytes(song.getvalue())
                     if "voice" in changed:
                         p.set_setting(proj, "voice", voice)
+                    p.set_style(proj, style)
                     save_slots(proj, edited)
                     st.session_state.update(editing=None, edit_v=ev + 1)
                     st.rerun()
@@ -524,14 +533,6 @@ if proj_chars:
     kind = p.STYLE_NAMES[style]
     with st.expander(f"화풍 {kind} · 캐릭터 {kind} 기준 그림" + (f" (고를 캐릭터 {len(need)}명)" if need else ""), expanded=bool(need)):
         dis = running or editing
-        pick_style = st.radio("화풍", list(p.STYLES), index=list(p.STYLES).index(style), format_func=p.STYLE_NAMES.get,
-                              horizontal=True, key=f"style_{project}", disabled=dis, help=STYLE_HELP)
-        if pick_style != style:
-            st.warning(f"{p.STYLE_NAMES[pick_style]}로 바꾸면 캐릭터 그림·화풍이 바뀌어 키프레임과 영상을 모두 새로 만듭니다 (기획은 그대로, "
-                       f"약 {len(scenes) * p.SEEDS * p.CLIP_SEC[pick_style] / 3600:.1f}시간). 이전 완성 영상은 남습니다.")
-            if st.button(f"{p.STYLE_NAMES[pick_style]}로 바꾸기", type="primary", key=f"style_set_{project}", disabled=dis):
-                p.set_style(proj, pick_style)
-                st.rerun()
         st.caption(("2D 만화 화풍(윤곽선·단색 면, 12fps)입니다. 캐릭터마다 2D 기준 그림 하나를 고르면 모든 컷이 그 그림을 참조합니다. "
                     "원본이 2D 그림이면 원본 그대로, 3D 그림이면 2D로 옮긴 후보 중에서 고릅니다. 저장소에서 2D 기준 그림을 고른 캐릭터는 "
                     "그 그림을 그대로 씁니다.") if flat else
