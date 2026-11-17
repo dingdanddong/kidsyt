@@ -2100,9 +2100,15 @@ def _plan_cast(s, m):
         got = [c for c in _ask(prompt, schema, 4096).get("cast", []) if isinstance(c, dict)]
         out = [str(c.get("text", "")).strip() for c in got]
         xs = [c.get("x") for c in got]
-        others = [n for i, x in enumerate(out) for j, n in enumerate(names) if j != i and n.lower() in x.lower()]
-        if (len(out) == len(names) and all(out) and not others and not any(MOUTH.search(x) for x in out)
-                and all(isinstance(x, (int, float)) for x in xs)):
+        if len(out) != len(names) or not all(out) or not all(isinstance(x, (int, float)) for x in xs):
+            continue
+        # 다른 캐릭터 이름은 그 캐릭터가 선 쪽으로 바꾼다 (혼자 그리는 그림에 이름이 있으면 그 캐릭터까지 그린다). 건네주기처럼
+        # 서로를 향한 동작은 LLM이 이름을 빼지 못해 세 번 다 거절됐다 (충치 괴물과 칫솔 용사 씬 20: 엄마가 퐁퐁이에게 칫솔을 건넨다)
+        for i in range(len(out)):
+            for j, n in enumerate(names):
+                if j != i:
+                    out[i] = re.sub(re.escape(n), "the left side" if xs[j] < xs[i] else "the right side", out[i], flags=re.I)
+        if not any(MOUTH.search(x) for x in out):
             s["keyframe_cast"], s["spots"] = out, [round(min(max(float(x), 0.08), 0.92), 3) for x in xs]
             return
     print(f"씬 {s['id'] + 1}: 캐릭터별 장면 설명을 받지 못해 따로 그려 붙이지 않고 한 번에 그립니다", flush=True)

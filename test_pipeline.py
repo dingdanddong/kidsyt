@@ -162,12 +162,11 @@ assert len(asked) == 12 and "story" not in p._load(d / "manifest.json")
 cs = {"id": 0, "shot": True, "cast": [1, 2], "keyframe_prompt": "They hug."}
 cm = {"story": {"characters": ["the chick", "the rabbit"]}, "scenes": [cs]}
 cast_ = lambda *texts, xs=(0.3, 0.7): [{"text": x, "x": v} for x, v in zip(texts, xs)]  # noqa: E731
-replies = iter([cast_("The chick hugs the rabbit.", "The rabbit smiles."), cast_("The chick waves."),
-                cast_("The chick opens its wings.", "The rabbit leans in.", xs=(1.4, 0.6))])
+replies = iter([cast_("The chick waves."), cast_("The chick hugs the Rabbit.", "The rabbit leans in.", xs=(1.4, 0.6))])
 p.ollama.chat = lambda model, messages, format, **kw: Resp({"cast": next(replies)})
 assert p.needs_cast(cs)
-p._plan_cast(cs, cm)
-assert cs["keyframe_cast"] == ["The chick opens its wings.", "The rabbit leans in."] and not p.needs_cast(cs)
+p._plan_cast(cs, cm)  # 수가 틀리면 다시 묻고, 다른 캐릭터 이름은 그 캐릭터가 선 쪽으로 (혼자 그리는 그림에 그 캐릭터가 나오지 않게)
+assert cs["keyframe_cast"] == ["The chick hugs the left side.", "The rabbit leans in."] and not p.needs_cast(cs)
 assert cs["spots"] == [0.92, 0.6]  # 화면 밖 자리는 안으로
 cs.pop("keyframe_cast")
 p.ollama.chat = lambda model, messages, format, **kw: Resp({"cast": cast_("The chick sings.", "The rabbit sits.")})
