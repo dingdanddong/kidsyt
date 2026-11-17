@@ -380,18 +380,21 @@ for last in ({"statuses": [E]}, {"statuses": [E], "gone": True}):  # 마지막 �
 class FakeRunPod:
     """RunPod REST API와 ssh·scp·ssh-keygen. 학습은 두 번째 상태 확인에서 exit_code로 끝난다."""
 
-    def __init__(self, exit_code="0", done=True):
-        self.exit_code, self.done = exit_code, done
+    def __init__(self, exit_code="0", done=True, full=0):
+        self.exit_code, self.done, self.full = exit_code, done, full  # full: 앞쪽 GPU 몇 종류가 다 빌려졌는지
         self.calls, self.cmds, self.ups, self.gets = [], [], [], 0
 
     def api(self, method, path, json=None):
         self.calls.append((method, path))
         if method == "POST":
             self.body = json
-            return {"id": "pod1", "costPerHr": 0.69}
-        if method == "GET":
-            self.gets += 1  # 처음에는 아직 주소가 없다
-            return {"desiredStatus": "RUNNING", **({"publicIp": "1.2.3.4", "portMappings": {"22": 2222}} if self.gets > 1 else {})}
+            if self.full:
+                self.full -= 1
+                raise RuntimeError("RunPod POST /pods 실패 (400): no instances available")
+            return {"id": "pod1", "cost": 0.69}
+        if method == "GET":  # REST API v2: 상태는 status, SSH 주소는 ssh.direct (처음에는 아직 없다)
+            self.gets += 1
+            return {"status": "RUNNING", **({"ssh": {"direct": {"host": "1.2.3.4", "port": 2222}}} if self.gets > 1 else {})}
         return {}
 
     def sh(self, args):
@@ -424,10 +427,12 @@ class FakeRunPod:
 lib.RUNPOD_SSH = tmp / "runpod/key"
 # 끊긴 학습(Kaggle 노트북을 지운 경우 포함): 로컬 사본의 마지막 중간본부터
 p._save(tmp / "library/뽀삐/lora.json", {"state": "error", "run": 1, "resumed_from": 2500, "message": "x"})
-rp = FakeRunPod()
+rp = FakeRunPod(full=1)  # 첫 종류(RTX 4090)가 다 빌려졌으면 다음 종류로
 with contextlib.redirect_stdout(io.StringIO()) as printed:
     lib.train_runpod("뽀삐", rp=rp.api, sh=rp.sh, sleep=lambda s: None)
-assert rp.body["imageName"] == lib.RUNPOD_IMAGE and rp.body["gpuTypeIds"] == lib.RUNPOD_GPUS and rp.body["ports"] == ["22/tcp"]
+assert lib.RUNPOD_API == "https://api.runpod.io/v2"  # v1(rest.runpod.io)은 2026-11-15에 없어졌다
+assert rp.body["image"] == lib.RUNPOD_IMAGE and rp.body["gpu"] == {"id": lib.RUNPOD_GPUS[1], "count": 1} and rp.body["ports"] == ["22/tcp"]
+assert [c for c in rp.calls if c[0] == "POST"] == [("POST", "/pods")] * 2 and "gpuTypeIds" not in rp.body
 assert rp.body["env"] == {"PUBLIC_KEY": "ssh-ed25519 AAA kidsyt"}
 (data, to_data), (resume, to_resume), (script, to_script) = rp.ups
 assert to_data == "/workspace/input/" and {"00.png", *(i["path"].name for i in lib.images("뽀삐"))} == {f.name for f in data[0].iterdir()}

@@ -54,11 +54,13 @@ JOB_TITLE = {"base": "== 3D 기준 그림 후보를 만듭니다", "images": "==
 # RunPod: Kaggle 무료 T4는 bf16을 흉내 내서 스텝당 약 44초다 (3000스텝 + DOP에 약 37시간, 12시간씩 끊어 두 주).
 # GPU를 시간 단위로 빌려 같은 노트북을 돌린다. Pod는 켜져 있는 동안 요금이 나가서 끝나든 실패하든 반드시 지운다:
 # 학습을 지켜보는 프로세스가 지우고(중지 포함), 그 프로세스가 죽었으면 Pod가 학습을 마치고 RUNPOD_GRACE_SEC 뒤 스스로 지운다
-RUNPOD_API = "https://rest.runpod.io/v1"
+# REST API v2. v1(rest.runpod.io/v1)은 2026-11-15에 없어져 주소를 찾지 못했다 (Pod 만들기·조회 형식도 바뀌었다)
+RUNPOD_API = "https://api.runpod.io/v2"
 RUNPOD_KEY = Path.home() / ".runpod/api_key"  # console.runpod.io → Settings → API Keys에서 만든 키
 RUNPOD_SSH = Path.home() / ".runpod/kidsyt_ed25519"  # Pod 접속용 SSH 키 (처음 쓸 때 만든다)
 RUNPOD_IMAGE = "runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04"  # 공식 PyTorch 템플릿 (SSH 포함). 학습 도구는 노트북이 따로 설치
-# 메모리 24GB 이상, 앞쪽부터 고른다. Blackwell(RTX 5090 등)은 노트북이 설치하는 CUDA 12.6 torch가 못 쓴다
+# 메모리 24GB 이상, 앞쪽부터 빌린다 (v2는 GPU 종류를 하나만 받아서 하나씩 시도한다). Blackwell(RTX 5090 등)은 노트북이 설치하는
+# CUDA 12.6 torch가 못 쓴다
 RUNPOD_GPUS = ["NVIDIA GeForce RTX 4090", "NVIDIA L40S", "NVIDIA RTX A6000"]
 RUNPOD_HOURS = 8  # 요금 상한: 노트북이 이 안에 다음 중간 저장까지 못 갈 것 같으면 멈추고, 1시간이 더 지나면 학습을 강제로 끝낸다
 RUNPOD_GRACE_SEC = 3600  # 학습이 끝났는데 결과를 받아 가지 않으면(앱이 꺼짐 등) 이만큼 기다렸다가 Pod가 스스로 지운다
@@ -726,20 +728,28 @@ def train_runpod(name, rp=None, sh=None, sleep=time.sleep, style="3d"):
             if not RUNPOD_SSH.exists():
                 RUNPOD_SSH.parent.mkdir(parents=True, exist_ok=True)
                 sh(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "kidsyt", "-f", str(RUNPOD_SSH)])
-            pod = rp("POST", "/pods", json={
-                "name": f"kidsyt-train-{cid}", "imageName": RUNPOD_IMAGE, "gpuTypeIds": RUNPOD_GPUS, "gpuTypePriority": "custom",
-                "gpuCount": 1, "cloudType": "SECURE", "containerDiskInGb": 80, "ports": ["22/tcp"], "interruptible": False,
-                "env": {"PUBLIC_KEY": Path(f"{RUNPOD_SSH}.pub").read_text().strip()}})
+            body = {"name": f"kidsyt-train-{cid}", "image": RUNPOD_IMAGE, "cloud": "SECURE", "disk": 80, "ports": ["22/tcp"],
+                    "env": {"PUBLIC_KEY": Path(f"{RUNPOD_SSH}.pub").read_text().strip()}}
+            pod, why = None, []
+            for gpu in RUNPOD_GPUS:  # 빌릴 수 있는 것이 없으면 다음 종류로
+                try:
+                    pod = rp("POST", "/pods", json={**body, "gpu": {"id": gpu, "count": 1}})
+                    break
+                except RuntimeError as e:
+                    why.append(str(e))
+            if not pod:
+                raise RuntimeError("RunPod에서 빌릴 수 있는 GPU가 없습니다.\n" + "\n".join(why))
             save(pod=pod["id"], url="https://console.runpod.io/pods")
-            print(f"RunPod Pod를 빌렸습니다 (시간당 ${pod.get('costPerHr', '?')}). 준비되기를 기다립니다", flush=True)
-            for _ in range(120):  # 이미지 받기 등 최대 20분
+            print(f"RunPod Pod를 빌렸습니다 ({gpu}, 시간당 ${pod.get('cost', '?')}). 준비되기를 기다립니다", flush=True)
+            for _ in range(120):  # 이미지 받기 등 최대 20분. SSH 주소는 ssh.direct (22/tcp 공개 포트가 생기면)
                 st = rp("GET", f"/pods/{pod['id']}")
-                if st.get("publicIp") and (st.get("portMappings") or {}).get("22"):
+                direct = (st.get("ssh") or {}).get("direct") or {}
+                if st.get("status") == "RUNNING" and direct.get("host") and direct.get("port"):
                     break
                 sleep(10)
             else:
                 raise RuntimeError("RunPod Pod가 20분 안에 준비되지 않았습니다.")
-            save(ssh=[st["publicIp"], st["portMappings"]["22"]])
+            save(ssh=[direct["host"], direct["port"]])
             for i in range(30):  # SSH가 뜰 때까지
                 try:
                     ssh(f"mkdir -p {D}/input/resume")
@@ -777,7 +787,7 @@ def train_runpod(name, rp=None, sh=None, sleep=time.sleep, style="3d"):
                 fails = 0
             except RuntimeError as e:  # 잠깐 끊길 수 있다. Pod가 꺼졌거나 오래 안 되면 실패
                 fails += 1
-                if rp("GET", f"/pods/{info['pod']}").get("desiredStatus") != "RUNNING" or fails >= KAGGLE_STATUS_RETRIES:
+                if rp("GET", f"/pods/{info['pod']}").get("status") != "RUNNING" or fails >= KAGGLE_STATUS_RETRIES:
                     raise RuntimeError(f"RunPod Pod에 접속하지 못했습니다 ({fails}번): {e}")
                 continue
             if (line := line.strip()) and line != last:
