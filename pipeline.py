@@ -2957,9 +2957,12 @@ PASTE_MAX, PASTE_FOOT = 0.85, 0.95  # full shot에서 가장 큰 캐릭터의 �
 SOLO_PROMPT = ("{text} Full body, the whole character visible. Draw {name} exactly as in the reference image: same shape, colors, outfit "
                "and accessories. Plain pure white background, no floor and no shadow on the ground. Only this one character. {style} "
                "{no_text}")
-HARMONIZE_PROMPT = ("Edit the first reference image. Make it one natural picture: the characters stand in the place with soft contact "
-                    "shadows under their feet and the same light as the background. Keep every character exactly as it is: same shape, "
-                    "size, position, pose, face, colors, outfit and accessories. Keep the background the same. {style} {no_text}")
+# 다듬기에 그 씬의 상황 문장을 넣는다: 캐릭터마다 혼자 그리면 서로를 몰라 건네기·안기 같은 닿는 동작이 없다. 상황을 알려 주니 다듬기가
+# 둘 사이에 칫솔을 그려 넣었다 (엄마가 퐁퐁이에게 칫솔 건네기: 알려 주지 않으면 0/3, 알려 주면 6/6, 캐릭터는 그대로)
+HARMONIZE_PROMPT = ("Edit the first reference image. Make it one natural picture of this scene: {scene} The characters stand in the "
+                    "place with soft contact shadows under their feet and the same light as the background. Keep every character "
+                    "exactly as it is: same shape, size, position, face, colors, outfit and accessories; only the paws may move a little "
+                    "to hold or touch what the scene says. Keep the background the same. {style} {no_text}")
 
 
 def paste_layout(s, heights):
@@ -3013,8 +3016,9 @@ def _keyframe_paste(proj, s, chars, names, bg, loras, out, seed):
         c = cuts[i].resize((max(1, round(cuts[i].width * h * H / cuts[i].height)), round(h * H)), Image.LANCZOS)
         canvas.paste(c, (round(x * W - c.width / 2), round(foot * H - c.height)), c)
     canvas.save(d / f"paste_{out.name}")
-    comfy("keyframe.json", [canvas], out, prompt=HARMONIZE_PROMPT.format(style=STYLES[style], no_text=NO_TEXT), seed=seed,
-          width=W, height=H)
+    scene = _clean_kf(s["keyframe_prompt"], s.get("background", "").strip().rstrip(".")).strip()
+    comfy("keyframe.json", [canvas], out, prompt=restyle(HARMONIZE_PROMPT.format(scene=scene, style=STYLES[style], no_text=NO_TEXT),
+                                                         style), seed=seed, width=W, height=H)
 
 
 def _keyframe_regions(proj, s, chars, names, bg, loras, strength, lora_ref, out, seed):

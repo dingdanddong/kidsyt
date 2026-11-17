@@ -1826,7 +1826,8 @@ solo_im = Image.new("RGB", (100, 100), "white")
 ImageDraw.Draw(solo_im).rectangle((30, 20, 70, 90), fill="white", outline="black", width=3)  # 흰 몸 + 윤곽선
 cut = p._cutout(solo_im)
 assert 41 <= cut.width <= 46 and 71 <= cut.height <= 76 and cut.getpixel((22, 37))[3] == 255 and cut.getpixel((0, 0))[3] == 0  # 윤곽선 안의 흰 몸은 남는다
-sc = [{"id": 0, "shot": True, "cast": [2, 1], "bg": 1, "background": "a farm", "camera": "full shot", "keyframe_prompt": "x",
+sc = [{"id": 0, "shot": True, "cast": [2, 1], "bg": 1, "background": "a farm", "camera": "full shot",
+       "keyframe_prompt": "The moonball hands a toothbrush to the pup.",
        "keyframe_cast": ["The moonball waves.", "The pup sits."], "spots": [0.7, 0.3], "emotions": ["happy", "worried"]}]
 p._save(d / "manifest.json", {"story": {"characters": ["the pup", "the moonball"]}, "scenes": sc})
 (d / "backgrounds").mkdir()
@@ -1854,6 +1855,7 @@ assert [(n, imgs, loras, w) for n, imgs, loras, _, w in first] == [
     ("kf0_0.png", 1, [], p.W)], first
 assert "The moonball waves." in first[0][3] and "kds2" in first[0][3] and "pup" not in first[0][3] and "white background" in first[0][3]
 assert "worried" in first[1][3] or "eyebrows" in first[1][3]  # 콘티 표정은 캐릭터마다
+assert "The moonball hands a toothbrush to the pup." in first[2][3]  # 다듬기는 그 씬 상황을 알고 닿는 동작을 이어 그린다
 qa = p._load(p.scene_dir(d, 0) / "kf_qa.json")
 assert qa["variants"]["kf0_0.png"] == "따로 그려 붙이기" and (p.scene_dir(d, 0) / "paste_kf0_0.png").exists()
 assert len(calls) == 9 and (p.scene_dir(d, 0) / "keyframe.png").exists()
