@@ -31,7 +31,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 import ollama
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps
 
 # ffmpeg는 .venv/bin에만 있다 (setup.sh가 imageio-ffmpeg 바이너리를 연결). 앱(run.sh)은 PATH에 넣고 띄우지만 다른 데서 띄운 실행은
 # 못 찾아 첫 영상 후보를 받다 멈췄다 (응가송 다시 기획). 이 파이썬의 bin을 PATH 앞에 둔다 (실행·자식 프로세스가 물려받는다)
@@ -101,7 +101,6 @@ CLIP_TRIES = 2
 # 한 컷에서 앞 씬의 마지막 프레임으로 이어 붙이는 최대 씬 수. 넘으면 새 키프레임으로 다시 시작해 변형이 쌓이지 않게 한다.
 # 3이었을 때 입·눈이 뭉개진 마지막 프레임을 다음 씬이 물려받아 얼굴이 점점 무섭게 바뀌어서 2로 줄였다. 그래도 쌓이면 1(씬마다 새 키프레임)
 SHOT_MAX = 2
-LOCATION_REF = True  # 같은 장소가 앞 컷에 나왔으면 그 키프레임을 배경 참조로 함께 넣는다. 캐릭터가 겹쳐 그려지면 False로
 # 씬마다 키프레임 + 끝 프레임 고정 (FLF). 컷 안의 이어지는 씬도 앞 씬 키프레임을 고쳐 그린 자기 키프레임에서 시작하고, 각 씬 영상은
 # 다음 씬의 키프레임에서 끝나게 마지막 프레임을 고정한다 (comfy_nodes의 end_image). 앞 씬 영상의 마지막 프레임에서 이으면 입·눈이
 # 뭉개진 프레임을 물려받아 컷 안에서 변형이 쌓였다. 끝을 고정하면 움직임이 그 사이를 채우게 돼 관절이 꺾이는 일도 줄 것으로 본다
@@ -191,8 +190,9 @@ def _load(path):
 
 
 RUN_START = ("== 전체 실행합니다", "== 컷별 영상까지 실행합니다",
-             "== 최종 영상을 만듭니다", "== 키프레임까지 실행합니다")  # 화면 로그는 마지막 시작 줄부터
-RUN_UNTIL = {None: RUN_START[0], "clips": RUN_START[1], "final": RUN_START[2], "keyframes": RUN_START[3]}
+             "== 최종 영상을 만듭니다", "== 키프레임까지 실행합니다", "== 배경 그림까지 실행합니다")  # 화면 로그는 마지막 시작 줄부터
+RUN_UNTIL = {None: RUN_START[0], "clips": RUN_START[1], "final": RUN_START[2], "keyframes": RUN_START[3],
+             "backgrounds": RUN_START[4]}
 
 
 def working(proj, scene=None, stage=None):
@@ -1456,6 +1456,21 @@ MOVE_WORDS = re.compile(r"\b(walk|run|step|jump|hop|stand|rush|dash|chase|march|
                         r"approach|move[sd]? (forward|toward|away|back|closer))", re.I)
 
 
+def char_height(proj, k):
+    """캐릭터 k의 키 (기준 1, 예: 퐁퐁이 엄마 1.3 = 퐁퐁이의 1.3배). 둘 이상 나오는 컷에서 이 비율로 붙인다 (따로 그려 붙이기).
+    프로젝트 characters/<k>.height, 없으면 저장소 캐릭터의 meta.json "height", 없으면 1."""
+    f, name = proj / "characters" / f"{k}.height", char_name(proj, k)
+    v = f.read_text() if f.exists() else (_load(LIBRARY / name / "meta.json") or {}).get("height") if name else None
+    try:
+        return min(max(float(v), 0.2), 3.0)
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def set_height(proj, k, h):
+    (proj / "characters" / f"{k}.height").write_text(str(h))
+
+
 def char_gait(proj, k):
     """캐릭터 k의 걷는 방식 (two·four) 또는 None (정하지 않음)."""
     f = proj / "characters" / f"{k}.gait"
@@ -1524,8 +1539,14 @@ def is_shot(s):
 
 
 def cast(s, n_chars):
-    """씬에 나오는 캐릭터 번호 (1부터). 예전 기획은 전원."""
-    return s.get("cast") or list(range(1, n_chars + 1))
+    """씬에 나오는 캐릭터 번호 (1부터). 예전 기획(cast 없음)은 전원. []면 캐릭터 없는 장면 (상황 프롬프트에 이름을 안 쓴 씬)."""
+    return s["cast"] if "cast" in s else list(range(1, n_chars + 1))
+
+
+def mentioned(text, names):
+    """text에 영어 이름이 나온 캐릭터 번호, 처음 나온 차례대로 (영역 분할은 이 차례로 왼쪽부터 선다). 아무도 없으면 []."""
+    low = (text or "").lower()
+    return [k for _, k in sorted((low.find(n.lower()), k) for k, n in enumerate(names, 1) if n.lower() in low)]
 
 
 def layout(names, who, positions=None):
@@ -1665,6 +1686,8 @@ def plan(proj):
             if (s.get("memo") or {}).get("id") and not s["memo"].get("planned"):
                 _plan_memo(s, m, scenario)
                 _save(proj / "manifest.json", m)
+        if sync_backgrounds(proj, m, translate=True):  # 배경 목록: 씬 번역보다 먼저 (같은 배경 글은 한 번만 옮긴다)
+            _save(proj / "manifest.json", m)
         for s in scenes:
             if not s.get("motion_prompt") or needs_anchor(s):  # 이 기능 전에 기획한 이어지는 씬은 시작 장면만 채운다
                 _plan_scene(s, m, scenario, views, style_text(proj))
@@ -1672,7 +1695,7 @@ def plan(proj):
                 print(f"기획 {s['id'] + 1}/{len(scenes)}: {s['description']}"
                       + (f" [{emotion_names(s, m['story']['characters'])}]" if s.get("emotions") else ""), flush=True)
             if needs_translate(s):  # 사람이 한국어로 고친 프롬프트
-                _translate(s, m, chars)
+                _translate(s, m)
                 _save(proj / "manifest.json", m)
             if needs_cast(s):  # 영역 분할용 캐릭터별 장면 설명. 이 기능 전에 기획한 프로젝트도 여기서 채운다
                 _plan_cast(s, m)
@@ -1813,7 +1836,7 @@ def _plan_story(m, chars, scenario, views=None):
     story, per_scene = fixed
     m["story"] = story
     for s, f in zip(scenes, per_scene):
-        for k in ("keyframe_prompt", "keyframe_cast", "motion_prompt", "pace"):  # 콘티가 바뀌었으니 프롬프트는 새로 쓴다
+        for k in ("keyframe_prompt", "keyframe_cast", "spots", "motion_prompt", "pace"):  # 콘티가 바뀌었으니 프롬프트는 새로 쓴다
             s.pop(k, None)
         s.update(f, background=story["locations"][f["location"] - 1],
                  layout=layout(story["characters"], f["cast"], f["positions"]))
@@ -1900,14 +1923,19 @@ def moves_text(m, cast):
     return "; ".join(f"{names[k - 1]}: {', '.join(moves[k - 1])}" for k in cast if k <= len(names) and k <= len(moves))
 
 
-CAST_PROMPT = """어린이 애니메이션 한 장면의 이미지 프롬프트를, 화면을 캐릭터마다 세로로 나눠 따로 그리려고 캐릭터별로 나눈다.
+CAST_PROMPT = """어린이 애니메이션 한 장면을, 캐릭터를 한 명씩 따로 그려 배경 위에 붙이려고 캐릭터별로 나눈다.
 
 장면 프롬프트: {prompt}
-등장 캐릭터 (화면 왼쪽부터): {cast}
+배경: {background}
+등장 캐릭터: {cast}
 
-- cast: 위 캐릭터마다 하나씩, 같은 순서로 {n}개. 그 캐릭터 혼자의 동작·표정·자세를 영어 한 문장으로, 그 캐릭터 이름으로 시작한다.
-  다른 캐릭터 이름은 넣지 않는다 (예: 서로 손을 잡는다 → 옆을 보며 손을 내민다).
-  색·옷 같은 생김새와 배경은 쓰지 않는다. 입을 움직이는 동작(노래·말·웃음)과 따옴표 대사는 쓰지 않는다."""
+- cast: 위 캐릭터마다 하나씩, 같은 순서로 {n}개
+  - text: 그 캐릭터 혼자의 동작·표정·자세를 영어 한 문장으로, 그 캐릭터 이름으로 시작한다.
+    다른 캐릭터 이름은 넣지 않는다 (예: 서로 손을 잡는다 → 옆을 보며 손을 내민다).
+    색·옷 같은 생김새와 배경, 화면 속 자리는 쓰지 않는다. 입을 움직이는 동작(노래·말·웃음)과 따옴표 대사는 쓰지 않는다.
+  - x: 그 캐릭터 몸 가운데의 화면 가로 자리, 0(왼쪽 끝)~1(오른쪽 끝). 장면 프롬프트가 말한 자리(화면 왼쪽·가운데·오른쪽,
+    무엇의 왼쪽·오른쪽)를 그대로 따른다. 배경 속 물건 기준이면 배경 설명에서 그 물건 자리를 보고 정한다.
+    자리를 말하지 않았으면 서로 겹치지 않게 고르게 둔다."""
 
 
 MEMO_PROMPT = """너는 유아용 동요 3D 애니메이션 연출가다. 완성 영상을 본 사람이 아래 구간을 고쳐 달라고 메모를 남겼다.
@@ -1984,13 +2012,14 @@ def _plan_memo(s, m, scenario):
         ask = prompt + RETRY_NOTE.format(why=why)
     for i, t in enumerate(group):
         # 메모가 장면을 바꾸므로 콘티의 표정과 자동 기획 표시는 지운다 (영상 프롬프트에 빠르기·표정 문장을 붙이지 않고 메모대로)
-        t.pop("emotions", None)
-        t.pop("pace", None)
+        for k in ("emotions", "pace", "keyframe_cast", "spots"):  # 캐릭터별 문장·자리도 새 프롬프트로 다시 받는다
+            t.pop(k, None)
         if out:
             t["keyframe_prompt"] = unquote(out["scenes"][i]["keyframe_prompt"].strip())
             t["motion_prompt"] = unquote(out["scenes"][i]["motion_prompt"].strip())
             if (bg := out.get("background", "").strip()) and not memo.get("keep_bg"):
                 t["background"] = bg
+                t.pop("bg", None)  # 새 배경 글: 기획 단계가 배경 목록에 넣는다 (sync_backgrounds)
         else:  # 메모 원문 그대로 (번역 단계가 영어로 옮긴다)
             t["keyframe_prompt"], t["motion_prompt"] = memo["text"], memo["text"]
             print(f"씬 {t['id'] + 1}: 메모를 프롬프트로 바꾸지 못해 메모 원문을 그대로 씁니다", flush=True)
@@ -2000,13 +2029,14 @@ def _plan_memo(s, m, scenario):
 
 
 HANGUL = re.compile(r"[\uac00-\ud7a3\u3131-\u318e]")
-TRANSLATE_PROMPT = """어린이 3D 애니메이션의 {kind} 프롬프트를 사람이 한국어로 고쳐 썼다. 이미지·영상 모델은 영어를 가장 잘 알아들으므로 영어로 옮긴다.
+TRANSLATE_PROMPT = """어린이 애니메이션의 {kind} 프롬프트를 사람이 한국어로 고쳐 썼다. 이미지·영상 모델은 영어를 가장 잘 알아들으므로 영어로 옮긴다.
 
 고친 프롬프트: {text}
-등장 캐릭터 영어 이름 (설명): {cast}
+등장 캐릭터 영어 이름: {cast}
 
 - prompt: 영어로 옮긴 프롬프트. 뜻을 더하거나 빼지 않는다. 이미 영어인 부분은 그대로 둔다.
-  캐릭터는 위 영어 이름으로 부른다 (예: 병아리 → the chick). 따옴표 대사는 넣지 않는다."""
+  캐릭터는 위 영어 이름으로 부른다 (예: 병아리 → the chick). 고친 프롬프트에 없는 캐릭터 이름이나 생김새 설명은 덧붙이지 않는다.
+  따옴표 대사는 넣지 않는다."""
 TRANSLATE_KINDS = {"keyframe_prompt": "장면 이미지(키프레임)", "motion_prompt": "영상 움직임", "background": "배경 장소"}
 
 
@@ -2015,20 +2045,17 @@ def needs_translate(s):
     return any(HANGUL.search(s.get(k) or "") for k in TRANSLATE_KINDS)
 
 
-def _translate(s, m, chars):
-    """한국어가 섞인 프롬프트를 영어로 옮긴다. 고친 원문은 <필드>_ko에 남긴다 (화면에 보여 준다)."""
+def _translate(s, m):
+    """한국어가 섞인 프롬프트를 영어로 옮긴다. 고친 원문은 <필드>_ko에 남긴다 (화면에 보여 준다).
+    캐릭터 설명은 넘기지 않는다: 넘기면 LLM이 설명(흰 배경에 정면으로 서서 웃으며 앞발로 별을 든 모습)을 프롬프트에 통째로 붙여
+    배경이 흰 칸으로 비고, 줌인·표정·달리기가 묻히고, 다른 동작을 시키면 팔이 하나 더 생겼다."""
     names = m.get("story", {}).get("characters") or []
-    cast_text = ", ".join(f"{names[k - 1]} ({chars[k - 1][1]})" for k in s.get("cast", []) if k <= len(names) and k <= len(chars))
+    cast_text = ", ".join(names[k - 1] for k in s.get("cast", []) if k <= len(names))
     for k, kind in TRANSLATE_KINDS.items():
         if not HANGUL.search(s.get(k) or ""):
             continue
-        schema = {"type": "object", "properties": {"prompt": {"type": "string"}}, "required": ["prompt"]}
-        out = ""
-        for _ in range(PLAN_TRIES):
-            out = _ask(TRANSLATE_PROMPT.format(kind=kind, text=s[k], cast=cast_text or "-"), schema, 4096).get("prompt", "").strip()
-            if out and not HANGUL.search(out):
-                break
-        if not out:
+        # 배경에는 캐릭터 이름을 넘기지 않는다: 넘기면 'blue background, the cavity devil'처럼 붙여 배경 그림에 캐릭터가 그려졌다
+        if not (out := _to_english(s[k], kind, "" if k == "background" else cast_text)):
             print(f"씬 {s['id'] + 1}: 고친 {kind} 프롬프트를 영어로 옮기지 못해 그대로 씁니다", flush=True)
             continue
         s[f"{k}_ko"], s[k] = s[k], out
@@ -2037,29 +2064,48 @@ def _translate(s, m, chars):
             print(f"씬 {s['id'] + 1}: 고친 프롬프트에 입 동작({', '.join(found)})이 있습니다. 얼굴이 무섭게 바뀔 수 있어요", flush=True)
 
 
+def _to_english(text, kind, cast_text=""):
+    """한국어가 섞인 프롬프트 한 덩어리를 영어로. 한국어가 남으면 다시 묻고, 끝내 못 옮기면 ""."""
+    schema = {"type": "object", "properties": {"prompt": {"type": "string"}}, "required": ["prompt"]}
+    out = ""
+    for _ in range(PLAN_TRIES):
+        out = _ask(TRANSLATE_PROMPT.format(kind=kind, text=text, cast=cast_text or "-"), schema, 4096).get("prompt", "").strip()
+        if out and not HANGUL.search(out):
+            return out
+    return out if out and not HANGUL.search(out) else ""
+
+
 def needs_anchor(s):
     """이어지는 씬인데 시작 장면(keyframe_prompt)이 없는지 (FLF를 쓰기 전에 기획한 프로젝트)."""
     return ANCHORS and s.get("shot") is False and not s.get("keyframe_prompt")
 
 
 def needs_cast(s):
-    return (REGIONS and s.get("shot") and len(s.get("cast") or []) > 1 and s.get("keyframe_prompt")
-            and len(s.get("keyframe_cast") or []) != len(s["cast"]))
+    """둘 이상 나오는 새 컷인데 캐릭터별 문장(keyframe_cast)·가로 자리(spots)가 없는지 (따로 그려 붙이기)."""
+    n = len(s.get("cast") or [])
+    return (is_shot(s) and n > 1 and bool(s.get("keyframe_prompt"))
+            and (len(s.get("keyframe_cast") or []) != n or len(s.get("spots") or []) != n))
 
 
 def _plan_cast(s, m):
-    """영역 분할 키프레임용: 키프레임 프롬프트를 등장 캐릭터별 한 문장(keyframe_cast, 왼쪽부터)으로 나눠 받는다.
-    띠마다 그 캐릭터 문장만 들어가므로 다른 캐릭터 이름이 섞이면 안 된다. 끝내 못 받으면 영역 분할 없이 그린다."""
+    """따로 그려 붙이기용: 키프레임 프롬프트를 등장 캐릭터별 한 문장(keyframe_cast)과 화면 가로 자리(spots, 0~1)로 나눠 받는다.
+    자리는 상황 프롬프트에 쓴 대로 (화면 왼쪽, 무엇의 오른쪽). 캐릭터마다 혼자 그리므로 다른 캐릭터 이름이 섞이면 안 된다.
+    끝내 못 받으면 한 번에 그린다."""
     names = [m["story"]["characters"][k - 1] for k in s["cast"]]
-    prompt = CAST_PROMPT.format(prompt=s["keyframe_prompt"], cast=", ".join(names), n=len(names))
-    schema = {"type": "object", "properties": {"cast": {"type": "array", "items": {"type": "string"}}}, "required": ["cast"]}
+    prompt = CAST_PROMPT.format(prompt=s["keyframe_prompt"], background=s.get("background") or "-", cast=", ".join(names),
+                                n=len(names))
+    item = {"type": "object", "properties": {"text": {"type": "string"}, "x": {"type": "number"}}, "required": ["text", "x"]}
+    schema = {"type": "object", "properties": {"cast": {"type": "array", "items": item}}, "required": ["cast"]}
     for _ in range(PLAN_TRIES):
-        out = [x.strip() for x in _ask(prompt, schema, 4096).get("cast", [])]
+        got = [c for c in _ask(prompt, schema, 4096).get("cast", []) if isinstance(c, dict)]
+        out = [str(c.get("text", "")).strip() for c in got]
+        xs = [c.get("x") for c in got]
         others = [n for i, x in enumerate(out) for j, n in enumerate(names) if j != i and n.lower() in x.lower()]
-        if len(out) == len(names) and all(out) and not others and not any(MOUTH.search(x) for x in out):
-            s["keyframe_cast"] = out
+        if (len(out) == len(names) and all(out) and not others and not any(MOUTH.search(x) for x in out)
+                and all(isinstance(x, (int, float)) for x in xs)):
+            s["keyframe_cast"], s["spots"] = out, [round(min(max(float(x), 0.08), 0.92), 3) for x in xs]
             return
-    print(f"씬 {s['id'] + 1}: 캐릭터별 장면 설명을 받지 못해 영역 분할 없이 그립니다", flush=True)
+    print(f"씬 {s['id'] + 1}: 캐릭터별 장면 설명을 받지 못해 따로 그려 붙이지 않고 한 번에 그립니다", flush=True)
 
 
 # 화면 위에 얹는 그래픽 (overlays.py). 콘티 전체를 보고 정해야 아껴 쓴다 (씬마다 따로 물으면 거의 모든 씬에 넣었다).
@@ -2775,17 +2821,12 @@ def memo_text(s):
 
 def keyframes(proj):
     """새 컷마다 첫 장면을 만든다. ANCHORS면 컷 안 이어지는 씬도 앞 씬 키프레임을 고쳐 그려 자기 키프레임을 만든다 (FLF). 그 컷에 나오는 캐릭터 원본을 한 장씩 따로 참조로 넣는다 (한 장에 붙이면 서로 섞이기 쉽다).
-    같은 장소가 앞 컷에 나왔으면 그 키프레임도 배경 참조로 넣어 장소 모습을 맞춘다 (LOCATION_REF).
+    새 컷에는 배경 목록에서 고른 배경 그림(캐릭터 없는 배경 판)을 배경 참조로 넣는다 (uses_plate).
     한 장만 만들면 깨진 장면이 그대로 쓰이므로 후보를 만들어 검수한다 (_keyframe).
     학습을 마친 저장소 캐릭터는 LoRA를 걸고 프롬프트에 트리거 단어를 넣는다."""
     m = _load(proj / "manifest.json")
     scenes, names = m["scenes"], m.get("story", {}).get("characters")
     chars = characters(proj)
-    # 장소 번호 → 그 장소가 처음 나온 컷의 키프레임. 이미 있는 것부터 넣어 두어 앞쪽 메모 구간(배경 유지)도 같은 장소를 참조한다
-    place = {}
-    for s in scenes:
-        if is_shot(s) and not detail(s) and not s.get("memo") and (f := start_image(proj, s, scenes)).exists():
-            place.setdefault(s.get("location"), f)
     try:
         for s in scenes:  # 차례대로: 이어지는 씬은 바로 앞 씬의 키프레임을 고쳐 그린다
             shot = is_shot(s)
@@ -2802,13 +2843,8 @@ def keyframes(proj):
                 prev = None if shot else start_image(proj, scenes[s["id"] - 1], scenes)
                 if memo.get("mode") == "edit" and memo.get("base") and (proj / memo["base"]).exists():
                     prev = proj / memo["base"]  # 지금 장면 고치기: 원래 시작 그림을 고쳐 그린다
-                # 부분 클로즈업은 배경이 거의 안 보여 장소 참조를 넣지 않고, 다음 컷의 장소 참조로도 쓰지 않는다.
-                # 메모 구간은 메모가 배경을 바꿀 수 있어 장소 참조를 넣지 않는다 (배경 유지를 고른 메모만 넣는다)
-                bg = (place.get(s.get("location")) if shot and LOCATION_REF and not detail(s) and (not memo or memo.get("keep_bg"))
-                      else None)
+                bg = bg_image(proj, s["bg"]) if uses_plate(s) and s.get("bg") and bg_image(proj, s["bg"]).exists() else None
                 _keyframe(proj, s, chars, names, bg, kf_lock(proj, scenes), prev=prev)
-            if shot and not detail(s) and not memo:
-                place.setdefault(s.get("location"), out)
     finally:
         comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
 
@@ -2822,27 +2858,35 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
     d = scene_dir(proj, s["id"])
     qa = _load(d / "kf_qa.json") or {"round": 0, "variants": {}, "vlm": {}}
     who = cast(s, len(chars))
-    split = regional(s) and names and prev is None
+    # 둘 이상 나오는 새 컷은 따로 그려 붙인다 (배경 그림과 캐릭터별 문장이 있을 때). 컷 안 씬은 앞 키프레임을 고쳐 그린다
+    paste = bg is not None and prev is None and names and len(who) > 1 and len(s.get("keyframe_cast") or []) == len(who)
+    split = not paste and regional(s) and names and prev is None
     loras = {k: char_lora(proj, k) for k in who}
-    # 영역 분할이 아니면 LoRA는 한 캐릭터만 (여러 개를 한 번에 걸면 섞인다). 영역 분할은 띠마다 자기 LoRA를 건다
-    lk = None if split else next((k for k in who if loras[k]), None)
+    # 한 번에 그리면 LoRA는 한 명일 때만: 한 캐릭터의 LoRA가 그림 전체에 걸려 다른 캐릭터에 번진다. 영역 분할·따로 그리기는 자기 것만
+    lk = None if len(who) > 1 else next((k for k in who if loras[k]), None)
     lora = loras[lk] if lk else None
-    has_lora = lora or (split and any(loras.values()))
+    has_lora = lora or ((split or paste) and any(loras.values()))
     # lock 첫 칸은 모델 이름. 예전에 Qwen으로 고른 첫 컷의 조합은 이어 가지 않는다
     if lock and lock[0] == "klein":  # 이 컷에 학습한 캐릭터가 없으면 참조만
         plan, base = [(lock[1] if has_lora else None, lock[2])] * len(KF_VARIANTS), lock[3]
     else:
         plan = KF_VARIANTS_LORA if has_lora else KF_VARIANTS
         base = qa.setdefault("seed", random.randrange(2**31))
+    if paste:  # 캐릭터마다 자기 LoRA(PASTE_LORA) + 자기 참조, 후보끼리는 시드만 다르게
+        plan = [(PASTE_LORA if has_lora else None, True)] * len(KF_VARIANTS)
     picked = None
     while True:
         r = qa["round"]
         working(proj, s["id"], f"키프레임 후보 만드는 중 ({r + 1}차)")
         for i, (strength, lora_ref) in enumerate(plan):
             c, seed = d / f"kf{r}_{i}.png", base + r * len(plan) + i
-            qa["variants"][c.name] = kf_variant_label(strength, lora_ref) + (" · 영역 분할" if split else "")
+            qa["variants"][c.name] = ("따로 그려 붙이기" if paste else kf_variant_label(strength, lora_ref)
+                                      + (" · 영역 분할" if split else ""))
             qa.setdefault("recipes", {})[c.name] = ["klein", strength, lora_ref, seed]
             if c.exists():
+                continue
+            if paste:
+                _keyframe_paste(proj, s, chars, names, bg, loras, c, seed)
                 continue
             if split:
                 _keyframe_regions(proj, s, chars, names, bg, loras, strength, lora_ref, c, seed)
@@ -2853,6 +2897,8 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
             walk = gaits(proj)
             prompt = restyle((memo_text(s) if s.get("memo") else anchor_text(s, names, walk) if prev else keyframe_text(s, names, walk))
                              + size_text(s, chars, names), style_of(proj))
+            if style_text(proj) not in prompt:  # 기획 LLM이 화풍을 빠뜨리거나 사람이 고친 상황 프롬프트면 화풍이 없다
+                prompt += " " + style_text(proj)
             if strength is not None:
                 prompt += f" {names[lk - 1] if names else 'The character'} is {lora[1]}."
             if bg and refs:
@@ -2895,18 +2941,91 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
           + (" ⚠ 검수 미달" if qa.get("fallback") else ""), flush=True)
 
 
+# 둘 이상 나오는 새 컷: 캐릭터마다 흰 배경에 혼자(자기 LoRA + 자기 참조) 그려 오려서 배경 그림 위 자리(spots)·키(char_height)대로
+# 붙이고, LoRA 없이 그림 고치기로 그림자·빛만 다듬는다. 한 번에 그리면 LoRA를 한 캐릭터 것만 걸 수 있는데 그림 전체에 걸려 생김새가
+# 비슷한 다른 캐릭터에 번졌다 (퐁퐁이 엄마 목도리에 퐁퐁이 별, 씬 8 후보 3장 모두). 따로 그려 붙이니 3장 모두 맞고 크기도 정확했다.
+# 서로 닿는 장면(안기·건네기)은 따로 그려서 약하다
+PASTE_LORA = 0.6
+PASTE_H = {"close": 1.1, "medium": 0.8, "full": 0.55}  # 키 1 캐릭터의 크기 (화면 높이 대비, 카메라별). ponytail: 어림값, 어긋나면 고친다
+PASTE_MAX, PASTE_FOOT = 0.85, 0.95  # full shot에서 가장 큰 캐릭터의 최대 크기, 발 높이
+SOLO_PROMPT = ("{text} Full body, the whole character visible. Draw {name} exactly as in the reference image: same shape, colors, outfit "
+               "and accessories. Plain pure white background, no floor and no shadow on the ground. Only this one character. {style} "
+               "{no_text}")
+HARMONIZE_PROMPT = ("Edit the first reference image. Make it one natural picture: the characters stand in the place with soft contact "
+                    "shadows under their feet and the same light as the background. Keep every character exactly as it is: same shape, "
+                    "size, position, pose, face, colors, outfit and accessories. Keep the background the same. {style} {no_text}")
+
+
+def paste_layout(s, heights):
+    """따로 그려 붙일 자리: 캐릭터마다 (가운데 x, 발 y, 크기) 화면 대비. 크기는 카메라 크기 × 키. full shot은 가장 큰 캐릭터가
+    PASTE_MAX를 넘으면 모두 같은 비율로 줄이고, 가까운 카메라는 발이 화면 아래로 나가 몸 위쪽이 보인다. 자리(spots)가 없으면 고르게."""
+    cam = (s.get("camera") or "").lower()
+    kind = "close" if "close" in cam else "medium" if "medium" in cam else "full"
+    unit = min(PASTE_H["full"], PASTE_MAX / max(heights)) if kind == "full" else PASTE_H[kind]
+    foot = PASTE_FOOT + 0.35 * (unit - PASTE_H["full"])  # ponytail: 가까울수록 발을 화면 밖으로, 어림값
+    n = len(heights)
+    xs = s["spots"] if len(s.get("spots") or []) == n else [(i + 1) / (n + 1) for i in range(n)]
+    return [(x, foot, unit * h) for x, h in zip(xs, heights)]
+
+
+def _cutout(img):
+    """흰 배경에 혼자 그린 캐릭터 → 캐릭터만 남긴 RGBA, 캐릭터 상자로 자른다. 가장자리와 이어진 흰색을 지운다 (윤곽선에서 멈춘다).
+    ponytail: 윤곽선 있는 2D에 맞춘 방법. 3D는 흰 몸과 흰 배경이 이어지면 몸까지 지워질 수 있다 (그러면 SAM2로)."""
+    from scipy import ndimage
+
+    a = np.asarray(img.convert("RGB")).astype(int)
+    lab, _ = ndimage.label(a.min(-1) > 235)
+    edge = set(np.unique(np.r_[lab[0], lab[-1], lab[:, 0], lab[:, -1]])) - {0}
+    alpha = Image.fromarray(((~np.isin(lab, list(edge))) * 255).astype(np.uint8))
+    out = img.convert("RGBA")
+    out.putalpha(alpha.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(1)))
+    return out.crop(out.getbbox())
+
+
+def _keyframe_paste(proj, s, chars, names, bg, loras, out, seed):
+    """따로 그려 붙이기 후보 하나: 캐릭터마다 혼자 그린 그림(solo_<후보>_<번호>.png) → 오려 배경 그림에 붙인 그림(paste_<후보>) →
+    LoRA 없이 다듬은 그림(out). 큰 캐릭터를 먼저(뒤에) 붙인다."""
+    d, style, walk = out.parent, style_of(proj), gaits(proj)
+    em, who = s.get("emotions") or [], s["cast"]
+    layout = paste_layout(s, [char_height(proj, k) for k in who])
+    canvas = ImageOps.fit(Image.open(bg).convert("RGB"), (W, H))
+    cuts = []
+    for i, k in enumerate(who):
+        name, lora, text = names[k - 1], loras.get(k), s["keyframe_cast"][i]
+        Name = f"{name[:1].upper()}{name[1:]}"
+        face = f"{Name} has {EMOTIONS[em[i]]['face']}." if len(em) == len(who) and em[i] in EMOTIONS else ""
+        text = " ".join(x for x in (text, gait_text({"cast": [k]}, names, walk, text), face,
+                                    f"{Name} is {lora[1]}." if lora else "") if x)
+        solo = d / f"solo_{out.stem}_{k}.png"
+        if not solo.exists():
+            comfy("keyframe.json", [_on_white(chars[k - 1][0])], solo, loras=[(lora[0], PASTE_LORA)] if lora else [],
+                  prompt=restyle(SOLO_PROMPT.format(text=text, name=name, style=STYLES[style], no_text=NO_TEXT), style),
+                  seed=seed, width=1024, height=1024)
+        cuts.append(_cutout(Image.open(solo)))
+    for i in sorted(range(len(who)), key=lambda i: -layout[i][2]):  # ponytail: 겹치면 큰 캐릭터가 뒤 (앞뒤를 정하는 칸은 아직 없다)
+        x, foot, h = layout[i]
+        c = cuts[i].resize((max(1, round(cuts[i].width * h * H / cuts[i].height)), round(h * H)), Image.LANCZOS)
+        canvas.paste(c, (round(x * W - c.width / 2), round(foot * H - c.height)), c)
+    canvas.save(d / f"paste_{out.name}")
+    comfy("keyframe.json", [canvas], out, prompt=HARMONIZE_PROMPT.format(style=STYLES[style], no_text=NO_TEXT), seed=seed,
+          width=W, height=H)
+
+
 def _keyframe_regions(proj, s, chars, names, bg, loras, strength, lora_ref, out, seed):
     """영역 분할 키프레임 후보 하나 (_regional). 띠마다 그 캐릭터의 프롬프트, 참조 사진(LoRA 후보에서 lora_ref가 False면 뺌),
     LoRA(strength가 None이면 안 씀)만 넣는다. 배경 조건은 화면 전체에 약하게 깔고, 같은 장소의 앞 컷 키프레임은 배경 조건에만
     넣는다 (그 키프레임에 나온 캐릭터가 띠에 끼어들지 않게)."""
-    images, regions = [], [{"text": region_bg_text(s), "images": [], "mask": None, "strength": KF_GLOBAL_W, "lora": None}]
+    style = style_of(proj)
+    images, regions = [], [{"text": restyle(region_bg_text(s), style), "images": [], "mask": None, "strength": KF_GLOBAL_W,
+                            "lora": None}]
     if bg:
         images.append(Image.open(bg).convert("RGB"))
         regions[0]["images"] = [0]
         regions[0]["text"] += " Use the reference image only for the place, background and art style."
     for i, (k, mask) in enumerate(zip(s["cast"], region_masks(len(s["cast"]), positions=s.get("positions")))):
         lora = loras.get(k) if strength is not None else None
-        region = {"text": region_text(s, names, i, lora[1] if lora else None), "images": [], "mask": mask, "strength": 1.0,
+        region = {"text": restyle(region_text(s, names, i, lora[1] if lora else None), style), "images": [], "mask": mask,
+                  "strength": 1.0,
                   "lora": (lora[0], strength) if lora else None}
         if not lora or lora_ref:
             images.append(_on_white(chars[k - 1][0]))
@@ -2943,6 +3062,9 @@ def keyframe_score(proj):
         if not new:
             continue
         who = tuple(cast(s, n_chars))
+        if not who:  # 캐릭터 없는 장면: 비교할 원본이 없다
+            _save(d / "kf_scores.json", scores | {c.name: 1.0 for c in new})
+            continue
         if who not in refs:
             refs[who] = embed([ref_image(proj, who)])
         if CHAR_CHECK and not detail(s):  # 부분 클로즈업은 캐릭터 전체를 찾을 수 없다 (화면 전체 유사도로 줄만 세운다)
@@ -3015,8 +3137,8 @@ def score(proj):
             continue
         who = tuple(cast(s, n_chars))
         if who not in refs:
-            refs[who] = embed([ref_image(proj, who)])
-        ref = refs[who]
+            refs[who] = embed([ref_image(proj, who)]) if who else None
+        ref = refs[who] if who else embed([_on_white(start_image(proj, s))])  # 캐릭터 없는 장면: 시작 그림이 기준
         path = d / "scores.json"
         scores = _load(path) or {}
         for c in sorted(d.glob("c*_*.mp4")):
@@ -3026,7 +3148,7 @@ def score(proj):
             idx = np.linspace(0, len(frames) - 1, 8).astype(int)
             sim = (embed([Image.fromarray(frames[i]) for i in idx]) @ ref.T).min().item()
             scores[c.name] = {"dino": round(sim, 3), "flicker": round(flicker(frames), 2)}
-            if CHAR_CHECK and not detail(s):  # 부분 클로즈업은 캐릭터 전체를 따라갈 수 없다 (VLM이 부위를 본다)
+            if CHAR_CHECK and who and not detail(s):  # 부분 클로즈업은 캐릭터 전체를 따라갈 수 없다 (VLM이 부위를 본다)
                 checker = checker or _checker(embed)
                 found = _start_chars(proj, s, who, checker)
                 small = _frames(c, W // 2, H // 2)
@@ -3169,8 +3291,20 @@ KF_VLM_PROMPT = """첫 번째 이미지는 캐릭터 원본이고(여러 명이�
 두 캐릭터가 섞이거나 합쳐짐, 같은 캐릭터가 두 번 나옴, 원본에 없는 캐릭터가 더 있음, 화면에 글자·말풍선이 있음,
 아이가 무서워할 모습 (이빨·혀가 드러나게 입을 크게 벌림, 찡그리거나 화난 험한 얼굴, 눈이 이상하게 크거나 비어 보임, 몸이 뒤틀림).
 - original: 원본 캐릭터의 옷·소품·특징 목록 (원본 이미지만 보고)
+- limbs: 장면 속 캐릭터마다 팔(앞발) 개수, 다리 개수, 손·발이 각각 몸 어디에서 나와 무엇을 하는지 한국어로
+  (예: 퐁퐁이: 팔 2개(양 어깨에서 나와 사탕을 듦), 다리 2개). 몸에서 떨어져 떠 있는 손, 귀·머리·배에서 나온 손, 세 번째 팔은 이상이다
+- limbs_ok: 모든 캐릭터의 팔·다리 개수가 원본과 같고 모든 손발이 제자리(어깨·엉덩이)에서 나오면 true
+- count: 장면에 보이는 캐릭터 수 (같은 캐릭터가 둘 그려졌으면 2로 센다)
 - reason: 판정 이유 한국어 한 줄
 - ok: 깨지지 않았으면 true"""
+# 키프레임 검수는 팔·다리와 캐릭터 수를 먼저 세게 한다. 세지 않고 판정하게 하니 충치 괴물 둘(충치 괴물과 칫솔 용사 씬 35)·귀 옆에서 사탕을 든
+# 손(씬 40)을 '추가된 소품'이라며 통과시켰다. 센 수가 등장인물 수와 다르거나 팔다리가 이상하면 ok와 상관없이 미달 (vlm_keyframe)
+KF_VLM_SCHEMA = {
+    "type": "object",
+    "properties": {"original": {"type": "string"}, "limbs": {"type": "string"}, "limbs_ok": {"type": "boolean"},
+                   "count": {"type": "integer"}, "reason": {"type": "string"}, "ok": {"type": "boolean"}},
+    "required": ["original", "limbs", "limbs_ok", "count", "reason", "ok"],
+}
 
 
 # 부분 클로즈업: 몸 일부만 보이는 게 정상이다. 보이는 부위가 원본의 같은 부위와 맞는지만 본다
@@ -3215,15 +3349,25 @@ def action_note(s):
 
 
 def vlm_keyframe(proj, s, img):
-    ref = ref_image(proj, cast(s, len(characters(proj))))
-    return _vlm((KF_VLM_DETAIL if detail(s) else KF_VLM_PROMPT) + expression_note(proj, s),
-                [_jpeg(ref), _jpeg(Image.open(img).convert("RGB"))])
+    if not (who := cast(s, len(characters(proj)))):
+        return {"ok": True, "reason": "캐릭터 없는 장면"}
+    images = [_jpeg(ref_image(proj, who)), _jpeg(Image.open(img).convert("RGB"))]
+    if detail(s):  # 부분 클로즈업은 몸 일부만 보여 팔다리·캐릭터 수를 세지 않는다
+        return _vlm(KF_VLM_DETAIL + expression_note(proj, s), images)
+    got = _vlm(KF_VLM_PROMPT + expression_note(proj, s), images, KF_VLM_SCHEMA)
+    if got["ok"] and got.get("count") not in (None, len(who)):
+        got.update(ok=False, reason=f"캐릭터가 {got['count']}명 (나와야 할 캐릭터 {len(who)}명). {got['reason']}")
+    elif got["ok"] and got.get("limbs_ok") is False:
+        got.update(ok=False, reason=f"팔·다리 이상: {got.get('limbs', '')}")
+    return got
 
 
 def vlm_check(proj, s, clip):
+    if not (who := cast(s, len(characters(proj)))):
+        return {"ok": True, "reason": "캐릭터 없는 장면", "action": True}
     frames = _frames(clip, 640, 360)  # 작은 소품이 바뀐 것도 보이게
     idx = np.linspace(0, len(frames) - 1, VLM_FRAMES).astype(int)
-    images = [_jpeg(ref_image(proj, cast(s, len(characters(proj)))))] + [_jpeg(Image.fromarray(frames[i])) for i in idx]
+    images = [_jpeg(ref_image(proj, who))] + [_jpeg(Image.fromarray(frames[i])) for i in idx]
     note = action_note(s)
     return _vlm((VLM_DETAIL if detail(s) else VLM_PROMPT) + expression_note(proj, s) + note, images,
                 CLIP_VLM_SCHEMA if note else VLM_SCHEMA)
@@ -3237,13 +3381,14 @@ def _vlm(prompt, images, schema=VLM_SCHEMA):
             model=vlm_model(),
             messages=[{"role": "user", "content": prompt, "images": images}],
             format=schema,
-            options={"temperature": 0 if t == 0 else 0.5, "num_predict": 512},  # 길게 늘어지는 답을 끊는다
+            options={"temperature": 0 if t == 0 else 0.5, "num_predict": 1024},  # 길게 늘어지는 답을 끊는다 (팔다리까지 적어도 남게)
             keep_alive=LLM_KEEP_ALIVE,
         )
         try:
             out = json.loads(resp.message.content)
             if isinstance(out.get("ok"), bool):
                 got = {"ok": out["ok"], "reason": str(out.get("reason", ""))}
+                got.update({k: out[k] for k in ("limbs", "limbs_ok", "count") if k in out})  # 키프레임 검수 (KF_VLM_SCHEMA)
                 if isinstance(out.get("action"), bool):
                     got.update(action=out["action"], action_reason=str(out.get("action_reason", "")))
                 return got
@@ -3425,9 +3570,10 @@ def _clip(proj, s, out, drive, names, n_chars, n, end=None):
     walk = gaits(proj)
     prompt = restyle(motion_text(s, names, walk), style_of(proj))  # 주 동작 + 걷는 방식 + (자동 기획 씬이면) 표정·빠르기·고정 카메라
     sampling = dict(cfg=CLIP_CFG, negative="，".join(x for x in (WAN_NEGATIVE, gait_negative(s, walk)) if x))
-    if (REF_PANEL or end) and (WORKFLOWS / "i2v_ref.json").exists() and comfy_has("KidsytWanRefPanelLatent"):
-        files = {"REF": panel_image(proj, who) if REF_PANEL else None, "END": _on_white(end) if end else None}
-        comfy("i2v_ref.json", start, out, files=files, prompt=prompt, panel=PANEL_W if REF_PANEL else 0, gutter=GUTTER_W,
+    panel = REF_PANEL and bool(who)  # 캐릭터 없는 장면은 패널을 붙이지 않는다
+    if (panel or end) and (WORKFLOWS / "i2v_ref.json").exists() and comfy_has("KidsytWanRefPanelLatent"):
+        files = {"REF": panel_image(proj, who) if panel else None, "END": _on_white(end) if end else None}
+        comfy("i2v_ref.json", start, out, files=files, prompt=prompt, panel=PANEL_W if panel else 0, gutter=GUTTER_W,
               **common, **sampling)
     else:
         if REF_PANEL and "panel" not in _warned:
@@ -3955,6 +4101,13 @@ def run(proj, until=None):
             print(f"== 캐릭터 {kind} 기준 그림 후보를 만들었습니다. 화면에서 캐릭터마다 고른 뒤 다시 실행하세요", flush=True)
             return
         step("기획", False, lambda: plan(proj))
+        step("배경 그림", bgs_ready(proj), lambda: bg_cands(proj))
+        if not bgs_ready(proj):
+            print("== 배경 그림 후보를 만들었습니다. 배경 목록에서 배경마다 고른 뒤 다시 실행하세요", flush=True)
+            return
+        if until == "backgrounds":
+            print("== 배경 그림까지 완료. 배경 목록에서 확인하세요", flush=True)
+            return
         step("키프레임", False, lambda: keyframes(proj))
         if until == "keyframes":  # 씬마다 배경·상황 프롬프트를 보고 고친 뒤(재생성) 전체 실행으로 영상
             print("== 키프레임까지 완료. 씬마다 배경·상황을 고쳐 재생성하고, 다 되면 전체 실행", flush=True)
@@ -4008,7 +4161,7 @@ def stop(proj):
 PLAN_FIELDS = ("description", "background", "keyframe_prompt", "keyframe_cast", "motion_prompt", "shot", "location", "cast",
                "layout", "camera", "positions", "emotions", "pace", "overlay_text", "effect", "transition", "keyframe_prompt_ko",
                "motion_prompt_ko", "edited", "memo", "memo_id", "start_override", "end_override",
-               "characters", "link")  # 뒤 둘은 예전 형식
+               "characters", "link", "bg", "spots")  # characters·link는 예전 형식
 
 
 def invalidate(proj, changed):
@@ -4101,6 +4254,10 @@ def set_style(proj, style):
     if style in STYLES and style != style_of(proj):
         set_setting(proj, "style", style)
         reset_keyframes(proj)
+        for b in bg_list(proj):  # 그려 둔 배경 그림도 새 화풍으로 (직접 올린 그림은 그대로)
+            if not b.get("upload"):
+                unpick_bg(proj, b["id"])
+                redo_bg_cands(proj, b["id"])
 
 
 def restyle(text, style):
@@ -4165,28 +4322,256 @@ def name_aliases(proj, names):
     return sub
 
 
-def set_scene_prompts(proj, i, background=None, situation=None, like=None):
-    """씬 i의 배경·상황 프롬프트를 고치고 그 키프레임부터 다시 만들게 지운다 (화면의 재생성 → 키프레임까지 실행).
+# ── 배경 목록 ──
+# 배경마다 캐릭터 없는 배경 그림(배경 판)을 후보 BG_CANDS장 중 하나 골라 두고, 그 배경을 쓰는 모든 새 컷 키프레임에 배경 참조로 넣는다.
+# 예전에는 같은 장소 첫 컷의 키프레임을 넣었는데, 거기 든 캐릭터의 자세·구도까지 베꼈고(충치 괴물과 칫솔 용사 씬 28·29·30·40이 씬 1과
+# 같은 그림), 사람이 배경 문장을 고쳐도 장소 번호는 그대로라 다른 배경(하늘색 배경 씬에 주방)이 들어갔다. 빈 배경 판이면 배경은 판 그대로
+# 두고 캐릭터는 글대로 선다 (나무 왼쪽·오른쪽에 서기 18장 모두 맞음, 클로즈업도 됨).
+# backgrounds.json {"list": [{"id", "prompt"(사람이 쓴 글, 한국어 가능), "en"(영어 문장), "upload"(직접 올린 그림)}]},
+# 고른 그림 backgrounds/<id>.png, 후보 backgrounds/cands/<id>_<n>.png. 씬은 bg(배경 번호)를 갖고, background(영어 문장)는 그 배경의
+# en을 따른다 (sync_backgrounds). 같은 글은 한 번만 옮겨 모든 씬이 같은 영어 문장을 쓴다 (씬마다 옮기면 조금씩 달랐다).
+BG_CANDS = 3
+BG_PROMPT = "{bg}, filling the whole frame. No characters, no people and no animals. {style} {light} {no_text}"
+BG_DESCRIBE = """이 그림을 어린이 애니메이션의 배경으로 쓴다. 이미지 생성 모델에 줄 영어 배경 설명을 1~3문장으로 써라:
+어떤 장소인지, 눈에 띄는 물건과 그 위치(왼쪽·가운데·오른쪽), 빛, 색. 사람·캐릭터·동물과 화풍(사진·3D·2D)은 쓰지 않는다.
+- prompt: 영어 배경 설명"""
+
+
+def bg_list(proj):
+    return (_load(proj / "backgrounds.json") or {}).get("list", [])
+
+
+def _save_bgs(proj, items):
+    _save(proj / "backgrounds.json", {"list": items})
+
+
+def bg_item(proj, i):
+    return next((b for b in bg_list(proj) if b["id"] == i), None)
+
+
+def bg_image(proj, i):
+    return proj / "backgrounds" / f"{i}.png"
+
+
+def bg_candidates(proj, i):
+    return sorted((proj / "backgrounds" / "cands").glob(f"{i}_*.png"))
+
+
+def bg_text(b):
+    return b.get("en") or b["prompt"]
+
+
+def uses_plate(s):
+    """이 씬 키프레임에 배경 판을 넣는지: 새 컷 (컷 안 씬은 앞 키프레임을 고쳐 그려 배경이 이미 있다). 부분 클로즈업은 배경이 거의
+    안 보이고, 메모 구간은 메모가 배경을 바꿀 수 있어 넣지 않는다 (배경 유지를 고른 메모만)."""
+    memo = s.get("memo") or {}
+    return is_shot(s) and not detail(s) and (not memo or bool(memo.get("keep_bg")))
+
+
+def bg_scenes(proj, i, m=None):
+    """배경 i를 쓰는 씬 번호 (0부터)."""
+    m = m or _load(proj / "manifest.json") or {}
+    return [s["id"] for s in m.get("scenes", []) if s.get("bg") == i]
+
+
+def sync_backgrounds(proj, m, translate=False):
+    """씬마다 배경 번호(bg)를 정하고 배경 문장(background)을 그 배경의 영어 문장으로 맞춘다. 번호가 없는 씬은 배경 문장이 같은
+    배경을 찾고 없으면 목록에 넣는다 (기획의 장소마다 하나, 사람이 고친 배경도 글이 같으면 하나). translate면 한국어 배경을 영어로
+    옮긴다 (기획 단계, LLM이 올라가 있을 때). m을 고쳤으면 True (저장은 부른 쪽이)."""
+    items, changed = bg_list(proj), False
+    by_id = {b["id"]: b for b in items}
+    for s in m.get("scenes", []):
+        if s.get("bg") in by_id or not (text := (s.get("background_ko") or s.get("background") or "").strip()):
+            continue
+        b = next((b for b in items if text in (b["prompt"], b.get("en"))), None)
+        if not b:
+            b = {"id": max(by_id, default=0) + 1, "prompt": text}
+            en = s.get("background") or ""
+            if s.get("background_ko") and en and not HANGUL.search(en):  # 이미 옮겨 둔 영어 문장
+                b["en"] = en
+            items.append(b)
+            by_id[b["id"]] = b
+        s["bg"], changed = b["id"], True
+    for b in items:
+        if not b.get("en") and not HANGUL.search(b["prompt"]):
+            b["en"] = b["prompt"]
+        elif not b.get("en") and translate and (en := _to_english(b["prompt"], TRANSLATE_KINDS["background"])):
+            b["en"] = en
+            print(f"배경 {b['id']}: 영어로 옮겼습니다: {en}", flush=True)
+    for s in m.get("scenes", []):
+        if (b := by_id.get(s.get("bg"))) and (s.get("background") != bg_text(b) or "background_ko" in s):
+            s["background"] = bg_text(b)
+            s.pop("background_ko", None)
+            changed = True
+    _save_bgs(proj, items)
+    return changed
+
+
+def bgs_used(proj, m=None):
+    """배경 판을 넣는 씬(uses_plate)이 쓰는 배경 번호."""
+    m = m or _load(proj / "manifest.json") or {}
+    return sorted({s["bg"] for s in m.get("scenes", []) if s.get("bg") and uses_plate(s)})
+
+
+def bgs_ready(proj):
+    """키프레임에 넣을 배경마다 그림을 골랐는지 (고르기 전에는 키프레임으로 넘어가지 않는다, run)."""
+    return all(bg_image(proj, i).exists() for i in bgs_used(proj))
+
+
+def bg_cands(proj):
+    """그림을 고르지 않은 배경마다 후보를 만든다 (후보가 있으면 건너뛴다. 목록에 새로 넣고 아직 안 쓰는 배경도). 프로젝트 화풍으로,
+    캐릭터 없이."""
+    style = style_of(proj)
+    try:
+        for b in bg_list(proj):
+            i = b["id"]
+            if bg_image(proj, i).exists() or bg_candidates(proj, i):
+                continue
+            prompt = BG_PROMPT.format(bg=bg_text(b).strip().rstrip("."), style=STYLES[style], light=SOFT_LIGHT, no_text=NO_TEXT)
+            (proj / "backgrounds" / "cands").mkdir(parents=True, exist_ok=True)
+            for n in range(BG_CANDS):
+                comfy("keyframe.json", [], proj / "backgrounds" / "cands" / f"{i}_{n}.png", prompt=prompt,
+                      seed=random.randrange(2**31), width=W, height=H)
+            print(f"배경 {i}: 후보 {BG_CANDS}장", flush=True)
+    finally:
+        comfy_free()
+
+
+def _fit(img):
+    """그림을 W×H에 꽉 차게 (가운데를 잘라 화면비를 맞춘다)."""
+    return ImageOps.fit(ImageOps.exif_transpose(img).convert("RGB"), (W, H), Image.LANCZOS)
+
+
+def pick_bg(proj, i, cand):
+    """후보(파일 이름)를 배경 i의 그림으로. 그 배경을 쓰는 씬의 키프레임은 화면의 재생성으로 다시 그린다 (bg_stale)."""
+    bg_image(proj, i).parent.mkdir(exist_ok=True)
+    shutil.copy(proj / "backgrounds" / "cands" / cand, bg_image(proj, i))
+
+
+def unpick_bg(proj, i):
+    bg_image(proj, i).unlink(missing_ok=True)
+
+
+def redo_bg_cands(proj, i):
+    for f in bg_candidates(proj, i):
+        f.unlink()
+
+
+def set_bg_prompt(proj, i, prompt):
+    """배경 i의 글을 고친다. 그림·후보는 지운다 (다음 실행에서 새 글로 후보를 만든다). 씬 문장은 기획 단계가 맞춘다."""
+    items = bg_list(proj)
+    b = next(b for b in items if b["id"] == i)
+    b.update(prompt=prompt.strip())
+    for k in ("en", "upload"):
+        b.pop(k, None)
+    _save_bgs(proj, items)
+    unpick_bg(proj, i)
+    redo_bg_cands(proj, i)
+
+
+def describe_bg(img):
+    """올린 배경 그림을 VLM이 보고 쓴 영어 배경 설명 (못 쓰면 "")."""
+    schema = {"type": "object", "properties": {"prompt": {"type": "string"}}, "required": ["prompt"]}
+    with llm(vlm_model()):
+        for _ in range(VLM_TRIES):
+            resp = ollama.chat(model=vlm_model(), messages=[{"role": "user", "content": BG_DESCRIBE, "images": [_jpeg(img)]}],
+                               format=schema, options={"temperature": 0.2, "num_predict": 512}, keep_alive=LLM_KEEP_ALIVE)
+            try:
+                if out := str(json.loads(resp.message.content).get("prompt", "")).strip():
+                    return out
+            except (ValueError, AttributeError):
+                pass
+    return ""
+
+
+def upload_bg(proj, data, i=None):
+    """직접 만든 그림을 배경으로: i가 있으면 그 배경을 바꾸고, 없으면 목록에 새로 넣는다. 글은 VLM이 그림을 보고 쓴다. 배경 번호."""
+    img = _fit(Image.open(BytesIO(data)))
+    desc = describe_bg(img) or "the place in the reference image"
+    items = bg_list(proj)
+    if i is None:
+        i = max((b["id"] for b in items), default=0) + 1
+        items.append({"id": i})
+    b = next(b for b in items if b["id"] == i)
+    b.update(prompt=desc, en=desc, upload=True)
+    _save_bgs(proj, items)
+    redo_bg_cands(proj, i)
+    bg_image(proj, i).parent.mkdir(exist_ok=True)
+    img.save(bg_image(proj, i))
+    return i
+
+
+def add_bg(proj, prompt):
+    """글로 새 배경을 넣는다 (그림은 다음 실행에서 후보를 만든다). 배경 번호."""
+    items = bg_list(proj)
+    i = max((b["id"] for b in items), default=0) + 1
+    _save_bgs(proj, items + [{"id": i, "prompt": prompt.strip()}])
+    return i
+
+
+def delete_bg(proj, i):
+    """쓰는 씬이 없는 배경을 지운다."""
+    if bg_scenes(proj, i):
+        return
+    _save_bgs(proj, [b for b in bg_list(proj) if b["id"] != i])
+    unpick_bg(proj, i)
+    redo_bg_cands(proj, i)
+
+
+def bg_stale(proj, i, m=None):
+    """배경 i의 그림보다 먼저 그린 키프레임 (배경 판을 넣는 씬만): 화면의 재생성으로 다시 그린다."""
+    m = m or _load(proj / "manifest.json") or {}
+    if not bg_image(proj, i).exists():
+        return []
+    t = bg_image(proj, i).stat().st_mtime
+    return [s["id"] for s in m.get("scenes", []) if s.get("bg") == i and uses_plate(s)
+            and (f := start_image(proj, s, m["scenes"])).exists() and f.stat().st_mtime < t]
+
+
+def redo_bg_scenes(proj, i):
+    """배경 i의 그림보다 먼저 그린 키프레임을 지운다 (그 컷의 뒤 씬도). 키프레임까지 실행하면 새 배경으로 다시 그린다."""
+    for sid in bg_stale(proj, i):
+        set_scene_prompts(proj, sid)
+
+
+def set_scene_prompts(proj, i, bg=None, situation=None):
+    """씬 i의 배경(배경 목록의 번호 bg)·상황 프롬프트를 고치고 그 키프레임부터 다시 만들게 지운다 (화면의 재생성 → 키프레임까지 실행).
+    배경은 컷 단위라 이 씬부터 같은 컷 끝까지 바꾸고, 컷 안 씬이면 새 컷이 된다.
     상황은 키프레임(시작 장면)과 영상 움직임에 같이 쓴다. 한국어면 기획 단계가 영어로 옮기고(_translate), 캐릭터 이름은 영어 별명으로.
-    like: 그 씬의 배경 문장·장소를 가져온다 (같은 장소의 첫 컷 키프레임이 배경 참조로 들어간다, LOCATION_REF).
+    상황에 이름을 쓴 캐릭터만 나온다 (아무도 안 쓰면 캐릭터 없는 장면). 둘 다 없으면 키프레임만 다시 그리게 지운다.
     지우는 것: 이 씬과 같은 컷의 뒤 씬(이 키프레임을 고쳐 그린다), 컷 안이면 앞 씬 영상(이 키프레임에서 끝난다)."""
     m = _load(proj / "manifest.json")
     scenes, s = m["scenes"], m["scenes"][i]
-    alias = name_aliases(proj, m.get("story", {}).get("characters") or [])
-    if like is not None:
-        s["background"], s["location"] = scenes[like].get("background", ""), scenes[like].get("location")
-    elif background is not None:
-        s["background"] = alias(background)
+    names = m.get("story", {}).get("characters") or []
+    alias = name_aliases(proj, names)
+    anchor = i and not is_shot(s)
+    if bg is not None and bg != s.get("bg"):
+        s["shot"] = True  # 컷 중간에 배경이 바뀌면 새 컷 (컷의 첫 씬이면 그대로)
+        for t in scenes[i:]:
+            if t is not s and is_shot(t):
+                break
+            t["bg"], t["background"] = bg, bg_text(bg_item(proj, bg))
+            t.pop("background_ko", None)
     if situation is not None:
         s["keyframe_prompt"] = s["motion_prompt"] = alias(situation)
-    for k in ([] if like is None and background is None else ["background_ko"]) + (
-            [] if situation is None else ["keyframe_prompt_ko", "motion_prompt_ko"]):
+        # 나오는 캐릭터는 상황 프롬프트에 이름을 쓴 캐릭터 (기획 때 정한 등장인물이 남아 있으면 그 참조 그림으로 다른 캐릭터를 그렸다).
+        # 바뀌면 그 등장인물에 맞춘 자리·표정·캐릭터별 문장은 버리고, 앞 씬과 등장인물이 달라진 씬은 새 컷 (기획의 컷 나누기와 같다)
+        for k in ("keyframe_cast", "spots"):  # 캐릭터별 문장·자리는 새 상황으로 다시 받는다 (기획 단계, _plan_cast)
+            s.pop(k, None)
+        if (who := mentioned(s["keyframe_prompt"], names)) != s.get("cast"):
+            s["cast"] = who
+            for k in ("positions", "emotions", "layout"):
+                s.pop(k, None)
+    new_shots = [t for t in scenes[max(i, 1):i + 2] if not is_shot(t) and t.get("cast") != scenes[t["id"] - 1].get("cast")]
+    for t in new_shots:
+        t["shot"] = True
+    for k in [] if situation is None else ["keyframe_prompt_ko", "motion_prompt_ko"]:
         s.pop(k, None)  # 예전에 옮긴 한국어 원문 (화면에 보여 주는 값)
     _save(proj / "manifest.json", m)
-    if i and not is_shot(s):
+    if anchor:
         _clear(proj, i - 1)
     for t in scenes[i:]:
-        if t["id"] > i and is_shot(t):
+        if t["id"] > i and is_shot(t) and t not in new_shots:
             break
         shutil.rmtree(scene_dir(proj, t["id"]), ignore_errors=True)
     drop_videos(proj)

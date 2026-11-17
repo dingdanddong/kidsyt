@@ -16,6 +16,8 @@ RUNPOD_HELP = ("RunPod에서 GPU(RTX 4090 등)를 시간 단위로 빌려 학습
                "끊긴 학습이 있으면 마지막 중간본부터 이어 하고, 끝나거나 실패하거나 중지하면 빌린 Pod를 지웁니다. "
                "처음 한 번: console.runpod.io에서 잔액을 충전하고 Settings → API Keys에서 키를 만든 뒤, Mac 터미널에서 "
                "`mkdir -p ~/.runpod && echo '키' > ~/.runpod/api_key && chmod 600 ~/.runpod/api_key`")
+HEIGHT_HELP = ("다른 캐릭터와 같이 나올 때의 크기. 기준 1 (예: 퐁퐁이 1, 퐁퐁이 엄마 1.3, 작은 충치 괴물 0.8). 둘 이상 나오는 컷은 "
+               "캐릭터마다 따로 그려 이 비율대로 붙입니다")
 GAIT_HELP = ("두 발: 사람처럼 서서 걷고 뛴다 (퐁퐁이). 네 발: 강아지·공룡처럼. 영상 모델은 캐릭터 설명을 보지 않아서, 걷거나 뛰는 "
              "장면의 키프레임·영상 프롬프트에 이 문장을 넣고, 두 발 캐릭터만 나오면 네 발 걷기를 하지 말라고 한다. "
              "앞으로 만드는 키프레임·영상부터 적용된다")
@@ -132,6 +134,11 @@ def render():
                        format_func=lambda g: p.GAITS.get(g, "정하지 않음"), help=GAIT_HELP)
     if pick != gait:
         lib.set_gait(name, pick)
+        st.rerun()
+    h = float(lib.meta(name).get("height") or 1.0)
+    new_h = right.number_input("키", 0.2, 3.0, h, 0.1, format="%.1f", key=f"height_{name}", help=HEIGHT_HELP)
+    if round(new_h, 2) != round(h, 2):
+        lib.set_height(name, new_h)
         st.rerun()
     with right.popover("캐릭터 삭제", disabled=running, help="학습·생성 중에는 지울 수 없습니다"):
         st.write(f"**{name}**의 원본 그림·3D 기준 그림·학습 이미지·학습 결과(LoRA)를 모두 지웁니다. 되돌릴 수 없습니다.")

@@ -142,8 +142,8 @@ def save_slots(proj, slots):
 
     imgs, origs, walks = [], [], []
     for c in slots:
-        # 걷는 방식·부르는 이름은 그대로 둔 캐릭터면 칸을 옮겨도 따라간다 (폴더를 다시 쓰기 전에 읽어 둔다). 바꾼 칸은 저장소 값
-        walks.append({ext: f.read_text() for ext in (".gait", ".nick")
+        # 걷는 방식·부르는 이름·키는 그대로 둔 캐릭터면 칸을 옮겨도 따라간다 (폴더를 다시 쓰기 전에 읽어 둔다). 바꾼 칸은 저장소 값
+        walks.append({ext: f.read_text() for ext in (".gait", ".nick", ".height")
                       if c["old"] and (f := Path(c["old"]).with_suffix(ext)).exists()})
         if c["old"]:
             orig = Path(c["old"]).parent / "2d" / Path(c["old"]).name
@@ -322,6 +322,15 @@ with st.sidebar:
                     if pick != g:
                         p.set_gait(proj, k, pick)
                         st.rerun()
+                    hk = p.char_height(proj, k)
+                    if cname:  # 저장소 캐릭터의 키는 캐릭터 화면에서 (설명처럼 늘 따라간다)
+                        st.caption(f"키: {hk:.1f} (캐릭터 화면에서 고칩니다)")
+                    else:
+                        new_h = st.number_input("키", 0.2, 3.0, hk, 0.1, format="%.1f", key=f"height_{project}_{k}_{ev}",
+                                                help=characters_page.HEIGHT_HELP)
+                        if round(new_h, 2) != round(hk, 2):
+                            p.set_height(proj, k, new_h)
+                            st.rerun()
                     if not cname:  # 상황 프롬프트에서 이 이름을 쓰면 영어 별명으로 바꾼다 (저장소 캐릭터는 저장소 이름)
                         nick = p.char_nick(proj, k) or ""
                         new = st.text_input("이름", nick, key=f"nick_{project}_{k}_{ev}", placeholder="충치 괴물",
@@ -615,6 +624,77 @@ with st.expander("타이틀·채널 로고·효과음" + (f" ({', '.join(has_bra
                 st.session_state[bkey] = bv + 1
                 st.rerun()
 
+# 배경 목록: 배경마다 캐릭터 없는 배경 그림 하나를 골라 두면, 그 배경을 쓰는 새 컷 키프레임이 그 그림을 배경으로 쓴다 (pipeline 배경 목록)
+if m and not running and p.sync_backgrounds(proj, m):  # 배경 목록 전에 만든 프로젝트: 배경 글이 같은 씬끼리 묶어 목록을 만든다
+    p._save(proj / "manifest.json", m)
+bgs = p.bg_list(proj)
+bg_names = {b["id"]: b["prompt"] for b in bgs}
+need_bg = [i for i in p.bgs_used(proj, m) if not p.bg_image(proj, i).exists()] if m else []
+if bgs:
+    with st.expander(f"배경 목록 ({len(bgs)}개" + (f", 고를 배경 {len(need_bg)}개)" if need_bg else ")"), expanded=bool(need_bg)):
+        dis = running or editing
+        st.caption("배경마다 캐릭터 없는 배경 그림 하나를 고르면, 그 배경을 쓰는 새 컷의 키프레임이 그 그림을 배경으로 씁니다 (캐릭터는 "
+                   "상황 프롬프트대로 섭니다). 글을 고치면 후보를 새로 만들고, 그림을 올리면 그 그림을 쓰고 글은 그림을 보고 채웁니다. "
+                   "그림을 바꾼 뒤 그 배경의 '재생성'으로 그 배경 씬의 키프레임을 다시 그립니다.")
+        if any(not p.bg_image(proj, b["id"]).exists() and not p.bg_candidates(proj, b["id"]) for b in bgs) and st.button(
+                "배경 그림 후보 만들기", type="primary", disabled=dis, help=f"그림이 없는 배경마다 후보 {p.BG_CANDS}장 (한 장에 40초쯤)"):
+            p.start(proj, "backgrounds")
+            st.rerun()
+        for b in bgs:
+            i = b["id"]
+            used = p.bg_scenes(proj, i, m)
+            with st.container(border=True):
+                st.markdown(f"**배경 {i}** · " + (f"씬 {', '.join(str(x + 1) for x in used)}" if used else "쓰는 씬 없음")
+                            + (" · 직접 올린 그림" if b.get("upload") else ""))
+                img = p.bg_image(proj, i)
+                if img.exists():
+                    st.image(str(img), width=420)
+                    a, c = st.columns(2)
+                    if not b.get("upload"):
+                        a.button("다시 고르기", key=f"bgun_{project}_{i}", on_click=p.unpick_bg, args=(proj, i), disabled=dis)
+                    if (stale := p.bg_stale(proj, i, m)) and c.button(
+                            f"재생성 (씬 {len(stale)}개)", key=f"bgre_{project}_{i}", type="primary", disabled=dis,
+                            help="이 배경 그림보다 먼저 그린 키프레임을 새 배경으로 다시 그립니다 (그 컷의 뒤 씬도). 영상은 전체 실행에서"):
+                        p.redo_bg_scenes(proj, i)
+                        p.start(proj, "keyframes")
+                        st.rerun()
+                elif cands := p.bg_candidates(proj, i):
+                    characters_page.base_grid(f"bgc_{project}_{i}", cands, partial(p.pick_bg, proj, i), dis)
+                    st.button("후보 다시 만들기", key=f"bgrc_{project}_{i}", on_click=p.redo_bg_cands, args=(proj, i), disabled=dis,
+                              help="후보를 지웁니다. 배경 그림 후보 만들기로 새로 만듭니다")
+                else:
+                    st.caption(f"아직 그림이 없습니다. 위의 '배경 그림 후보 만들기'로 후보 {p.BG_CANDS}장을 만듭니다.")
+                new = st.text_area("배경 프롬프트", b["prompt"], height=80, key=f"bgp_{project}_{i}_{hash(b['prompt'])}", disabled=dis,
+                                   help="한국어로 써도 됩니다 (영어로 옮깁니다). 바꾸면 그림·후보를 지우고 새 글로 후보를 다시 만듭니다")
+                if new.strip() and new.strip() != b["prompt"] and st.button("이 글로 바꾸기", key=f"bgset_{project}_{i}", disabled=dis):
+                    p.set_bg_prompt(proj, i, new)
+                    st.rerun()
+                ukey = f"bgup_v_{project}_{i}"
+                uv = st.session_state.setdefault(ukey, 0)  # 올린 뒤 칸을 비우려고 키를 바꾼다
+                up = st.file_uploader("그림 올려 바꾸기", type=["png", "jpg", "jpeg", "webp"], key=f"bgup_{project}_{i}_{uv}", disabled=dis)
+                if up and st.button("이 그림으로 바꾸기", key=f"bgupset_{project}_{i}", disabled=dis):
+                    with st.spinner("그림을 보고 배경 글을 쓰는 중…"):
+                        p.upload_bg(proj, up.getvalue(), i)
+                    st.session_state[ukey] = uv + 1
+                    st.rerun()
+                if not used:
+                    st.button("이 배경 지우기", key=f"bgdel_{project}_{i}", on_click=p.delete_bg, args=(proj, i), disabled=dis)
+        st.markdown("**새 배경**")
+        nkey = f"bgnew_v_{project}"
+        nv = st.session_state.setdefault(nkey, 0)
+        new = st.text_area("새 배경 프롬프트", key=f"bgnew_{project}_{nv}", height=68, disabled=dis,
+                           placeholder="예: 햇살 가득한 공원, 왼쪽에 큰 나무가 있다")
+        if new.strip() and st.button("글로 추가", key=f"bgadd_{project}", disabled=dis):
+            p.add_bg(proj, new)
+            st.session_state[nkey] = nv + 1
+            st.rerun()
+        up = st.file_uploader("그림 올려 추가", type=["png", "jpg", "jpeg", "webp"], key=f"bgnewup_{project}_{nv}", disabled=dis)
+        if up and st.button("이 그림으로 추가", key=f"bgaddup_{project}", disabled=dis):
+            with st.spinner("그림을 보고 배경 글을 쓰는 중…"):
+                p.upload_bg(proj, up.getvalue())
+            st.session_state[nkey] = nv + 1
+            st.rerun()
+
 # 편집기: 모든 씬 영상이 있으면 미리보기 + 타임라인 (메모·직접 편집 → 재생성, 최종 생성 → 다운로드)
 editor_page.render(proj, project, running, editing)
 if fallbacks and editor_page.ready(proj, scenes):
@@ -663,26 +743,28 @@ for s in scenes:
             info.write(s["description"] + (f" · 표정: {em}" if (em := p.emotion_names(s, names)) else ""))
             with info.expander("프롬프트"):
                 walk = p.gaits(proj)
-                who = ", ".join(names[k - 1] for k in s["cast"]) if "cast" in s and names else "전원"
+                who = (", ".join(names[k - 1] for k in s["cast"]) or "없음") if "cast" in s and names else "전원"
                 kf_line = (f"키프레임: {p.keyframe_text(s, names, walk)}\n" if shot and "keyframe_prompt" in s
                            else f"키프레임 (앞 씬 키프레임을 고쳐 그림): {p.anchor_text(s, names, walk)}\n" if anchor else "")
                 if shot and p.regional(s):  # 영역 분할: 띠마다 들어가는 캐릭터별 문장 (왼쪽부터)
                     kf_line += "".join(f"  영역 {i + 1}: {x}\n" for i, x in enumerate(s["keyframe_cast"]))
                 spots = " · 자리: " + ", ".join(s["positions"]) if s.get("positions") else ""
-                st.text(f"장소: {s.get('location', '-')} · 등장: {who}{spots} · 카메라: {s.get('camera', '-')}\n"
-                        f"배경: {s.get('background', '-')}\n"
+                st.text(f"등장: {who}{spots} · 카메라: {s.get('camera', '-')}\n"
+                        f"배경 {s.get('bg', '-')}: {s.get('background', '-')}\n"
                         f"{kf_line}움직임: {p.motion_text(s, names, walk) if s.get('motion_prompt') else '-'}")
         if s.get("keyframe_prompt") and start.exists():  # 배경·상황을 고치면 재생성 (그 씬 키프레임부터)
-            bg0, sit0 = s.get("background_ko") or s.get("background", ""), s.get("keyframe_prompt_ko") or s["keyframe_prompt"]
-            bg = info.text_area("배경 프롬프트", bg0, height=68, key=f"bg_{project}_{s['id']}_{hash(bg0)}", disabled=running or editing)
+            bg0, sit0 = s.get("bg"), s.get("keyframe_prompt_ko") or s["keyframe_prompt"]
+            bg = info.selectbox("배경", [b["id"] for b in bgs], index=next((n for n, b in enumerate(bgs) if b["id"] == bg0), None),
+                                format_func=lambda i: f"배경 {i}: {bg_names[i][:50]}", key=f"bg_{project}_{s['id']}_{bg0}",
+                                disabled=running or editing, filter_mode=None, placeholder="배경 목록에서 고르세요",
+                                help="배경 목록에서 고릅니다 (배경 글·그림은 배경 목록에서 고칩니다). 배경은 컷 단위라 같은 컷의 뒤 씬도 "
+                                     "바뀌고, 컷 중간 씬에서 바꾸면 거기서 새 컷이 됩니다")
             sit = info.text_area("상황 프롬프트", sit0, height=90, key=f"sit_{project}_{s['id']}_{hash(sit0)}", disabled=running or editing,
                                  help="키프레임(시작 장면)과 영상 움직임에 같이 씁니다. 한국어로 써도 됩니다 (영어로 옮깁니다). 캐릭터는 "
-                                      "이름(퐁퐁이, 퐁퐁이 엄마, 화면에서 넣은 이름)으로 쓰면 영어 이름으로 바꿉니다")
-            like = info.selectbox("다른 씬 배경 가져오기", [None, *[t["id"] for t in scenes if t["id"] != s["id"] and t.get("background")]],
-                                  format_func=lambda i: "가져오지 않음" if i is None else f"{i + 1}번 씬: {scenes[i]['background'][:50]}",
-                                  key=f"like_{project}_{s['id']}", disabled=running or editing, filter_mode=None)
-            edit = (s["id"], bg if bg != bg0 else None, sit if sit != sit0 else None, like)
-            if edit[1:] != (None, None, None):
+                                      "이름(퐁퐁이, 퐁퐁이 엄마, 화면에서 넣은 이름)으로 쓰면 영어 이름으로 바꿉니다. "
+                                      "이름을 쓴 캐릭터만 나오고, 아무 이름도 없으면 캐릭터 없이 그립니다")
+            edit = (s["id"], bg if bg != bg0 else None, sit if sit != sit0 else None)
+            if edit[1:] != (None, None):
                 pending.append(edit)
                 if info.button("재생성", type="primary", key=f"regen_{project}_{s['id']}", disabled=running or editing,
                                help="이 씬과 같은 컷 뒤 씬의 키프레임을 다시 그립니다 (컷 안이면 앞 씬 영상도). 영상은 전체 실행에서"):
@@ -738,7 +820,7 @@ for s in scenes:
 
 if pending and regen_all.button(f"고친 씬 {len(pending)}개 모두 재생성", type="primary", disabled=running or editing,
                                 help="배경·상황을 고친 씬들의 키프레임을 한 번에 다시 그립니다. 영상은 전체 실행에서"):
-    for edit in sorted(pending, key=lambda e: e[3] is not None):  # 배경 가져오기는 마지막에 (같이 고친 배경을 가져가게)
+    for edit in pending:
         p.set_scene_prompts(proj, *edit)
     p.start(proj, "keyframes")
     st.rerun()

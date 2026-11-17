@@ -126,6 +126,13 @@ def set_desc(name, desc):
     p._save(char_dir(name) / "meta.json", m)
 
 
+def set_height(name, h):
+    """키 (기준 1, 예: 퐁퐁이 엄마 1.3). 이 캐릭터를 쓰는 프로젝트의 둘 이상 나오는 컷에서 이 비율로 붙인다 (pipeline.char_height)."""
+    m = meta(name)
+    m["height"] = round(float(h), 2)
+    p._save(char_dir(name) / "meta.json", m)
+
+
 def set_gait(name, gait):
     """걷는 방식 (two·four, 그 밖: 정하지 않음). 이 캐릭터를 쓰는 프로젝트는 프로젝트에서 따로 정하지 않았으면 이 값을 쓴다
     (pipeline.char_gait). 학습 이미지·LoRA와는 상관없다 (영상·키프레임 프롬프트에 문장으로 들어간다)."""

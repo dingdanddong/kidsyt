@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 import pipeline as p
 
@@ -19,9 +19,10 @@ _r = _sp.run([_sys.executable, "-c", "import pipeline, shutil; print(shutil.whic
              env={"PATH": "/usr/bin:/bin", "HOME": os.environ["HOME"]}, cwd=Path(p.__file__).parent)
 assert _r.stdout.strip().endswith("ffmpeg"), (_r.stdout, _r.stderr[-300:])
 
-# 영역 분할은 기본으로 꺼 둔다 (꺼진 컷은 캐릭터별 문장을 묻지 않는다). 아래는 남겨 둔 영역 분할 코드까지 시험하려고 켠다
+# 영역 분할은 기본으로 꺼 둔다. 둘 이상 나오는 컷은 캐릭터별 문장·자리를 받아 따로 그려 붙인다. 아래는 남겨 둔 영역 분할 코드까지 시험하려고 켠다
 assert not p.REGIONS and not p.regional({"cast": [1, 2], "keyframe_cast": ["a", "b"]})
-assert not p.needs_cast({"shot": True, "cast": [1, 2], "keyframe_prompt": "x"})
+assert p.needs_cast({"id": 0, "shot": True, "cast": [1, 2], "keyframe_prompt": "x"})
+assert not p.needs_cast({"id": 0, "shot": True, "cast": [1, 2], "keyframe_prompt": "x", "keyframe_cast": ["a", "b"], "spots": [0.3, 0.7]})
 p.REGIONS = True
 
 p.CALIB_LOG = Path(tempfile.mkdtemp()) / "calibration.jsonl"  # 보정 기록·기준값은 시험용 폴더에 (진짜 기록을 더럽히지 않게)
@@ -119,8 +120,8 @@ def fake_chat(model, messages, format, **kw):
         return Resp({"scenes": [{"scene": 1, "text": "출발!", "effect": "stars", "transition": "cloud"}]})
     if "scenes" in format["properties"]:
         return Resp(raw)
-    if "cast" in format["properties"]:  # 영역 분할용 캐릭터별 장면 설명 (등장 캐릭터 둘인 컷)
-        return Resp({"cast": [f"pose {i}" for i in range(2)]})
+    if "cast" in format["properties"]:  # 따로 그려 붙이기용 캐릭터별 장면 설명·자리 (등장 캐릭터 둘인 컷)
+        return Resp({"cast": [{"text": f"pose {i}", "x": 0.3 + 0.4 * i} for i in range(2)]})
     return Resp({k: f"{k} {len(asked)}" for k in format["required"]})
 
 
@@ -146,6 +147,7 @@ m = p._load(d / "manifest.json")
 assert asked[-1] == ["keyframe_prompt"] and m["scenes"][1]["motion_prompt"] == motion1 and len(asked) == 13
 asked.pop()
 assert [s.get("keyframe_cast") for s in m["scenes"]][:3] == [["pose 0", "pose 1"], None, ["pose 0", "pose 1"]]
+assert m["scenes"][0]["spots"] == [0.3, 0.7]
 assert p.regional(m["scenes"][0]) and not p.regional(m["scenes"][5])  # 5번 컷은 한 명
 assert all(s["motion_prompt"] for s in m["scenes"]) and m["scenes"][4]["background"] == "a pond"
 # 자리를 안 주면(가짜 LLM) 둘은 왼쪽·오른쪽 기본 배치, 카메라는 full shot·eye level 기본값
@@ -159,14 +161,16 @@ assert len(asked) == 12 and "story" not in p._load(d / "manifest.json")
 # 캐릭터별 설명: 다른 캐릭터 이름이 섞이거나 수가 틀리면 다시 묻고, 끝내 못 받으면 영역 분할 없이 그린다
 cs = {"id": 0, "shot": True, "cast": [1, 2], "keyframe_prompt": "They hug."}
 cm = {"story": {"characters": ["the chick", "the rabbit"]}, "scenes": [cs]}
-replies = iter([["The chick hugs the rabbit.", "The rabbit smiles."], ["The chick waves."],
-                ["The chick opens its wings.", "The rabbit leans in."]])
+cast_ = lambda *texts, xs=(0.3, 0.7): [{"text": x, "x": v} for x, v in zip(texts, xs)]  # noqa: E731
+replies = iter([cast_("The chick hugs the rabbit.", "The rabbit smiles."), cast_("The chick waves."),
+                cast_("The chick opens its wings.", "The rabbit leans in.", xs=(1.4, 0.6))])
 p.ollama.chat = lambda model, messages, format, **kw: Resp({"cast": next(replies)})
 assert p.needs_cast(cs)
 p._plan_cast(cs, cm)
 assert cs["keyframe_cast"] == ["The chick opens its wings.", "The rabbit leans in."] and not p.needs_cast(cs)
+assert cs["spots"] == [0.92, 0.6]  # 화면 밖 자리는 안으로
 cs.pop("keyframe_cast")
-p.ollama.chat = lambda model, messages, format, **kw: Resp({"cast": ["The chick sings.", "The rabbit sits."]})
+p.ollama.chat = lambda model, messages, format, **kw: Resp({"cast": cast_("The chick sings.", "The rabbit sits.")})
 p._plan_cast(cs, cm)
 assert "keyframe_cast" not in cs and not p.regional(cs)
 assert p.is_shot({"id": 0}) and not p.is_shot({"id": 3}) and p.cast({"id": 3}, 2) == [1, 2]
@@ -283,7 +287,7 @@ for k in (1, 2):
     Image.new("RGB", (8, 8), "white").save(d / f"characters/{k}.png")
     (d / f"characters/{k}.txt").write_text(f"캐릭터 {k}")
 p._save(d / "manifest.json", {"story": {"characters": ["the pup", "the chick"]}, "scenes": [
-    {"id": 0, "shot": True, "cast": [1, 2], "keyframe_prompt": "They play.", "background": "a farm", "layout": ""},
+    {"id": 0, "shot": True, "cast": [1], "keyframe_prompt": "They play.", "background": "a farm", "layout": ""},
     {"id": 1, "shot": True, "cast": [2], "keyframe_prompt": "It naps.", "background": "a farm", "layout": ""},
     {"id": 2, "shot": True, "cast": [1], "location": "park", "keyframe_prompt": "It runs.", "background": "a park", "layout": ""},
     {"id": 3, "shot": True, "cast": [1], "location": "park", "keyframe_prompt": "It sits.", "background": "a park", "layout": ""}]})
@@ -315,11 +319,12 @@ sims.update({("001", f"kf{r}_{i}.png"): v for r in (0, 1) for i, v in enumerate(
 sims.update({(sc, f"kf0_{i}.png"): 0.7 for sc in ("002", "003") for i in range(3)})
 vlm.update({("002", "kf0_0.png"): True, ("003", "kf0_0.png"): True})
 p.keyframes(d)
+assert all(p.style_text(d) in m[4] for m in made)  # 화풍 문장은 기획 LLM이 빠뜨려도 늘 붙는다 (2D 프로젝트가 3D로 나왔다)
 s0 = [m for m in made if m[0] == "000"]
 assert [(n, imgs, loras) for _, n, imgs, loras, _ in s0] == [
-    ("kf0_0.png", 2, [("pup.safetensors", 0.6)]),  # LoRA 0.6 + 참조 2장
-    ("kf0_1.png", 1, [("pup.safetensors", 0.8)]),  # LoRA 0.8, LoRA 캐릭터 참조 뺌
-    ("kf0_2.png", 2, [])], s0                      # 참조만
+    ("kf0_0.png", 1, [("pup.safetensors", 0.6)]),  # LoRA 0.6 + 참조
+    ("kf0_1.png", 0, [("pup.safetensors", 0.8)]),  # LoRA 0.8, LoRA 캐릭터 참조 뺌
+    ("kf0_2.png", 1, [])], s0                      # 참조만
 assert "the pup is kdspup." in s0[0][4] and "kdspup" not in s0[2][4]
 qa = p._load(d / "scenes/000/kf_qa.json")
 assert qa["selected"] == "kf0_0.png" and qa["variants"]["kf0_0.png"] == "LoRA 0.6 + 참조" and "fallback" not in qa
@@ -335,14 +340,20 @@ s2 = [m for m in made if m[0] == "002"]
 base = seeds["000", "kf0_0.png"]
 assert [(n, imgs, loras) for _, n, imgs, loras, _ in s2] == [(f"kf0_{i}.png", 1, [("pup.safetensors", 0.6)]) for i in range(3)], s2
 assert [seeds["002", f"kf0_{i}.png"] for i in range(3)] == [base, base + 1, base + 2]
-# 첫 컷에서 LoRA 0.8, 참조 없음을 고르면: 참조 0장(처음 나온 장소), 배경 한 장(앞 컷과 같은 장소)
+# 첫 컷에서 LoRA 0.8, 참조 없음을 고르면: 캐릭터 참조 0장. 배경 목록에서 그림을 고른 배경(공원)의 컷은 첫 컷부터 그 그림 한 장
 p._save(d / "scenes/000/kf_qa.json", {**p._load(d / "scenes/000/kf_qa.json"), "selected": "kf0_1.png"})
 assert p.kf_lock(d, p._load(d / "manifest.json")["scenes"])[:3] == ["klein", 0.8, False]
 made.clear()
 for i in (2, 3):
     shutil.rmtree(p.scene_dir(d, i))
+m_ = p._load(d / "manifest.json")
+assert p.sync_backgrounds(d, m_) and [s["bg"] for s in m_["scenes"]] == [1, 1, 2, 2] and len(p.bg_list(d)) == 2  # 같은 글끼리 하나
+p._save(d / "manifest.json", m_)
+assert not p.bgs_ready(d) and p.bgs_used(d) == [1, 2]
+(d / "backgrounds").mkdir()
+Image.new("RGB", (8, 8)).save(p.bg_image(d, 2))
 p.keyframes(d)
-assert [imgs for sc, _, imgs, _, _ in made if sc == "002"] == [0, 0, 0] and {m[3][0] for m in made} == {("pup.safetensors", 0.8)}
+assert [imgs for sc, _, imgs, _, _ in made if sc == "002"] == [1, 1, 1] and {m[3][0] for m in made} == {("pup.safetensors", 0.8)}
 s3 = [m for m in made if m[0] == "003"]
 assert [imgs for _, _, imgs, _, _ in s3] == [1, 1, 1] and "only for the place" in s3[1][4] and "other reference" not in s3[1][4]
 # 영상만 다시: 키프레임과 후보·기록은 남긴다
@@ -365,6 +376,21 @@ p.ollama.chat = lambda **kw: (asked.append(kw["format"]), SimpleNamespace(messag
     content='{"original": "-", "reason": "-", "ok": true, "action_reason": "깡충만 뜀", "action": false}')))[1]
 assert p._vlm("q", [], p.CLIP_VLM_SCHEMA) == {"ok": True, "reason": "-", "action": False, "action_reason": "깡충만 뜀"}
 assert "action" in asked[0]["required"] and "action" not in p.VLM_SCHEMA["properties"]
+# 키프레임 검수: 캐릭터 수·팔다리를 세게 하고, 센 수가 등장인물 수와 다르거나 팔다리가 이상하면 ok여도 미달
+d = Path(tempfile.mkdtemp())
+(d / "characters").mkdir()
+Image.new("RGB", (8, 8)).save(d / "characters/1.png")
+(d / "characters/1.txt").write_text("-")
+Image.new("RGB", (8, 8)).save(d / "kf.png")
+s_ = {"id": 0, "cast": [1]}
+for reply, ok, why in (('"limbs": "팔 2개, 다리 2개", "limbs_ok": true, "count": 1', True, "-"),
+                       ('"limbs": "팔 2개, 다리 2개", "limbs_ok": true, "count": 2', False, "캐릭터가 2명"),
+                       ('"limbs": "귀 옆에서 손이 나와 사탕을 듦", "limbs_ok": false, "count": 1', False, "귀 옆에서 손")):
+    p.ollama.chat = lambda reply=reply, **kw: (asked.append(kw["format"]), SimpleNamespace(message=SimpleNamespace(
+        content='{"original": "-", ' + reply + ', "reason": "-", "ok": true}')))[1]
+    got = p.vlm_keyframe(d, s_, d / "kf.png")
+    assert got["ok"] is ok and why in got["reason"], got
+assert asked[-1] is p.KF_VLM_SCHEMA
 note = p.action_note({"description": "퐁퐁이가 배를 문지른다", "motion_prompt": "The pup rubs its belly slowly."})
 assert "해야 하는 동작: 퐁퐁이가 배를 문지른다 / The pup rubs its belly slowly." in note and p.action_note({}) == ""
 p.ollama.chat = real_chat
@@ -1213,9 +1239,15 @@ asked = []
 replies = iter(["병아리가 파닥", "The chick flaps its wings."])
 p.ollama.chat = lambda model, messages, format, **kw: (asked.append(messages[0]["content"]), Resp({"prompt": next(replies)}))[1]
 m = p._load(d / "manifest.json")
-p._translate(m["scenes"][1], m, p.characters(d))
+p._translate(m["scenes"][1], m)
 assert m["scenes"][1]["motion_prompt"] == "The chick flaps its wings." and m["scenes"][1]["motion_prompt_ko"] == "병아리가 날개를 파닥인다"
-assert len(asked) == 2 and "the chick (노란 병아리)" in asked[0] and not p.needs_translate(m["scenes"][1])
+assert len(asked) == 2 and "the chick" in asked[0] and not p.needs_translate(m["scenes"][1])
+assert "노란 병아리" not in asked[0]  # 캐릭터 설명을 넘기면 LLM이 설명(흰 배경·정면·웃는 얼굴)을 프롬프트에 통째로 붙였다
+asked.clear()  # 배경에는 등장인물 이름도 넘기지 않는다 (배경 문장 끝에 캐릭터 이름을 붙여 배경 그림에 캐릭터가 그려졌다)
+p.ollama.chat = lambda model, messages, format, **kw: (asked.append(messages[0]["content"]), Resp({"prompt": "a farm"}))[1]
+s_ = {"id": 9, "cast": [1], "background": "농장"}
+p._translate(s_, m)
+assert "영어 이름: -" in asked[0] and s_["background"] == "a farm"  # 프롬프트 예시에는 the chick이 있다
 assert {"motion_prompt_ko", "keyframe_prompt_ko", "edited"} <= set(p.PLAN_FIELDS)
 # 컷별 영상까지: 영상을 만들고 합성하지 않고 멈춘다
 ran, real = [], (p.bases_ready, p.plan, p.keyframes, p.clips, p.compose)
@@ -1318,7 +1350,7 @@ for (acts, want, note) in (([False, True], "c0_1.mp4", False), ([False, False], 
     qa = p._load(sd / "qa.json")
     assert qa["selected"] == want and ("no_action" in qa) == note, qa
 
-# 메모 배경 유지: 같은 장소 키프레임을 배경 참조로 (앞쪽 메모 구간도 뒤에 있는 같은 장소 키프레임을), 유지가 아니면 넣지 않는다.
+# 메모 배경 유지: 배경 목록의 그림을 배경 참조로, 유지가 아니면 넣지 않는다.
 # 기획 LLM이 배경을 바꿔 답해도 그대로 둔다
 d = Path(tempfile.mkdtemp())
 (d / "characters").mkdir()
@@ -1329,7 +1361,10 @@ sc = [{"id": 0, "start": 0, "end": 4, "shot": True, "location": 1, "cast": [1], 
        "memo_id": "m1", "description": "", "lyrics": "배가 살살"},
       {"id": 1, "start": 4, "end": 8, "shot": True, "location": 1, "cast": [1], "background": "a bathroom"}]
 m = {"story": {"characters": ["the pup"], "moves": [["hops"]]}, "scenes": sc}
+p.sync_backgrounds(d, m)
 p._save(d / "manifest.json", m)
+(d / "backgrounds").mkdir()
+Image.new("RGB", (8, 8)).save(p.bg_image(d, 1))
 p.scene_dir(d, 1).mkdir(parents=True)
 Image.new("RGB", (8, 8)).save(p.scene_dir(d, 1) / "keyframe.png")
 bgs, real = [], (p._keyframe, p.comfy_free)
@@ -1343,7 +1378,7 @@ p._save(d / "manifest.json", m)
 (p.scene_dir(d, 0) / "keyframe.png").unlink()
 p.keyframes(d)
 p._keyframe, p.comfy_free = real
-assert bgs == ["001", None], bgs
+assert bgs == ["backgrounds", None], bgs
 asked, real = [], p._ask
 p._ask = lambda prompt, schema, n: (asked.append(prompt), {"background": "a forest", "scenes": [{"keyframe_prompt": "k", "motion_prompt": "m"}]})[1]
 for keep, want in ((True, "a bathroom"), (False, "a forest")):
@@ -1721,14 +1756,111 @@ p.set_scene_prompts(d, 1, situation="@퐁퐁이 엄마가 퐁퐁이를 안아 �
 got = p._load(d / "manifest.json")["scenes"]
 assert got[1]["keyframe_prompt"] == got[1]["motion_prompt"] == "the moonball가 the fluffball를 안아 준다" and "keyframe_prompt_ko" not in got[1]
 assert p.needs_translate(got[1]) and got[0]["keyframe_prompt_ko"] == "예전"  # 한국어는 기획 단계가 영어로 옮긴다
+# 나오는 캐릭터는 상황에 이름을 쓴 캐릭터 (처음 나온 차례). 앞 씬과 등장인물이 달라지면 새 컷, 그 뒤 씬도 마찬가지
+assert got[1]["cast"] == [2, 1] and "keyframe_cast" not in got[1] and got[1]["shot"] and got[2]["shot"] and not got[0].get("cast") == [2, 1]
 assert not p.scene_dir(d, 1).exists() and not p.scene_dir(d, 2).exists() and (p.scene_dir(d, 3) / "clip.mp4").exists()
 assert (p.scene_dir(d, 0) / "keyframe.png").exists() and not (p.scene_dir(d, 0) / "clip.mp4").exists()  # 앞 씬은 영상만
 (d / "characters/2.name").unlink()  # 사진으로 넣은 캐릭터: 화면에서 넣은 이름으로 부른다
 (d / "characters/2.nick").write_text("엄마 토끼")
 assert p.name_aliases(d, ["the fluffball", "the moonball"])("엄마 토끼와 퐁퐁이") == "the moonball와 the fluffball"
-p.set_scene_prompts(d, 3, like=0)  # 다른 씬 배경 가져오기: 문장·장소 그대로. 새 컷이라 앞 씬 영상은 그대로
+# 배경 목록: 같은 글은 하나로 묶고, 씬에서는 목록에서 고른다. 배경은 컷 단위 (같은 컷 뒤 씬도), 컷 중간에서 바꾸면 새 컷
+m_ = p._load(d / "manifest.json")
+p.sync_backgrounds(d, m_)
+p._save(d / "manifest.json", m_)
+assert [b["prompt"] for b in p.bg_list(d)] == ["place 0", "place 1", "place 2", "place 3"]
+p.scene_dir(d, 3).mkdir(parents=True, exist_ok=True)
+p.set_scene_prompts(d, 3, bg=1)  # 새 컷: 앞 씬 영상은 그대로
 got = p._load(d / "manifest.json")["scenes"]
-assert (got[3]["background"], got[3]["location"]) == ("place 0", 1) and not p.scene_dir(d, 3).exists()
+assert (got[3]["bg"], got[3]["background"]) == (1, "place 0") and not p.scene_dir(d, 3).exists()
+assert p.bg_scenes(d, 1) == [0, 3] and p.bg_scenes(d, 4) == []
+p.delete_bg(d, 1)  # 쓰는 씬이 있으면 지우지 않는다
+p.delete_bg(d, 4)
+assert [b["id"] for b in p.bg_list(d)] == [1, 2, 3]
+# 배경 그림을 바꾸면 그보다 먼저 그린 키프레임이 다시 그릴 대상 (재생성 → 지운다)
+p.scene_dir(d, 0).mkdir(parents=True, exist_ok=True)
+(p.scene_dir(d, 0) / "keyframe.png").write_text("x")
+(d / "backgrounds/cands").mkdir(parents=True)
+Image.new("RGB", (8, 8)).save(d / "backgrounds/cands/1_0.png")
+os.utime(p.scene_dir(d, 0) / "keyframe.png", (1, 1))
+p.pick_bg(d, 1, "1_0.png")
+assert p.bg_stale(d, 1) == [0]
+p.redo_bg_scenes(d, 1)
+assert not p.scene_dir(d, 0).exists() and p.bg_stale(d, 1) == []
+# 글을 고치면 그림·후보를 지운다. 올린 그림은 VLM이 쓴 글을 쓴다. 새 배경 추가
+p.set_bg_prompt(d, 1, "큰 나무가 왼쪽에 있는 공원")
+assert not p.bg_image(d, 1).exists() and not p.bg_candidates(d, 1) and "en" not in p.bg_item(d, 1)
+real_desc, p.describe_bg = p.describe_bg, lambda img: "a park with a big tree on the left"
+buf = __import__("io").BytesIO()
+Image.new("RGB", (64, 64), "green").save(buf, "PNG")
+i_ = p.upload_bg(d, buf.getvalue())
+p.describe_bg = real_desc
+assert p.bg_item(d, i_) == {"id": i_, "prompt": "a park with a big tree on the left", "en": "a park with a big tree on the left",
+                             "upload": True} and Image.open(p.bg_image(d, i_)).size == (p.W, p.H)
+assert p.add_bg(d, "바닷가") == i_ + 1 and p.bg_item(d, i_ + 1)["prompt"] == "바닷가"
+# 기획 단계: 한국어 배경 글은 배경마다 한 번만 옮기고, 그 배경을 쓰는 씬은 모두 같은 영어 문장
+real_ask, p._ask = p._ask, lambda prompt, schema, n: {"prompt": "a seaside"}
+m_ = p._load(d / "manifest.json")
+for s in m_["scenes"][1:]:
+    s["bg"] = i_ + 1
+p.sync_backgrounds(d, m_, translate=True)
+p._ask = real_ask
+assert p.bg_item(d, i_ + 1)["en"] == "a seaside" and [s["background"] for s in m_["scenes"][1:]] == ["a seaside"] * 3
 assert "background" in p.TRANSLATE_KINDS and p.RUN_UNTIL["keyframes"] in p.RUN_START
+p.set_scene_prompts(d, 3, situation="과자들이 서서히 사라진다")  # 이름이 없으면 캐릭터 없는 장면
+s3 = p._load(d / "manifest.json")["scenes"][3]
+assert s3["cast"] == [] and p.cast(s3, 2) == [] and p.cast({"id": 0}, 2) == [1, 2]
+assert p.vlm_keyframe(d, s3, None)["ok"] and p.mentioned("The Fluffball hugs the moonball", ["the moonball", "the fluffball"]) == [2, 1]
+
+# ── 둘 이상 나오는 컷: 캐릭터마다 혼자(자기 LoRA) 그려 오려서 자리·키대로 붙이고, LoRA 없이 다듬는다 ──
+d = Path(tempfile.mkdtemp())
+(d / "characters").mkdir()
+for k in (1, 2):
+    Image.new("RGB", (8, 8), "white").save(d / f"characters/{k}.png")
+    (d / f"characters/{k}.txt").write_text("-")
+p.set_height(d, 2, 1.3)
+assert (p.char_height(d, 1), p.char_height(d, 2)) == (1.0, 1.3)
+lay = p.paste_layout({"spots": [0.3, 0.7], "camera": "full shot"}, [1.0, 1.3])
+assert [x for x, _, _ in lay] == [0.3, 0.7] and abs(lay[1][2] / lay[0][2] - 1.3) < 1e-9 and lay[0][1] == p.PASTE_FOOT
+assert p.paste_layout({"camera": "full shot"}, [1.0, 3.0])[1][2] == p.PASTE_MAX  # 가장 큰 캐릭터도 화면 안
+assert [round(x, 3) for x, _, _ in p.paste_layout({}, [1.0, 1.0, 1.0])] == [0.25, 0.5, 0.75]  # 자리가 없으면 고르게
+solo_im = Image.new("RGB", (100, 100), "white")
+ImageDraw.Draw(solo_im).rectangle((30, 20, 70, 90), fill="white", outline="black", width=3)  # 흰 몸 + 윤곽선
+cut = p._cutout(solo_im)
+assert 41 <= cut.width <= 46 and 71 <= cut.height <= 76 and cut.getpixel((22, 37))[3] == 255 and cut.getpixel((0, 0))[3] == 0  # 윤곽선 안의 흰 몸은 남는다
+sc = [{"id": 0, "shot": True, "cast": [2, 1], "bg": 1, "background": "a farm", "camera": "full shot", "keyframe_prompt": "x",
+       "keyframe_cast": ["The moonball waves.", "The pup sits."], "spots": [0.7, 0.3], "emotions": ["happy", "worried"]}]
+p._save(d / "manifest.json", {"story": {"characters": ["the pup", "the moonball"]}, "scenes": sc})
+(d / "backgrounds").mkdir()
+Image.new("RGB", (64, 32), "skyblue").save(p.bg_image(d, 1))
+calls = []
+
+
+def fake_comfy(workflow, images, out, loras=(), **values):
+    calls.append((out.name, len(images), list(loras), values["prompt"], values["width"]))
+    im = Image.new("RGB", (values["width"], values["height"]), "white")
+    ImageDraw.Draw(im).rectangle((300, 200, 700, 1000), fill="pink", outline="black", width=4)
+    im.save(out)
+
+
+real = (p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe)
+p.comfy, p.comfy_free = fake_comfy, lambda: None
+p._sub = lambda stage, proj: p._save(p.scene_dir(proj, 0) / "kf_scores.json", {c.name: 0.9 for c in p.scene_dir(proj, 0).glob("kf*_*.png")})
+p.char_lora = lambda proj, k: (f"c{k}.safetensors", f"kds{k}")
+p.vlm_keyframe = lambda proj, s, c: {"ok": True, "reason": "-"}
+p.keyframes(d)
+p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe = real
+first = calls[:3]  # 후보 1: 엄마 혼자 → 퐁퐁이 혼자 → 다듬기
+assert [(n, imgs, loras, w) for n, imgs, loras, _, w in first] == [
+    ("solo_kf0_0_2.png", 1, [("c2.safetensors", p.PASTE_LORA)], 1024), ("solo_kf0_0_1.png", 1, [("c1.safetensors", p.PASTE_LORA)], 1024),
+    ("kf0_0.png", 1, [], p.W)], first
+assert "The moonball waves." in first[0][3] and "kds2" in first[0][3] and "pup" not in first[0][3] and "white background" in first[0][3]
+assert "worried" in first[1][3] or "eyebrows" in first[1][3]  # 콘티 표정은 캐릭터마다
+qa = p._load(p.scene_dir(d, 0) / "kf_qa.json")
+assert qa["variants"]["kf0_0.png"] == "따로 그려 붙이기" and (p.scene_dir(d, 0) / "paste_kf0_0.png").exists()
+assert len(calls) == 9 and (p.scene_dir(d, 0) / "keyframe.png").exists()
+# 상황을 고치면 캐릭터별 문장·자리를 다시 받는다
+p.set_scene_prompts(d, 0, situation="the pup sits on the left, the moonball stands on the right")
+s0 = p._load(d / "manifest.json")["scenes"][0]
+assert "keyframe_cast" not in s0 and "spots" not in s0 and p.needs_cast(s0)
 
 print("ok")
