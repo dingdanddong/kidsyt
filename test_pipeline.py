@@ -1152,7 +1152,7 @@ assert p.STYLES["2d"] in p.TALE_KEYFRAME_FIELD.format(face="", style=p.STYLES["2
 assert "3D 애니메이션" in p.STORY_PROMPT and p.STYLE in p.region_bg_text({"background": "a farm"}) and p.STYLE in p.BASE_PROMPT
 assert p.STYLES["2d"] in p.FLAT_PROMPT and "3D" not in p.FLAT_PROMPT
 
-# ── 2D 화풍 (프로젝트마다): 2D 기준 그림, 그 화풍 LoRA, 화풍 문장 바꾸기, 12fps 생성 ─────────────────
+# ── 2D 화풍 (프로젝트마다): 2D 기준 그림, 그 화풍 LoRA, 화풍 문장 바꾸기, 24fps 생성 ─────────────────
 d = Path(tempfile.mkdtemp())
 (d / "characters/2d").mkdir(parents=True)
 Image.new("RGB", (8, 8), "blue").save(d / "characters/1.png")  # 3D 기준 그림을 고른 캐릭터: 원본은 2d/
@@ -1168,7 +1168,7 @@ assert p.style_of(d) == "3d" and p.gen_fps(d) == 24 and [f.name for f, _ in p.ch
 (d / "scenes/000/keyframe.png").write_text("x")
 p.set_style(d, "2d")  # 화풍을 바꾸면 키프레임부터 다시 (3D 기준 그림은 그대로 남는다)
 assert p.style_of(d) == "2d" and not (d / "scenes").exists() and (d / "characters/1.png").exists()
-assert p.gen_fps(d) == 12 and p.clip_sec(d) < p.CLIP_SEC["3d"]
+assert p.gen_fps(d) == 24 and p.clip_sec(d) == p.CLIP_SEC["3d"]  # 2D도 24fps (12fps는 움직임이 절반이었다)
 # 2D 기준 그림을 고르기 전에는 원본(3D로 바꾸기 전 그림), 고르면 그 그림. 기준 그림을 다 골라야 기획으로 넘어간다
 assert [str(f.relative_to(d)) for f, _ in p.characters(d)] == ["characters/2d/1.png", "characters/2.png"] and not p.bases_ready(d)
 made, real = [], (p.comfy, p.comfy_free)
@@ -1212,7 +1212,7 @@ p.LIBRARY = real_lib
 assert p.restyle(sc[0]["keyframe_prompt"], "2d") == f"A 2D animated scene showing the pup. {p.STYLES['2d']}"
 assert p.restyle(f"A 2D cartoon. {p.STYLES['2d']}", "3d") == f"A 3D cartoon. {p.STYLE}"
 assert p.restyle("The pup hops.", "2d") == "The pup hops."
-# 12fps: 씬 길이를 영상 모델의 초당 프레임으로 센다 (3.3초 → 24fps 79, 12fps 40), 움직임은 초당 값이라 초당 프레임과 상관없이 같다
+# 초당 프레임이 다른 클립(예전 2D 12fps): 씬 길이를 영상 모델의 초당 프레임으로 센다 (3.3초 → 24fps 79, 12fps 40), 움직임은 초당 값이라 초당 프레임과 상관없이 같다
 assert p.scene_frames(sc[0]) == 79 and p.scene_frames(sc[0], 12) == 40
 moving24 = np.stack([blob(40 + 2 * t) for t in range(24)])
 moving12 = moving24[::2]

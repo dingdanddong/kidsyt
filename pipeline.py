@@ -89,10 +89,10 @@ STYLES = {"3d": ("3D animated movie style, soft rounded shapes, smooth detailed 
 STYLE_NAMES = {"3d": "3D", "2d": "2D"}
 STYLE = STYLES["3d"]
 STYLE_ID = "3d"
-# 영상 모델이 만드는 초당 프레임. 2D는 12fps(On Twos: 한 그림을 두 프레임씩)로 만들어 합성 때 24fps로 늘린다. 프레임이 절반이라
-# 생성이 40~46% 빨랐고(3스텝 기준 146~157초 → 83~91초) 2D에서는 끊김이 어색하지 않다. 영상 모델은 프레임마다 비슷한 만큼 움직여
-# 초당 움직임은 줄어든다 (달리는 씬은 절반). 8fps는 소품이 사라지고 손이 번져 쓰지 않는다. 3D는 끊겨 보여 24fps
-GEN_FPS = {"3d": 24, "2d": 12}
+# 영상 모델이 만드는 초당 프레임. 2D도 24fps로 되돌렸다 (사용자 요청, 2026-11). 12fps(On Twos: 한 그림을 두 프레임씩, 합성 때
+# 24fps로 늘림)는 생성이 40~46% 빨랐지만 영상 모델이 프레임마다 비슷한 만큼 움직여 초당 움직임이 줄었다 (달리는 씬은 절반).
+# 8fps는 소품이 사라지고 손이 번진다. 예전에 12fps로 만든 클립도 합성은 된다 (clip_fps가 클립의 초당 프레임을 읽는다)
+GEN_FPS = {"3d": 24, "2d": 24}
 # 씬당 후보 수와 시도 횟수: 후보 1개를 만들어 검수하고, 미달이면 시드를 바꿔 1개 더 (시도마다 후보 SEEDS개). 다 쓰고도 통과한
 # 후보가 없으면 움직임만 모자란 후보(구제), 그것도 없으면 대체 화면(줌·서서히 바뀜)으로 간다. 고칠 씬은 편집기 메모로.
 # 예전에는 후보 3개 × 1번 (셋 중 검수가 고름)
@@ -116,9 +116,9 @@ CLIP_CFG = 1.0  # FastWan은 cfg 1로 증류됐다 (cfg 1이면 부정 프롬프
 WAN_NEGATIVE = ("色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，"
                 "残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，"
                 "背景人很多，倒着走")
-# 클립 하나 생성 시간 (M5 Max, 3스텝 가속, 1280×704 + 참조 패널). 3D 81프레임 실측 146~160초, 2D 12fps 41프레임 83~91초.
+# 클립 하나 생성 시간 (M5 Max, 3스텝 가속, 1280×704 + 참조 패널). 81프레임(24fps) 실측 146~160초 (2D 12fps 41프레임은 83~91초였다).
 # 예상 시간 안내에 쓴다
-CLIP_SEC = {"3d": 155, "2d": 90}
+CLIP_SEC = {"3d": 155, "2d": 155}
 # 키프레임 영역 분할: 캐릭터가 둘 이상인 컷은 화면을 캐릭터마다 세로 띠로 나눠, 띠마다 그 캐릭터의 프롬프트·참조·LoRA만 보게 한다
 # (두 캐릭터가 한 몸으로 섞이는 것을 막는다). 배경은 화면 전체에 약하게(KF_GLOBAL_W) 깐다. 띠 경계는 KF_REGION_FEATHER px씩 섞는다.
 # 껐다: klein으로 퐁퐁이+황금응가를 그려 보니 화면이 뿌옇게 바래고 캐릭터가 복제되거나 변기와 합쳐졌다 (유사도 0.36~0.63).
@@ -3560,7 +3560,7 @@ def _clip(proj, s, out, drive, names, n_chars, n, end=None):
     프레임(<이름>_last.png: 완성 영상에 나오는 n-1번째 프레임)을 함께 받는다."""
     start, who = _on_white(start_image(proj, s)), cast(s, n_chars)
     frames = min(gen_frames(n), CLIP_FRAMES_MAX)  # 긴 씬은 모자란 끝을 합성 때 마지막 화면으로 채운다
-    fps = FPS if drive else gen_fps(proj)  # n은 이 초당 프레임으로 센 씬 길이 (2D 12fps). 뼈대 영상은 24fps로 맞춰 둔다
+    fps = FPS if drive else gen_fps(proj)  # n은 이 초당 프레임으로 센 씬 길이 (GEN_FPS). 뼈대 영상은 24fps로 맞춰 둔다
     common = dict(seed=random.randrange(2**31), width=W, height=H, frames=frames, fps=fps, last=min(n, frames) - 1,
                   also=[out.with_name(out.stem + "_last.png")])
     if drive:
@@ -3627,7 +3627,7 @@ def clips(proj):
                           "(ComfyUI 업데이트, ./setup.sh 후 ComfyUI 다시 시작)", flush=True)
                     drive = None
                 working(proj, s["id"], f"{'뼈대 영상으로 ' if drive else ''}영상 만드는 중 (시도 {attempt + 1})")
-                n = scene_frames(s, FPS if drive else gen_fps(proj))  # 영상 모델이 만들 프레임 수 (2D는 12fps로 센다)
+                n = scene_frames(s, FPS if drive else gen_fps(proj))  # 영상 모델이 만들 프레임 수 (GEN_FPS로 센다)
                 for k in range(SEEDS):
                     out = d / f"c{attempt}_{k}.mp4"
                     if not out.exists():
@@ -4241,7 +4241,7 @@ def style_text(proj):
 
 
 def gen_fps(proj):
-    """영상 모델이 만드는 초당 프레임 (2D 12, 3D 24). 합성은 24fps로 한다 (12fps 클립은 한 그림이 두 프레임씩)."""
+    """영상 모델이 만드는 초당 프레임 (GEN_FPS, 지금 둘 다 24). 합성은 24fps로 한다 (예전 12fps 클립은 한 그림이 두 프레임씩)."""
     return GEN_FPS[style_of(proj)]
 
 
