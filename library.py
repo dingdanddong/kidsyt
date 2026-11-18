@@ -61,7 +61,7 @@ RUNPOD_SSH = Path.home() / ".runpod/kidsyt_ed25519"  # Pod 접속용 SSH 키 (�
 RUNPOD_IMAGE = "runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04"  # 공식 PyTorch 템플릿 (SSH 포함). 학습 도구는 노트북이 따로 설치
 # 메모리 24GB 이상, 앞쪽부터 빌린다 (v2는 GPU 종류를 하나만 받아서 하나씩 시도한다). Blackwell(RTX 5090 등)은 노트북이 설치하는
 # CUDA 12.6 torch가 못 쓴다
-RUNPOD_GPUS = ["NVIDIA GeForce RTX 4090", "NVIDIA L40S", "NVIDIA RTX A6000"]
+RUNPOD_GPUS = ["NVIDIA GeForce RTX 4090", "NVIDIA L40S", "NVIDIA RTX A6000", "NVIDIA A40"]  # A40: 4090·L40S가 다 빌려졌을 때 (2026-11)
 RUNPOD_HOURS = 8  # 요금 상한: 노트북이 이 안에 다음 중간 저장까지 못 갈 것 같으면 멈추고, 1시간이 더 지나면 학습을 강제로 끝낸다
 RUNPOD_GRACE_SEC = 3600  # 학습이 끝났는데 결과를 받아 가지 않으면(앱이 꺼짐 등) 이만큼 기다렸다가 Pod가 스스로 지운다
 RUNPOD_DIR = "/workspace"
