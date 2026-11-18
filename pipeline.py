@@ -74,10 +74,10 @@ W, H = 1280, 704
 OUT_W, OUT_H = 1920, 1080  # 최종 영상
 FPS = 24
 FRAME_STEP = 4  # 영상 모델의 프레임 수 규칙: Wan 4n+1 (LTX로 바꾸면 8n+1)
-# 영상 모델에 한 번에 만들게 하는 최대 프레임 수 (4n+1). 1280×704 + 참조 패널에서 113프레임(4.64초 씬)은 ComfyUI가 40GB를 써
-# RAM 36GB를 넘겨 스왑으로 한 단계가 20분 넘게 걸렸다 (109프레임까지는 단계당 35~45초). 넘는 씬은 이만큼 만들고 합성 때 마지막
-# 화면을 늘려 채운다 (응가송 긴 씬들은 0.08~0.25초). 끝 화면은 다음 씬 키프레임이라 잠깐 멈췄다 이어진다
-CLIP_FRAMES_MAX = 109
+# 영상 모델에 한 번에 만들게 하는 최대 프레임 수 (4n+1). 1280×704 + 참조 패널 + 여백 + 끝 프레임 고정에서 101·105프레임은
+# 190~210초, 109프레임은 RAM 36GB를 넘겨 스왑으로 한 단계가 7분 넘게 걸렸다 (2026-11 실측, 예전 설정에서는 109까지 됐다).
+# 넘는 씬(2D도 24fps라 4.2초 넘는 씬)은 이만큼 만들고, 그 마지막 프레임에서 나머지를 한 번 더 만들어 이어 붙인다 (_clip)
+CLIP_FRAMES_MAX = 101
 SCENE_MIN, SCENE_MAX = 3.0, 5.0
 # 화풍: 프로젝트마다 3D(기본)·2D를 고른다 (settings.json "style", style_of). 키프레임·Animate 프롬프트, 기획 지시, 캐릭터 기준 그림·
 # 학습 이미지가 그 화풍 문장을 쓴다. 2D는 윤곽선 있는 단색 면이라 작은 영상 모델(5B)이 프레임마다 다시 그려도 덜 무너졌다
@@ -841,9 +841,10 @@ def retime_tale(proj):
         return
     redo, fps = [], gen_fps(proj)
     for s, t in zip(m["scenes"], new):
-        had = min(gen_frames(scene_frames(s, fps)), CLIP_FRAMES_MAX)  # 지금 영상이 가진 프레임 수
+        cap = CLIP_FRAMES_MAX if drive_video(proj, s["id"]) else math.inf  # 동작 영상 씬만 한 번에 이만큼 (그 밖은 두 조각으로 끝까지)
+        had = min(gen_frames(scene_frames(s, fps)), cap)  # 지금 영상이 가진 프레임 수
         s["start"], s["end"] = t["start"], t["end"]
-        if scene_frames(s, fps) > had + round(RETIME_SLACK * fps) and (scene_dir(proj, s["id"]) / "clip.mp4").exists():
+        if min(scene_frames(s, fps), cap) > had + round(RETIME_SLACK * fps) and (scene_dir(proj, s["id"]) / "clip.mp4").exists():
             _clear(proj, s["id"])
             redo.append(s["id"] + 1)
     m.pop("retime", None)
@@ -3611,16 +3612,40 @@ def _clip(proj, s, out, drive, names, n_chars, n, end=None):
     prompt = restyle(motion_text(s, names, walk), style_of(proj))  # 주 동작 + 걷는 방식 + (자동 기획 씬이면) 표정·빠르기·고정 카메라
     sampling = dict(cfg=CLIP_CFG, negative="，".join(x for x in (WAN_NEGATIVE, gait_negative(s, walk)) if x))
     panel = REF_PANEL and bool(who)  # 캐릭터 없는 장면은 패널을 붙이지 않는다
-    if (panel or end) and (WORKFLOWS / "i2v_ref.json").exists() and comfy_has("KidsytWanRefPanelLatent"):
-        files = {"REF": panel_image(proj, who) if panel else None, "END": _on_white(end) if end else None}
-        comfy("i2v_ref.json", start, out, files=files, prompt=prompt, panel=PANEL_W if panel else 0, gutter=GUTTER_W,
-              **common, **sampling)
-    else:
-        if REF_PANEL and "panel" not in _warned:
-            _warned.add("panel")
-            print("ComfyUI에 참조 패널 노드(comfy_nodes)가 없어 패널 없이 만듭니다. ./setup.sh 후 ComfyUI를 다시 시작하세요",
-                  flush=True)
-        comfy("i2v.json", start, out, prompt=prompt, **common, **sampling)
+
+    def make(first, path, frames, last, end, seed):
+        """영상 하나: first에서 시작해 frames 프레임 (end가 있으면 그 그림에서 끝난다), last번째 프레임을 <이름>_last.png로."""
+        c = dict(common, seed=seed, frames=frames, last=last, also=[path.with_name(path.stem + "_last.png")])
+        if (panel or end) and (WORKFLOWS / "i2v_ref.json").exists() and comfy_has("KidsytWanRefPanelLatent"):
+            files = {"REF": panel_image(proj, who) if panel else None, "END": _on_white(end) if end else None}
+            comfy("i2v_ref.json", first, path, files=files, prompt=prompt, panel=PANEL_W if panel else 0, gutter=GUTTER_W,
+                  **c, **sampling)
+        else:
+            if REF_PANEL and "panel" not in _warned:
+                _warned.add("panel")
+                print("ComfyUI에 참조 패널 노드(comfy_nodes)가 없어 패널 없이 만듭니다. ./setup.sh 후 ComfyUI를 다시 시작하세요",
+                      flush=True)
+            comfy("i2v.json", first, path, prompt=prompt, **c, **sampling)
+
+    if gen_frames(n) <= CLIP_FRAMES_MAX:
+        make(start, out, gen_frames(n), n - 1, end, common["seed"])
+        return
+    # 긴 씬: 한 번에 CLIP_FRAMES_MAX 프레임까지만 (넘으면 메모리가 모자라 스왑). 앞 조각의 마지막 프레임에서 나머지를 한 번 더
+    # 만들어(끝 프레임 고정은 뒤 조각에) 이어 붙인다. 이름이 c로 시작하지 않아 후보로 검수하지 않는다. 중단되면 만든 조각부터 잇는다
+    head, tail, rest = out.with_name(f"parta_{out.name}"), out.with_name(f"partb_{out.name}"), n - CLIP_FRAMES_MAX + 1
+    if not head.exists():
+        make(start, head, CLIP_FRAMES_MAX, CLIP_FRAMES_MAX - 1, None, common["seed"])
+    if not tail.exists():
+        make(Image.open(head.with_name(head.stem + "_last.png")).convert("RGB"), tail, gen_frames(rest), rest - 1, end,
+             common["seed"] + 1)
+    part = out.with_name(f"join_{out.name}")  # 다 붙인 뒤 이름을 바꾼다 (out이 있으면 다 만든 것. c로 시작하면 후보로 센다)
+    _ffmpeg("-i", str(head), "-i", str(tail), "-filter_complex",
+            "[1:v]trim=start_frame=1,setpts=PTS-STARTPTS[b];[0:v][b]concat=n=2:v=1:a=0,format=yuv420p[v]", "-map", "[v]",
+            "-c:v", "libx264", "-crf", "12", str(part))
+    tail.with_name(tail.stem + "_last.png").replace(out.with_name(out.stem + "_last.png"))
+    part.replace(out)
+    for f_ in (head, tail, head.with_name(head.stem + "_last.png")):
+        f_.unlink(missing_ok=True)
 
 
 def clips(proj):

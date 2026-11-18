@@ -540,10 +540,28 @@ assert all(a == [d / "scenes/000/c0_0_last.png"] and kw["last"] == 95 and kw["fr
 assert calls[0][3]["panel"] == p.PANEL_W and "the pup" in calls[1][3]["prompt"] and calls[1][3]["pose"] == "The pup hops."
 assert calls[3][3]["panel"] == 0
 assert p.panel_image(d, [1, 1]).size == (p.PANEL_W, p.H)
-# 긴 씬(4.64초, 111프레임): 영상 모델엔 최대 CLIP_FRAMES_MAX(109)까지만, 마지막 프레임도 그 안에서 (모자란 끝은 합성이 채운다)
+# 긴 씬(5초, 120프레임): 한 번에 CLIP_FRAMES_MAX(101)까지만 (넘으면 메모리가 모자라 스왑), 그 마지막 프레임에서 나머지를 한 번 더
+# 만들어(끝 프레임 고정은 뒤 조각에) 이어 붙인다. 마지막 프레임 PNG는 완성 영상의 n-1번째 = 뒤 조각의 rest-1번째
 calls.clear()
-p._clip(d, s, out, None, ["the pup"], 1, 111)
-assert (calls[0][3]["frames"], calls[0][3]["last"]) == (p.CLIP_FRAMES_MAX, p.CLIP_FRAMES_MAX - 1) == (109, 108)
+
+
+def fake_comfy(workflow, images, out, files=None, also=(), **kw):
+    calls.append((workflow, sorted(k for k, v in (files or {}).items() if v is not None), also, kw, images))
+    _sp.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=red:s=64x32:r=24:d={kw['frames'] / 24}",
+             "-frames:v", str(kw["frames"]), "-pix_fmt", "yuv420p", str(out)], check=True)
+    for a in also:
+        Image.new("RGB", (8, 8), "blue").save(a)
+
+
+p.comfy, p.comfy_has = fake_comfy, lambda node, *inputs: True
+p._clip(d, s, out, None, ["the pup"], 1, 120, end=d / "scenes/000/keyframe.png")
+assert p.CLIP_FRAMES_MAX == 101 and [(c[1], c[3]["frames"], c[3]["last"]) for c in calls] == [(["REF"], 101, 100), (["END", "REF"], 21, 19)]
+assert calls[1][4].getpixel((0, 0)) == (0, 0, 255)  # 뒤 조각은 앞 조각의 마지막 프레임에서 시작
+assert len(p._frames(out)) == 101 + 21 - 1 and (d / "scenes/000/c0_0_last.png").exists()
+assert not list((d / "scenes/000").glob("part*"))  # 조각은 지운다
+calls.clear()
+p._clip(d, s, out, None, ["the pup"], 1, 101)  # 한계 이하는 한 번에
+assert [(c[3]["frames"], c[3]["last"]) for c in calls] == [(101, 100)]
 p.comfy, p.comfy_has, p._drive_clip = real
 # 뼈대 영상: 넣으면 그 씬부터 컷 끝까지 다시, 가사가 바뀌면(씬 경계가 바뀌면) 지운다
 (d / "scenes/000/clip.mp4").write_text("x")
