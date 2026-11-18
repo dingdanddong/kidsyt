@@ -133,6 +133,9 @@ PANEL_W = 320
 GUTTER_W = 32  # 화면과 참조 패널 사이 여백 (comfy_nodes의 gutter_width). 모델이 경계에 그리는 칸막이 선(정식 단계는 거의 매 프레임, 3스텝 가속도 가끔)을 여기로 보낸다
 # 특수 동작: 씬에 뼈대(막대기 인간 등) 영상을 올리면 그 씬만 Wan Animate 2로 뼈대의 움직임을 캐릭터에 입힌다 (workflows/animate.json)
 DRIVE = "drive"  # 프로젝트 안 뼈대 영상 폴더: drive/<씬 번호 3자리>.<확장자>
+# 동작 라이브러리: 사람(아이)이 동작 하나를 하는 짧은 영상. 모든 프로젝트·캐릭터가 같이 쓴다 (motions/<이름>.mp4). 씬에서 고르면 그 씬의
+# 뼈대 영상으로 복사되고, Wan Animate 2가 시작 이미지의 캐릭터에 그 움직임을 입힌다 (학습 없이 잠깐 나오는 캐릭터에도)
+MOTIONS = ROOT / "motions"
 # 만화 캐릭터 검수 (checks.py): SAM2로 캐릭터를 하나씩 찾아 잘라 원본과 비교하고, 영상에서는 따라가며 모양이 갑자기 바뀌는지 본다.
 # 사람 얼굴·골격 모델(ArcFace·포즈)은 동물 캐릭터를 못 잡아 쓰지 않는다. 기준값은 임시: 화면의 후보 점수를 보고 정한다
 CHAR_CHECK = True
@@ -3537,6 +3540,33 @@ def set_drive_video(proj, i, data=None, suffix=".mp4"):
         (proj / DRIVE / f"{i:03d}{suffix.lower()}").write_bytes(data)
     if scene_dir(proj, i).exists():
         reset_scene(proj, i)
+
+
+def motions():
+    """동작 라이브러리 영상들 (이름순)."""
+    return sorted(MOTIONS.glob("*.mp4")) if MOTIONS.exists() else []
+
+
+def add_motion(name, data, suffix=".mp4", start=None, end=None):
+    """동작 영상을 라이브러리에 넣는다 (같은 이름이면 바꾼다). start·end(초)를 주면 그 구간만: 한 번에 찍은 영상에서 동작마다 잘라
+    넣는다. 소리는 뺀다. 넣은 파일 경로."""
+    name = re.sub(r'[\\/:*?"<>|]', "", name).strip(". ")
+    if not name:
+        raise ValueError("동작 이름을 넣으세요")
+    MOTIONS.mkdir(exist_ok=True)
+    src, out = MOTIONS / f".upload{suffix.lower()}", MOTIONS / f"{name}.mp4"
+    src.write_bytes(data)
+    cut = (["-ss", f"{start:.3f}"] if start else []) + (["-t", f"{end - (start or 0):.3f}"] if end else [])
+    try:
+        _ffmpeg(*cut, "-i", str(src), "-an", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                str(out))
+    finally:
+        src.unlink(missing_ok=True)
+    return out
+
+
+def delete_motion(name):
+    (MOTIONS / f"{name}.mp4").unlink(missing_ok=True)
 
 
 def _drive_clip(src, out, frames):

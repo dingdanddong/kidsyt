@@ -4,3 +4,4 @@ __pycache__/
 library/
 calibration.jsonl
 thresholds.json
+motions/

@@ -16,6 +16,7 @@ from PIL import Image, ImageOps
 
 import characters_page
 import editor_page
+import motions_page
 import library as lib
 import pipeline as p
 
@@ -51,9 +52,12 @@ if missing := [f for f in ("keyframe.json", "i2v.json") if not (p.WORKFLOWS / f)
     st.warning(f"ComfyUI 워크플로가 없습니다: `workflows/{'`, `workflows/'.join(missing)}` (README 참고)")
 
 with st.sidebar:
-    mode = st.radio("화면", ["프로젝트", "캐릭터"], horizontal=True, key="mode", label_visibility="collapsed")
+    mode = st.radio("화면", ["프로젝트", "캐릭터", "동작"], horizontal=True, key="mode", label_visibility="collapsed")
 if mode == "캐릭터":
     characters_page.render()
+    st.stop()
+if mode == "동작":
+    motions_page.render()
     st.stop()
 
 p.PROJECTS.mkdir(exist_ok=True)
@@ -788,17 +792,24 @@ for s in scenes:
                     st.text(f"{c}: 유사도 {sc['dino']} · 깜빡임 {sc['flicker']}" + (f" · 움직임 {sc['motion']}" if "motion" in sc else "")
                             + (f" · 캐릭터별 {sims}" if sims else "")
                             + vlm + "".join(f"\n   ✗ {x}" for x in sc.get("problems", [])))
-        with info.expander("특수 동작: 뼈대 영상" + (" (있음)" if drive else "")):
-            st.caption("캐릭터가 해 본 적 없는 복잡한 동작이 필요하면 막대기 인간·3D 더미가 그 동작을 하는 영상을 올린다. "
-                       "이 씬만 Wan Animate 2가 시작 이미지의 캐릭터에 뼈대의 움직임을 입힌다. 올리거나 지우면 이 씬부터 컷 끝까지 "
-                       "영상을 다시 만든다. 팔 없는 캐릭터에 팔 있는 뼈대를 쓰면 팔이 생길 수 있다 (검수가 거른다).")
+        with info.expander("특수 동작: 동작 영상" + (" (있음)" if drive else "")):
+            st.caption("캐릭터가 해 본 적 없는 복잡한 동작이 필요하면 동작 라이브러리에서 고르거나, 사람(아이)·막대기 인간이 그 동작을 "
+                       "하는 영상을 올린다. 이 씬만 Wan Animate 2가 시작 이미지의 캐릭터에 그 움직임을 입힌다. 넣거나 지우면 이 씬부터 "
+                       "컷 끝까지 영상을 다시 만든다. 팔 없는 캐릭터에 팔 있는 동작을 쓰면 팔이 생길 수 있다 (검수가 거른다).")
             if drive:
                 st.video(str(drive), muted=True)
-                st.button("뼈대 영상 지우기", key=f"drive_del_{s['id']}", on_click=p.set_drive_video, args=(proj, s["id"]),
+                st.button("동작 영상 지우기", key=f"drive_del_{s['id']}", on_click=p.set_drive_video, args=(proj, s["id"]),
                           disabled=running or editing)
+            if lib_m := p.motions():  # 동작 라이브러리 (사이드바 '동작' 화면에서 넣는다)
+                pick = st.selectbox("동작 라이브러리에서", [None, *lib_m], format_func=lambda f: "고르지 않음" if f is None else f.stem,
+                                    key=f"motion_{project}_{s['id']}", disabled=running or editing, filter_mode=None)
+                if pick and st.button("이 동작으로 " + ("바꾸기" if drive else "넣기"), key=f"motion_set_{project}_{s['id']}",
+                                      disabled=running or editing):
+                    p.set_drive_video(proj, s["id"], pick.read_bytes(), ".mp4")
+                    st.rerun()
             dkey = f"{project}_{s['id']}"  # 다른 프로젝트로 옮겨도 올려 둔 파일이 따라가지 않게 프로젝트 이름을 넣는다
             dv = st.session_state.setdefault(f"drive_v_{dkey}", 0)  # 올린 뒤 칸을 비우려고 키를 바꾼다
-            up = st.file_uploader("뼈대 영상", type=["mp4", "mov", "webm", "m4v"], key=f"drive_{dkey}_{dv}",
+            up = st.file_uploader("동작 영상 올리기", type=["mp4", "mov", "webm", "m4v"], key=f"drive_{dkey}_{dv}",
                                   disabled=running or editing, label_visibility="collapsed")
             if up and st.button("이 영상으로 " + ("바꾸기" if drive else "넣기"), key=f"drive_set_{dkey}",
                                 disabled=running or editing):

@@ -547,6 +547,20 @@ assert (calls[0][3]["frames"], calls[0][3]["last"]) == (p.CLIP_FRAMES_MAX, p.CLI
 p.comfy, p.comfy_has, p._drive_clip = real
 # 뼈대 영상: 넣으면 그 씬부터 컷 끝까지 다시, 가사가 바뀌면(씬 경계가 바뀌면) 지운다
 (d / "scenes/000/clip.mp4").write_text("x")
+# 동작 라이브러리: 사람이 찍은 영상을 이름을 붙여 넣는다. 시작·끝 초를 주면 그 구간만 (소리는 뺀다). 씬에서 고르면 뼈대 영상으로 복사
+real_motions, p.MOTIONS = p.MOTIONS, d / "motions"
+raw = d / "raw.mov"
+_sp.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x32:r=24:d=3", "-f", "lavfi", "-i", "sine=d=3", "-shortest",
+         "-pix_fmt", "yuv420p", str(raw)], check=True)
+m1 = p.add_motion("손 흔들기 / 안녕?", raw.read_bytes(), ".MOV", start=1.0, end=2.5)
+assert m1 == d / "motions/손 흔들기  안녕.mp4" and p.motions() == [m1] and not list(p.MOTIONS.glob(".upload*"))
+assert len(p._frames(m1)) == 36  # 1.5초 × 24
+assert "Audio:" not in _sp.run(["ffmpeg", "-i", str(m1)], capture_output=True, text=True).stderr  # 소리는 뺐다
+p.set_drive_video(d, 0, m1.read_bytes(), ".mp4")
+assert p.drive_video(d, 0).read_bytes() == m1.read_bytes()
+p.delete_motion(m1.stem)
+assert p.motions() == [] and p.drive_video(d, 0).exists()  # 라이브러리에서 지워도 씬에 넣은 사본은 남는다
+p.MOTIONS = real_motions
 p.set_drive_video(d, 0, b"video", ".MOV")
 assert p.drive_video(d, 0) == d / "drive/000.mov" and not (d / "scenes/000/clip.mp4").exists()
 p.set_drive_video(d, 0)
