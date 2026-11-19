@@ -325,8 +325,8 @@ class SceneLayer:
         """동그랗게 닫힘은 이 씬 캐릭터 자리를 가운데로 닫히고(컷 앞) 다음 씬 캐릭터 자리에서 열린다(컷 뒤)."""
         w, h = self.size
         if kind in ("flash", "fadeblack"):
-            canvas.alpha_composite(Image.new("RGBA", (w, h), (*((255,) * 3 if kind == "flash" else (0,) * 3),
-                                                              round(255 * smoothstep(cover)))))
+            canvas.alpha_composite(Image.new("RGBA", (w, h), (*((235, 228, 214) if kind == "flash" else (0, 0, 0)),
+                                                             round(255 * smoothstep(cover)))))
         elif kind == "cloud":
             canvas.alpha_composite(cloud_image(w, h, cover))
         elif kind == "rainbow":

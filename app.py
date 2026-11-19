@@ -696,6 +696,7 @@ for s in scenes:
         info, kf, clip = st.columns([2, 1, 1])
         info.markdown(f"**{s['id'] + 1}. {mmss(s['start'])}–{mmss(s['end'])}** · {s['end'] - s['start']:.1f}초"
                       + (" · **새 컷**" if shot and "story" in m else "") + (" · **부분 클로즈업**" if p.detail(s) else "")
+                      + (" · **정지 컷(STATIC)**" if s.get("static") else "")
                       + (" · **뼈대 영상**" if drive else ""))
         info.caption(s["lyrics"] or "(간주)")
         if s.get("description"):
@@ -706,12 +707,15 @@ for s in scenes:
                 who = (", ".join(names[k - 1] for k in s["cast"]) or "없음") if "cast" in s and names else "전원"
                 kf_line = (f"키프레임: {p.keyframe_text(s, names, walk)}\n" if shot and "keyframe_prompt" in s
                            else f"키프레임 (앞 씬 키프레임을 고쳐 그림): {p.anchor_text(s, names, walk)}\n" if anchor else "")
-                if shot and p.regional(s):  # 영역 분할: 띠마다 들어가는 캐릭터별 문장 (왼쪽부터)
-                    kf_line += "".join(f"  영역 {i + 1}: {x}\n" for i, x in enumerate(s["keyframe_cast"]))
                 spots = " · 자리: " + ", ".join(s["positions"]) if s.get("positions") else ""
                 st.text(f"등장: {who}{spots} · 카메라: {s.get('camera', '-')}\n"
                         f"배경 {s.get('bg', '-')}: {s.get('background', '-')}\n"
                         f"{kf_line}움직임: {p.motion_text(s, names, walk) if s.get('motion_prompt') else '-'}")
+        is_st = bool(s.get("static"))
+        if info.checkbox("정지 컷 (STATIC: I2V 대신 미세 줌)", value=is_st, key=f"static_{project}_{s['id']}",
+                         disabled=running or editing) != is_st:
+            p.set_scene_static(proj, s["id"], not is_st)
+            st.rerun()
         if s.get("keyframe_prompt") and start.exists():  # 배경·상황을 고치면 재생성 (그 씬 키프레임부터)
             bg0, sit0 = s.get("bg"), s.get("keyframe_prompt_ko") or s["keyframe_prompt"]
             bg = info.selectbox("배경", [b["id"] for b in bgs], index=next((n for n, b in enumerate(bgs) if b["id"] == bg0), None),
@@ -732,13 +736,20 @@ for s in scenes:
                     p.start(proj, "keyframes")
                     st.rerun()
         if kfqa.get("fallback"):
-            info.warning(kfqa["fallback"])
+            info.warning(kfqa["fallback"] + (f"\n보정 가이드: {kfqa['fix_guide_ko']}" if kfqa.get("fix_guide_ko") else ""))
         if qa.get("fallback"):
             info.warning(qa["fallback"])
         if qa.get("fast"):
             info.warning(qa["fast"])
         if qa.get("no_action"):
             info.warning(qa["no_action"])
+        if kfqa.get("vlm"):
+            with info.expander(f"키프레임 검수 (선정: {kfqa.get('selected', '-')})"):
+                for cname, kv in kfqa["vlm"].items():
+                    sc_txt = (f"총점 {kv['weighted_score']} [C{kv['character_consistency']}·A{kv['anatomy_fingers']}·T{kv['toddler_friendliness']}]"
+                              if "weighted_score" in kv else "")
+                    guide = f" · 보정: {kv['fix_guide_ko']}" if kv.get("fix_guide_ko") else ""
+                    st.text(f"{cname}: {'통과' if kv.get('ok') else '미달'} {sc_txt} · {kv.get('reason_ko') or kv.get('reason', '')}{guide}")
         if scores:
             with info.expander(f"후보 점수 (선정: {qa.get('selected', '-')})"):
                 for c, sc in scores.items():

@@ -164,13 +164,19 @@ def render(proj, project, running, editing):
         st.rerun()
     st.caption(f"대기 중 메모 {n_memo}개 · 바꿔 넣은 자리 {n_src}곳. 메모 구간을 다시 만드는 데는 씬마다 몇 분 걸립니다.")
     if p.fresh(proj, p.FINAL):
-        dkey = f"dl_{project}_{hashlib.md5(str(final.stat().st_mtime).encode()).hexdigest()[:6]}"
-        if st.session_state.get(dkey):
-            st.download_button("다운로드 (1080p)", final.read_bytes(), file_name=f"{project}.mp4", mime="video/mp4",
+        if risks := editor.risk_summary(proj, m):
+            st.warning("직접 확인 권장 씬:\n" + "\n".join(f"- 씬 {i}: {' · '.join(rs)}" for i, rs in risks))
+        c1 = st.checkbox("1회차 무음 시각 검수 완료 (캐릭터 붕괴·손가락·깜빡임·전환 확인)", key=f"chk_vis_{project}")
+        c2 = st.checkbox("2회차 유음 오디오 검수 완료 (자막 싱크·대화 간 호흡·음량 자극 확인)", key=f"chk_aud_{project}")
+        if c1 and c2:
+            dv, ds = st.columns([3, 1])
+            dv.download_button("다운로드 (1080p)", final.read_bytes(), file_name=f"{project}.mp4", mime="video/mp4",
                                type="primary", width="stretch", on_click="ignore")
+            if (proj / "align.json").exists():
+                ds.download_button("자막 (.srt)", p.write_srt(proj).read_text(), file_name=f"{project}.srt",
+                                   mime="text/plain", width="stretch", key=f"dl_srt_fin_{project}", on_click="ignore")
         else:
-            st.button("다운로드 준비", width="stretch", on_click=partial(st.session_state.__setitem__, dkey, True))
-        st.warning("아동 콘텐츠입니다. 업로드 전에 끝까지 직접 확인하세요.")
+            st.caption("무음·유음 2회 학부모 검수를 모두 체크하면 1080p 다운로드가 열립니다.")
     elif final.exists():
         st.caption("최종 영상 이후에 편집이 바뀌었습니다. 내려받으려면 **최종 생성**을 다시 누르세요.")
     calibration_panel(dis)
@@ -266,6 +272,16 @@ def _bgm_tab(proj, project, dis):
 
 def _subtitle_tab(proj, project, m, t0, t1, dis):
     """고른 구간에 걸친 자막 줄의 시간을 0.05초 단위로 고친다 (타임라인 아래 자막 막대를 끌어도 된다)."""
+    ck, cs = st.columns([2, 1])
+    cur_k = p.sub_karaoke(proj)
+    new_k = ck.toggle("노래방 자막 효과 (부르는 글자 노란색 채우기)", value=cur_k, key=f"sub_k_{project}", disabled=dis)
+    if new_k != cur_k:
+        p.set_setting(proj, "karaoke", new_k)
+        _flash(project, "자막 효과를 바꿨습니다. 재생성하면 반영됩니다.")
+        st.rerun()
+    if (proj / "align.json").exists():
+        cs.download_button("자막 (.srt) 저장", p.write_srt(proj).read_text(), file_name=f"{project}.srt",
+                           mime="text/plain", width="stretch", key=f"dl_srt_{project}", on_click="ignore")
     lines = [x for x in p.subtitle_lines(proj, m) if x["end"] > t0 and x["start"] < t1]
     if not lines:
         st.caption("이 구간에는 자막이 없습니다 (간주).")

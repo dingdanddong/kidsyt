@@ -145,6 +145,8 @@ def thumb(proj, s):
             im.thumbnail((THUMB_W, THUMB_H))
             im.save(out, quality=80)
         else:
+            if offset > 0 and (cdur := p._clip_dur(src)) is not None:
+                offset = min(offset, max(cdur - 0.1, 0.0))
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{offset:.3f}", "-i", str(src), "-frames:v", "1", "-vf",
                             f"scale={THUMB_W}:{THUMB_H}:force_original_aspect_ratio=decrease", str(out)], check=False,
                            capture_output=True)  # 못 읽는 영상이면 썸네일 없이 (타임라인에 빈 칸)
@@ -396,4 +398,28 @@ def summary(proj):
     """재생성하면 반영될 것: (대기 중 메모 수, 바꿔 넣은 자리 수)."""
     m = _manifest(proj)
     return len(pending(proj, m)), sum(1 for s in m["scenes"] if s.get("source"))
+
+
+def risk_summary(proj, m=None):
+    """다운로드 전 학부모 집중 검수용 위험·주의 씬 요약 [(씬 번호(1~), 사유 목록)]."""
+    m = m or _manifest(proj)
+    out = []
+    for s in m["scenes"]:
+        d = p.scene_dir(proj, s["id"])
+        kfqa, qa = p._load(d / "kf_qa.json") or {}, p._load(d / "qa.json") or {}
+        reasons = []
+        if kfqa.get("fallback"):
+            reasons.append("키프레임 미달" + (f" ({kfqa['fix_guide_ko']})" if kfqa.get("fix_guide_ko") else ""))
+        if qa.get("fallback"):
+            reasons.append("영상 대체(기준 미달)")
+        if qa.get("fast"):
+            reasons.append("동작 빠름")
+        if qa.get("no_action"):
+            reasons.append("의도 동작 미달")
+        sel = qa.get("selected")
+        if sel and sel in (sc := p._load(d / "scores.json") or {}) and sc[sel].get("problems"):
+            reasons.append(", ".join(sc[sel]["problems"]))
+        if reasons:
+            out.append((s["id"] + 1, reasons))
+    return out
 

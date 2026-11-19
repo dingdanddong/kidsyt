@@ -39,9 +39,9 @@
   {
    "no": "06",
    "group": "표정",
-   "name": "웃음",
-   "prompt": "Close-up of the face and upper body, three-quarter view, laughing with mouth wide open, eyes closed happily, plain white background.",
-   "caption": "close-up, three-quarter view, laughing with open mouth, eyes closed, white background"
+   "name": "미소",
+   "prompt": "Close-up of the face and upper body, three-quarter view, smiling warmly with mouth closed, gentle cheerful eyes, plain white background.",
+   "caption": "close-up, three-quarter view, warm gentle smile, closed mouth, white background"
   },
   {
    "no": "07",
@@ -60,9 +60,9 @@
   {
    "no": "09",
    "group": "표정",
-   "name": "화남",
-   "prompt": "Close-up of the face and upper body, front view, angry expression with frowning eyebrows and puffed cheeks, plain white background.",
-   "caption": "close-up, front view, angry expression, frowning, white background"
+   "name": "호기심",
+   "prompt": "Close-up of the face and upper body, front view, curious expression with head tilted slightly, wide gentle eyes and closed mouth, plain white background.",
+   "caption": "close-up, front view, curious expression, head tilted, white background"
   },
   {
    "no": "10",

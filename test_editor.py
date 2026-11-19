@@ -43,13 +43,13 @@ def scenes():
     return p._load(d / "manifest.json")["scenes"]
 
 
-def tiny(suffix=".mov", hdr=False, fps=30):
+def tiny(suffix=".mov", hdr=False, fps=30, duration=1):
     """올릴 영상 (작은 테스트 영상, 소리 포함). hdr: 아이폰 HDR처럼 BT.2020 PQ 표시"""
     out = Path(tempfile.mkdtemp()) / f"v{suffix}"
     # 출력 옵션(-color_trc 등)은 이 ffmpeg에서 원색·전달 함수가 파일에 안 남아 프레임에 붙인다
     tags = ["-vf", "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc"] if hdr else []
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc=size=66x40:rate={fps}:duration=1",
-                    "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", *tags, "-shortest",
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc=size=66x40:rate={fps}:duration={duration}",
+                    "-f", "lavfi", "-i", f"sine=duration={duration}", "-c:v", "libx264", "-pix_fmt", "yuv420p", *tags, "-shortest",
                     str(out)], check=True)
     return out.read_bytes()
 
@@ -244,14 +244,25 @@ with contextlib.redirect_stdout(io.StringIO()):
     p.run(d, "final")
 p.compose = real_compose
 assert got == [p.FINAL]
-# 합성: 바꿔 넣은 영상은 그 시점부터(-ss), 자리 길이에 맞춘다
-editor.put_video(d, 4, 5, tiny(".mp4"))
+# 합성: 바꿔 넣은 영상은 그 시점부터(-ss), 자리 길이에 맞춘다 (짧은 영상은 EOF 이후 탐색이 되지 않게 마지막 프레임으로 제한)
+editor.put_video(d, 4, 5, tiny(".mp4", duration=5))
 args, real_ff = [], p._ffmpeg
 p._ffmpeg = lambda *a, **kw: (args.append(a), (d / a[-1]).write_text("x"))
 p.compose(d)
-p._ffmpeg = real_ff
-a = list(args[0])
+a = list(args[-1])
 up = [i for i, x in enumerate(a) if str(x).startswith("edits/up_")]
 assert len(up) == 2 and a[up[0] - 1] == "-i" and a[up[1] - 3:up[1]] == ["-ss", "3.600", "-i"], a[up[1] - 3:up[1] + 1]
 assert p.fresh(d, p.PREVIEW)
+
+editor.put_video(d, 4, 5, tiny(".mp4", duration=1))
+p.compose(d)
+p._ffmpeg = real_ff
+a2 = list(args[-1])
+up2 = [i for i, x in enumerate(a2) if str(x).startswith("edits/up_")]
+assert a2[up2[1] - 3:up2[1]] == ["-ss", "0.900", "-i"], a2[up2[1] - 3:up2[1] + 1]
+assert editor.thumb(d, scenes()[5]) is not None
+
+p._save(p.scene_dir(d, 0) / "kf_qa.json", {"fallback": "미달", "fix_guide_ko": "손가락 보정"})
+p._save(p.scene_dir(d, 1) / "qa.json", {"fallback": "대체", "fast": "빠름", "selected": "c0_0.mp4"})
+assert editor.risk_summary(d) == [(1, ["키프레임 미달 (손가락 보정)"]), (2, ["영상 대체(기준 미달)", "동작 빠름"])]
 print("ok")

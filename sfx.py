@@ -29,7 +29,7 @@ def _t(sec):
 
 def _bell(freq, sec, decay):
     t = _t(sec)
-    return (np.sin(2 * np.pi * freq * t) + 0.4 * np.sin(2 * np.pi * freq * 2.76 * t) * np.exp(-t * decay * 1.6)) * np.exp(-t * decay)
+    return (np.sin(2 * np.pi * freq * t) + 0.15 * np.sin(2 * np.pi * freq * 2.76 * t) * np.exp(-t * decay * 2.0)) * np.exp(-t * decay)
 
 
 def _mix(parts, sec):
@@ -50,15 +50,15 @@ def _noise(sec, seed, smooth):
 
 
 def synth(name):
-    """효과음 하나 (모노 float32, -1~1)."""
+    """효과음 하나 (모노 float32, -1~1). 유아 청력 보호를 위해 고주파를 부드럽게 깎는다."""
     if name == "pop":  # 뿅: 빠르게 내려가는 짧은 음
         t = _t(0.12)
-        f = 900 * np.exp(-t * 14) + 250
-        y = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 30)
-    elif name == "chime":  # 반짝: 높은 종소리 셋 (도·미·솔)
-        y = _mix([(_bell(fq, 0.7, 6), d) for fq, d in ((2093, 0), (2637, 0.06), (3136, 0.12))], 0.85)
-    elif name == "twinkle":  # 반짝반짝: 올라가는 높은 음 넷
-        y = _mix([(_bell(fq, 0.4, 9), d) for fq, d in ((1568, 0), (2093, 0.07), (2637, 0.14), (3136, 0.21))], 0.7)
+        f = 720 * np.exp(-t * 14) + 220
+        y = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 28)
+    elif name == "chime":  # 반짝: 따뜻한 중음 종소리 셋 (도·미·솔)
+        y = _mix([(_bell(fq, 0.7, 6), d) for fq, d in ((1047, 0), (1319, 0.06), (1568, 0.12))], 0.85)
+    elif name == "twinkle":  # 반짝반짝: 올라가는 따뜻한 종소리 넷
+        y = _mix([(_bell(fq, 0.4, 9), d) for fq, d in ((784, 0), (1047, 0.07), (1319, 0.14), (1568, 0.21))], 0.7)
     elif name == "whoosh":  # 슝: 커졌다 작아지는 바람 소리
         t = _t(0.6)
         y = _noise(0.6, 1, 24) * np.sin(np.pi * t / 0.6) ** 2
@@ -70,11 +70,15 @@ def synth(name):
         f = 220 + 260 * t / 0.5 + 25 * np.sin(2 * np.pi * 18 * t)
         y = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 5)
     elif name == "ding":  # 띵: 맑은 종 하나
-        y = _bell(1318, 0.9, 4.5)
+        y = _bell(988, 0.9, 4.5)
     elif name == "party":  # 축하: 펑 + 반짝임
         y = _mix([(synth("poof")[:int(SR * 0.15)], 0), (0.6 * synth("twinkle"), 0.08)], 0.8)
     else:
         raise ValueError(name)
+    y = np.asarray(y, np.float64)
+    y = np.fft.irfft(np.fft.rfft(y) / (1 + (np.fft.rfftfreq(len(y), 1 / SR) / 3200) ** 2), len(y))
+    fade = min(len(y), int(SR * 0.005))
+    y[:fade] *= np.linspace(0, 1, fade)
     y = np.asarray(y, np.float32)
     return y / (np.abs(y).max() + 1e-9) * 0.9
 

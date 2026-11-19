@@ -238,9 +238,16 @@ p.ollama.list = lambda: SimpleNamespace(models=[])
 assert p.vlm_model() == want  # 한 번 정하면 다시 묻지 않는다
 p.ollama.list = real_list
 p._vlm_cache.clear()
-# 무서운 표정은 미달 (키프레임·영상 검수 프롬프트 모두)
-for prompt in (p.KF_VLM_PROMPT, p.VLM_PROMPT):
-    assert "아이가 무서워할" in prompt and "이빨·혀" in prompt and "화난" in prompt, prompt[:80]
+# 무서운 표정은 미달 (키프레임 2.md 영어 프롬프트 · 영상 검수 한국어 프롬프트 모두)
+assert "toddler_friendliness" in p.KF_VLM_PROMPT and "has_fatal_defect" in p.KF_VLM_PROMPT and "bared teeth/tongue" in p.KF_VLM_PROMPT
+assert "아이가 무서워할" in p.VLM_PROMPT and "이빨·혀" in p.VLM_PROMPT and "화난" in p.VLM_PROMPT
+# 유아 저자극 효과음(고주파 롤오프) 및 flash 전환 밝기 완화
+chime = sfx.synth("chime")
+spec_c = np.abs(np.fft.rfft(chime))
+freq_c = np.fft.rfftfreq(len(chime), 1 / sfx.SR)
+assert spec_c[freq_c > 5000].mean() < spec_c[(freq_c > 800) & (freq_c < 2000)].mean() * 0.1
+flash_f = np.asarray(overlays.SceneLayer({"frames": 48, "fps": 24, "size": [64, 36], "trans_in": "flash"}).frame(0))
+assert flash_f[0, 0, 3] == 255 and flash_f[0, 0, :3].max() <= 235
 # 부분 클로즈업은 이빨을 보여 주려는 컷이 있어(티라노) 이빨이 보이는 것만으로는 미달이 아니다
 assert "아이가 무서워할" in p.DETAIL_RULE and "이빨이면 이빨이\n보이는 것은 정상" in p.DETAIL_RULE
 
@@ -385,11 +392,12 @@ gap, duck = rms(3.8, 4.3), rms(1.5, 2.5)
 assert abs((duck - gap) - p.BGM_DUCK_DB) < 1.5 and rms(0, 0.2) < gap - 6 and rms(8.6, 9.0) < gap - 6, (gap, duck)
 assert len(y) == round(9.0 * sr) and y.shape[1] == 2
 assert p.bgm_track(d, fx) == bed  # 같으면 다시 만들지 않는다
-p.set_setting(d, "bgm", "small")
-small = p.bgm_track(d, fx)
-ys, _ = sf.read(small)
-assert small != bed and abs(20 * np.log10(np.sqrt(np.mean(ys[int(3.8 * sr):int(4.3 * sr)] ** 2)) / 10 ** (gap / 20))
-                            - (p.BGM_LEVELS["small"] - p.BGM_LEVELS["normal"])) < 0.5
+assert p.bgm_level(d) == "small" and p.BGM_LEVELS["small"] == -16.0
+p.set_setting(d, "bgm", "normal")
+normal = p.bgm_track(d, fx)
+yn, _ = sf.read(normal)
+assert normal != bed and abs(20 * np.log10(np.sqrt(np.mean(yn[int(3.8 * sr):int(4.3 * sr)] ** 2)) / 10 ** (gap / 20))
+                             - (p.BGM_LEVELS["normal"] - p.BGM_LEVELS["small"])) < 0.5
 p.set_setting(d, "bgm", "off")
 assert p.bgm_track(d, fx) is None
 # 곡이 영상보다 짧으면 이음매를 겹쳐 반복한다 (끊기는 무음 없음)

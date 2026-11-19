@@ -19,11 +19,9 @@ _r = _sp.run([_sys.executable, "-c", "import pipeline, shutil; print(shutil.whic
              env={"PATH": "/usr/bin:/bin", "HOME": os.environ["HOME"]}, cwd=Path(p.__file__).parent)
 assert _r.stdout.strip().endswith("ffmpeg"), (_r.stdout, _r.stderr[-300:])
 
-# 영역 분할은 기본으로 꺼 둔다. 둘 이상 나오는 컷은 캐릭터별 문장·자리를 받아 따로 그려 붙인다. 아래는 남겨 둔 영역 분할 코드까지 시험하려고 켠다
-assert not p.REGIONS and not p.regional({"cast": [1, 2], "keyframe_cast": ["a", "b"]})
+# 둘 이상 나오는 컷은 캐릭터별 문장·자리를 받아 따로 그려 붙인다
 assert p.needs_cast({"id": 0, "shot": True, "cast": [1, 2], "keyframe_prompt": "x"})
 assert not p.needs_cast({"id": 0, "shot": True, "cast": [1, 2], "keyframe_prompt": "x", "keyframe_cast": ["a", "b"], "spots": [0.3, 0.7]})
-p.REGIONS = True
 
 p.CALIB_LOG = Path(tempfile.mkdtemp()) / "calibration.jsonl"  # 보정 기록·기준값은 시험용 폴더에 (진짜 기록을 더럽히지 않게)
 p.THRESHOLDS = p.CALIB_LOG.with_name("thresholds.json")
@@ -148,7 +146,6 @@ assert asked[-1] == ["keyframe_prompt"] and m["scenes"][1]["motion_prompt"] == m
 asked.pop()
 assert [s.get("keyframe_cast") for s in m["scenes"]][:3] == [["pose 0", "pose 1"], None, ["pose 0", "pose 1"]]
 assert m["scenes"][0]["spots"] == [0.3, 0.7]
-assert p.regional(m["scenes"][0]) and not p.regional(m["scenes"][5])  # 5번 컷은 한 명
 assert all(s["motion_prompt"] for s in m["scenes"]) and m["scenes"][4]["background"] == "a pond"
 # 자리를 안 주면(가짜 LLM) 둘은 왼쪽·오른쪽 기본 배치, 카메라는 full shot·eye level 기본값
 assert m["scenes"][0]["layout"] == "From left to right: the chick on the left side, character 2 on the right side."
@@ -171,7 +168,7 @@ assert cs["spots"] == [0.92, 0.6]  # 화면 밖 자리는 안으로
 cs.pop("keyframe_cast")
 p.ollama.chat = lambda model, messages, format, **kw: Resp({"cast": cast_("The chick sings.", "The rabbit sits.")})
 p._plan_cast(cs, cm)
-assert "keyframe_cast" not in cs and not p.regional(cs)
+assert "keyframe_cast" not in cs
 assert p.is_shot({"id": 0}) and not p.is_shot({"id": 3}) and p.cast({"id": 3}, 2) == [1, 2]
 
 # 입 동작(노래·말·웃음)이 든 씬 프롬프트는 다시 요청한다. 웃는 표정·노래에 맞춰 춤추기는 괜찮다
@@ -313,7 +310,7 @@ p.char_lora = lambda proj, k: ("pup.safetensors", "kdspup") if k == 1 else None
 p.vlm_keyframe = lambda proj, s, c: {"ok": vlm.get((c.parent.name, c.name), False), "reason": "-"}
 sims.update({("000", "kf0_0.png"): 0.7, ("000", "kf0_1.png"): 0.8, ("000", "kf0_2.png"): 0.5})
 vlm.update({("000", "kf0_0.png"): True})  # 0.8짜리는 VLM 미달, 그다음 0.7짜리가 통과
-sims.update({("001", f"kf{r}_{i}.png"): v for r in (0, 1) for i, v in enumerate([0.3, 0.6, 0.4] if r == 0 else [0.2, 0.5, 0.1])})
+sims.update({("001", f"kf{r}_{i}.png"): v for r, vals in enumerate(([0.3, 0.6, 0.4], [0.2, 0.5, 0.1], [0.1, 0.4, 0.2])) for i, v in enumerate(vals)})
 sims.update({(sc, f"kf0_{i}.png"): 0.7 for sc in ("002", "003") for i in range(3)})
 vlm.update({("002", "kf0_0.png"): True, ("003", "kf0_0.png"): True})
 p.keyframes(d)
@@ -327,12 +324,12 @@ assert "the pup is kdspup." in s0[0][4] and "kdspup" not in s0[2][4]
 qa = p._load(d / "scenes/000/kf_qa.json")
 assert qa["selected"] == "kf0_0.png" and qa["variants"]["kf0_0.png"] == "LoRA 0.6 + 참조" and "fallback" not in qa
 assert list(qa["vlm"]) == ["kf0_1.png", "kf0_0.png"] and (d / "scenes/000/keyframe.png").exists()
-# 학습한 캐릭터가 없는 컷: LoRA 없이 3장, 두 번 모두 미달이면 가장 비슷한 것(0.6)을 쓰고 기록
+# 학습한 캐릭터가 없는 컷: LoRA 없이 3장, 3회 모두 미달이면 가장 비슷한 것(0.6)을 쓰고 기록
 s1 = [m for m in made if m[0] == "001"]
-assert [n for _, n, *_ in s1] == [f"kf{r}_{i}.png" for r in (0, 1) for i in range(3)] and all(not m[3] for m in s1)
+assert [n for _, n, *_ in s1] == [f"kf{r}_{i}.png" for r in range(3) for i in range(3)] and all(not m[3] for m in s1)
 qa = p._load(d / "scenes/001/kf_qa.json")
-assert qa["selected"] == "kf0_1.png" and "모두 검수 미달" in qa["fallback"] and qa["round"] == 1
-assert len({seeds[k] for k in seeds if k[0] == "001"}) == 6  # 재생성까지 시드가 모두 달라야 후보가 달라진다
+assert qa["selected"] == "kf0_1.png" and "가장 근접한 후보" in qa["fallback"] and qa["round"] == 2
+assert len({seeds[k] for k in seeds if k[0] == "001"}) == 9  # 재생성까지 시드가 모두 달라야 후보가 달라진다
 # 다음 컷은 첫 컷에서 고른 조합(LoRA 0.6 + 참조)과 시드에서 이어 간다
 s2 = [m for m in made if m[0] == "002"]
 base = seeds["000", "kf0_0.png"]
@@ -361,11 +358,13 @@ assert sorted(f.name for f in (d / "scenes/000").iterdir()) == \
     ["keyframe.png", "kf0_0.png", "kf0_1.png", "kf0_2.png", "kf_qa.json", "kf_scores.json"]
 p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
 
-# VLM 판정: 답이 비거나 형식이 틀리면 다시 묻고, 끝내 못 읽으면 미달로 본다 (밤새 돌던 실행이 멈추지 않게)
+# VLM 판정: 답이 비거나 형식이 틀리면 다시 묻고, 마크다운 펜스는 벗겨 읽으며, 끝내 못 읽으면 미달로 본다
 real_chat = p.ollama.chat
 replies = iter(["", '{"original": "줄무늬 목도리", "reason": "목도리가 조끼로 바뀜", "ok": false}'])
 p.ollama.chat = lambda **kw: SimpleNamespace(message=SimpleNamespace(content=next(replies)))
 assert p._vlm("q", []) == {"ok": False, "reason": "목도리가 조끼로 바뀜"}
+p.ollama.chat = lambda **kw: SimpleNamespace(message=SimpleNamespace(content='```json\n{"original": "-", "reason": "-", "ok": true}\n```'))
+assert p._vlm("q", []) == {"ok": True, "reason": "-"}
 p.ollama.chat = lambda **kw: SimpleNamespace(message=SimpleNamespace(content='{"ok": "yes"'))
 assert p._vlm("q", []) == {"ok": False, "reason": "VLM 답을 읽지 못했습니다 (미달로 처리)"}
 # 영상 검수는 의도한 동작을 하는지(action)도 받는다 (깨짐 ok와 따로). 키프레임 검수 형식에는 없다
@@ -374,20 +373,30 @@ p.ollama.chat = lambda **kw: (asked.append(kw["format"]), SimpleNamespace(messag
     content='{"original": "-", "reason": "-", "ok": true, "action_reason": "깡충만 뜀", "action": false}')))[1]
 assert p._vlm("q", [], p.CLIP_VLM_SCHEMA) == {"ok": True, "reason": "-", "action": False, "action_reason": "깡충만 뜀"}
 assert "action" in asked[0]["required"] and "action" not in p.VLM_SCHEMA["properties"]
-# 키프레임 검수: 캐릭터 수·팔다리를 세게 하고, 센 수가 등장인물 수와 다르거나 팔다리가 이상하면 ok여도 미달
+# 키프레임 VLM 검수: 3기준 가중평균(0.40/0.35/0.25 >= 8.0) + 각 7점 이상 + 치명적 결함 없음 + fix_guide_ko + 1024px 리사이즈
+import io, json
+assert Image.open(io.BytesIO(p._jpeg(Image.new("RGB", (2048, 1024))))).size == (1024, 512)
 d = Path(tempfile.mkdtemp())
 (d / "characters").mkdir()
 Image.new("RGB", (8, 8)).save(d / "characters/1.png")
 (d / "characters/1.txt").write_text("-")
 Image.new("RGB", (8, 8)).save(d / "kf.png")
 s_ = {"id": 0, "cast": [1]}
-for reply, ok, why in (('"limbs": "팔 2개, 다리 2개", "limbs_ok": true, "count": 1', True, "-"),
-                       ('"limbs": "팔 2개, 다리 2개", "limbs_ok": true, "count": 2', False, "캐릭터가 2명"),
-                       ('"limbs": "귀 옆에서 손이 나와 사탕을 듦", "limbs_ok": false, "count": 1', False, "귀 옆에서 손")):
-    p.ollama.chat = lambda reply=reply, **kw: (asked.append(kw["format"]), SimpleNamespace(message=SimpleNamespace(
-        content='{"original": "-", ' + reply + ', "reason": "-", "ok": true}')))[1]
+kf_cases = [
+    ({"character_consistency": 9, "anatomy_fingers": 8, "toddler_friendliness": 8, "has_fatal_defect": False,
+      "detected_defects": [], "reason_ko": "양호", "fix_guide_ko": ""}, True, 8.4, ""),
+    ({"character_consistency": 10, "anatomy_fingers": 6, "toddler_friendliness": 10, "has_fatal_defect": False,
+      "detected_defects": ["여섯 손가락"], "reason_ko": "손가락 오류", "fix_guide_ko": "손가락 5개로 수정"}, False, 8.6, "손가락 5개로 수정"),
+    ({"character_consistency": 9, "anatomy_fingers": 9, "toddler_friendliness": 9, "has_fatal_defect": True,
+      "detected_defects": ["팔 분리"], "reason_ko": "치명적 결함", "fix_guide_ko": "팔 연결 수정"}, False, 9.0, "팔 연결 수정"),
+    ({"character_consistency": 8, "anatomy_fingers": 7, "toddler_friendliness": 7, "has_fatal_defect": False,
+      "detected_defects": [], "reason_ko": "기준 미달", "fix_guide_ko": "세부 묘사 보강"}, False, 7.4, "세부 묘사 보강"),
+]
+for payload, ok, wscore, guide in kf_cases:
+    p.ollama.chat = lambda payload=payload, **kw: (asked.append(kw["format"]), SimpleNamespace(message=SimpleNamespace(
+        content=json.dumps(payload, ensure_ascii=False))))[1]
     got = p.vlm_keyframe(d, s_, d / "kf.png")
-    assert got["ok"] is ok and why in got["reason"], got
+    assert got["ok"] is ok and abs(got["weighted_score"] - wscore) < 1e-6 and got["fix_guide_ko"] == guide, got
 assert asked[-1] is p.KF_VLM_SCHEMA
 note = p.action_note({"description": "퐁퐁이가 배를 문지른다", "motion_prompt": "The pup rubs its belly slowly."})
 assert "해야 하는 동작: 퐁퐁이가 배를 문지른다 / The pup rubs its belly slowly." in note and p.action_note({}) == ""
@@ -434,76 +443,23 @@ assert links_ok(wf) and wf["1"]["class_type"] == "KidsytUnetLoaderGGUFType" and 
 assert {"{{IMAGE}}", "{{VIDEO}}", "{{POSE}}", "{{PROMPT}}", "{{LAST}}"} <= set(
     x for v in wf.values() for x in v["inputs"].values() if isinstance(x, str) and x.startswith("{{"))
 
-# 영역 분할 마스크: 왼쪽부터 띠, 경계에서 서서히 넘어가고 어느 칸이든 합이 1
-ms = [np.asarray(x, float) / 255 for x in p.region_masks(3, 300, 10, 20)]
-assert np.allclose(sum(ms), 1, atol=2 / 255) and ms[0][0, 0] == 1 and ms[2][0, -1] == 1 and ms[1][0, 150] == 1
-assert ms[0][0, 120] == 0 and 0 < ms[0][0, 100] < 1  # 경계(100)에서 반씩
-# 영역 분할 워크플로: 배경(전체·약하게) + 띠마다 프롬프트·참조·마스크·Hook LoRA. 불러오기~인코딩은 참조마다 복제
-wf = p._regional(wf_of("keyframe.json"), [
-    {"text": "bg", "images": ["bg.png"], "mask": None, "strength": 0.3, "lora": None},
-    {"text": "the pup", "images": ["pup.png"], "mask": "m1.png", "strength": 1.0, "lora": ("pup.safetensors", 0.6)},
-    {"text": "the chick", "images": ["chick.png"], "mask": "m2.png", "strength": 1.0, "lora": None}])
-assert links_ok(wf) and "{{IMAGE}}" not in json.dumps(wf)
-kinds = [v["class_type"] for v in wf.values()]
-assert kinds.count("LoadImage") == 3 and kinds.count("VAEEncode") == 3 and kinds.count("LoadImageMask") == 2
-assert kinds.count("CreateHookLoraModelOnly") == 1 and kinds.count("ConditioningCombine") == 2
-props = [v["inputs"] for v in wf.values() if v["class_type"] == "ConditioningSetProperties"]
-assert [(x["strength"], x["set_cond_area"], "mask" in x, "hooks" in x) for x in props] == [
-    (0.3, "default", False, False), (1.0, "mask bounds", True, True), (1.0, "mask bounds", True, False)]
-assert sorted(v["inputs"]["text"] for v in wf.values() if v["class_type"] == "CLIPTextEncode") == ["bg", "the chick", "the pup"]
-guider = next(v for v in wf.values() if v["class_type"] == "CFGGuider")["inputs"]
-assert wf[guider["positive"][0]]["class_type"] == "ConditioningCombine"
-assert wf[guider["negative"][0]]["class_type"] == "ConditioningZeroOut"
-
-
-def cond_of(k):
-    """ConditioningSetProperties에서 거꾸로: (프롬프트, 참조 이미지 이름들)."""
-    k, names = wf[k]["inputs"]["cond_NEW"][0], []
-    while wf[k]["class_type"] == "ReferenceLatent":
-        x = wf[k]["inputs"]["latent"][0]
-        while wf[x]["class_type"] != "LoadImage":
-            x = next(v[0] for v in wf[x]["inputs"].values() if isinstance(v, list))
-        names.append(wf[x]["inputs"]["image"])
-        k = wf[k]["inputs"]["conditioning"][0]
-    return wf[k]["inputs"]["text"], names
-
-
-assert sorted(cond_of(k) for k, v in wf.items() if v["class_type"] == "ConditioningSetProperties") == [
-    ("bg", ["bg.png"]), ("the chick", ["chick.png"]), ("the pup", ["pup.png"])]
-
-# 영역 분할 키프레임: 둘이 나오는 컷은 띠마다 자기 캐릭터 문장·참조·LoRA (LoRA 캐릭터도 같이 쓸 수 있다)
-s = {"id": 0, "shot": True, "cast": [1, 2], "keyframe_prompt": "They play.", "background": "a farm",
-     "keyframe_cast": ["The pup jumps, saying 'hi'.", "The chick flaps its wings."]}
-assert p.region_text(s, ["the pup", "the chick"], 0, "kdspup") == (
-    "The pup jumps. Only the pup is in this picture. The background is a farm, filling the whole frame. "
-    f"{p.STYLE} {p.NO_TEXT} the pup is kdspup.")
-assert "pup" not in p.region_bg_text(s) and "chick" not in p.region_bg_text(s)
+# 캐릭터별 검수(SAM2)에 걸린 후보는 VLM에 보내지 않는다
 d = Path(tempfile.mkdtemp())
 (d / "characters").mkdir()
 for k in (1, 2):
     Image.new("RGB", (8, 8), "white").save(d / f"characters/{k}.png")
     (d / f"characters/{k}.txt").write_text(f"캐릭터 {k}")
+s = {"id": 0, "shot": True, "cast": [1, 2], "keyframe_prompt": "They play.", "background": "a farm"}
 p._save(d / "manifest.json", {"story": {"characters": ["the pup", "the chick"]}, "scenes": [s]})
-made, real = [], (p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload)
-p.comfy = lambda workflow, images, out, loras=(), **kw: (made.append((images, loras, kw)), Image.new("RGB", (8, 8)).save(out))
-p.comfy_free, p.unload = lambda: None, lambda m: None
-p._sub = lambda stage, proj: p._save(proj / "scenes/000/kf_scores.json", {c.name: 0.7 for c in proj.glob("scenes/000/kf*_*.png")})
-p.char_lora = lambda proj, k: ("pup.safetensors", "kdspup") if k == 1 else None
-p.vlm_keyframe = lambda proj, s, c: {"ok": True, "reason": "-"}
-p.keyframes(d)
-assert [(len(i), loras, [(len(r["images"]), r["lora"]) for r in kw["regions"]]) for i, loras, kw in made] == [
-    (2, (), [(0, None), (1, ("pup.safetensors", 0.6)), (1, None)]),  # LoRA 0.6 + 참조
-    (1, (), [(0, None), (0, ("pup.safetensors", 0.8)), (1, None)]),  # LoRA 0.8, LoRA 캐릭터 참조 뺌
-    (2, (), [(0, None), (1, None), (1, None)])]  # 참조만
-assert "kdspup" in made[0][2]["regions"][1]["text"] and "chick" not in made[0][2]["regions"][1]["text"]
-assert p._load(d / "scenes/000/kf_qa.json")["variants"]["kf0_0.png"] == "LoRA 0.6 + 참조 · 영역 분할"
-# 캐릭터별 검수(SAM2)에 걸린 후보는 VLM에 보내지 않는다
-shutil.rmtree(p.scene_dir(d, 0))
+real = (p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload)
+p.comfy = lambda workflow, images, out, loras=(), **kw: Image.new("RGB", (8, 8)).save(out)
+p.comfy_free, p.unload, p.char_lora = lambda: None, lambda m: None, lambda proj, k: None
 p._sub = lambda stage, proj: (p._save(proj / "scenes/000/kf_scores.json", {c.name: 0.7 for c in proj.glob("scenes/000/kf*_*.png")}),
                               p._save(proj / "scenes/000/kf_chars.json", {"kf0_0.png": {"problems": ["the pup·the chick: 합쳐짐"]}}))
+p.vlm_keyframe = lambda proj, s, c: {"ok": True, "reason": "-", "weighted_score": 9.1 if c.name == "kf0_2.png" else 8.2}
 p.keyframes(d)
 qa = p._load(d / "scenes/000/kf_qa.json")
-assert qa["selected"] == "kf0_1.png" and list(qa["vlm"]) == ["kf0_1.png"]
+assert qa["selected"] == "kf0_2.png" and "kf0_0.png" not in qa["vlm"] and list(qa["vlm"]) == ["kf0_1.png", "kf0_2.png"]
 p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
 
 # 클립: 뼈대 영상이 있으면 Animate 2, 없으면 참조 패널(노드가 있을 때), 아니면 기본. 모두 마지막 프레임 PNG를 함께 받는다
@@ -721,12 +677,6 @@ assert kinds["LoadImage"]["image"] in ("up1", "up2") and kinds["ImageFromBatch"]
 assert kinds["KidsytWanRefPanelLatent"]["panel_width"] == 32 and "{{" not in json.dumps(sent)
 assert kinds["KidsytWanRefPanelLatent"]["gutter_width"] == 32
 assert kinds["CFGGuider"]["cfg"] == 1.0 and p.WAN_NEGATIVE in [v["inputs"].get("text") for v in sent.values()]
-sent.clear()
-p.comfy("keyframe.json", [Image.new("RGB", (8, 8))] * 2, d / "k.png", seed=1, width=64, height=32, regions=[
-    {"text": "bg", "images": [], "mask": None, "strength": 0.3, "lora": None},
-    {"text": "a", "images": [0], "mask": Image.new("L", (64, 32)), "strength": 1.0, "lora": None},
-    {"text": "b", "images": [1], "mask": Image.new("L", (64, 32)), "strength": 1.0, "lora": None}])
-assert sum(v["class_type"] == "LoadImageMask" for v in sent.values()) == 2 and "{{" not in json.dumps(sent)
 # 진행 상황 질문에 ComfyUI가 늦게 답해도(메모리 부족) 멈추지 않고 다시 묻는다
 late, real_get = [], FakeHttp.get
 FakeHttp.get = staticmethod(lambda url, params=None, **kw: (late.append(kw.get("timeout")), (_ for _ in ()).throw(FakeHttp.TimeoutException("늦음")))[1]
@@ -853,11 +803,7 @@ assert [(x["camera"], x["positions"]) for x in per1] == [("close-up, low angle",
 ks = {"keyframe_prompt": "It hops.", "background": "a farm", "camera": "close-up, low angle", "layout": "", "cast": [1, 2],
       "keyframe_cast": ["The chick hops.", "The rabbit sits."]}
 assert "It hops. Camera: close-up, low angle. The background" in p.keyframe_text(ks)
-assert "Camera: close-up, low angle." in p.region_text(ks, ["the chick", "the rabbit"], 0) and "Camera:" in p.region_bg_text(ks)
 assert "Camera" not in p.keyframe_text({"keyframe_prompt": "x", "background": "a farm"})  # 예전 기획
-# 영역 분할 띠: 이웃한 두 자리의 가운데가 경계 (왼쪽 0.2·가운데 0.5 → 0.35)
-ms = [np.asarray(x, float) / 255 for x in p.region_masks(2, 1000, 4, 10, ["left", "center"])]
-assert ms[0][0, 300] == 1 and ms[1][0, 400] == 1 and 0 < ms[0][0, 350] < 1 and np.allclose(sum(ms), 1, atol=2 / 255)
 
 # FLF: 컷 안 이어지는 씬은 자기 키프레임(앞 씬 키프레임을 고쳐 그림)에서 시작하고, 각 씬 영상은 다음 씬 키프레임에서 끝난다.
 # 뼈대 영상(Animate) 씬 다음은 끝을 고정할 수 없어 예전처럼 마지막 프레임에서 잇는다
@@ -1159,9 +1105,9 @@ assert [k for k, _ in enumerate(p.characters(d), 1)] == [1, 2]  # flat/·flat_ca
 p.pick_flat(d, 2)  # 이미 2D 그림: 원본 그대로
 assert p.bases_ready(d)
 p.comfy, p.comfy_free, p.comfy_has, p.plan = real
-# 화풍은 2D 하나: 기획 지시·기준 그림·영역 프롬프트 모두 2D 문장 (3D 화풍은 지웠다)
+# 화풍은 2D 하나: 기획 지시·기준 그림 모두 2D 문장 (3D 화풍은 지웠다)
 assert "2D cartoon" in p.STYLE and "{style}" in p.KEYFRAME_FIELD and "{style}" in p.TALE_KEYFRAME_FIELD
-assert "2D 애니메이션" in p.STORY_PROMPT and "3D" not in p.STORY_PROMPT and p.STYLE in p.region_bg_text({"background": "a farm"})
+assert "2D 애니메이션" in p.STORY_PROMPT and "3D" not in p.STORY_PROMPT
 assert p.STYLE in p.FLAT_PROMPT and "3D" not in p.FLAT_PROMPT
 
 # ── 예전 3D 프로젝트: 3D 기준 그림을 고른 캐릭터(원본이 2d/)도 원본으로 2D 기준 그림을 고른다. 2D 학습 LoRA만 건다 ─────────
@@ -1912,5 +1858,98 @@ assert not p.needs_plan({"id": 3, "shot": True, "motion_prompt": "m", "keyframe_
 # 따로 그려 붙이기: 두 캐릭터 자리가 같으면(둘 다 가운데) 콘티 위치(왼쪽·오른쪽) 순서로 편다. 가까운 자리(안기)는 그대로
 assert [x for x, _, _ in p.paste_layout({"spots": [0.5, 0.5], "positions": ["right", "left"]}, [1, 1])] == [2 / 3, 1 / 3]
 assert [x for x, _, _ in p.paste_layout({"spots": [0.45, 0.55]}, [1, 1])] == [0.45, 0.55]
+
+# 키프레임 모두 미달 대체 시 VLM 보정 가이드(fix_guide_ko) 기록
+d = Path(tempfile.mkdtemp())
+(d / "characters").mkdir()
+Image.new("RGB", (8, 8)).save(d / "characters/1.png")
+(d / "characters/1.txt").write_text("-")
+p._save(d / "manifest.json", {"story": {"characters": ["the pup"]}, "scenes": [{"id": 0, "shot": True, "cast": [1], "keyframe_prompt": "x"}]})
+real = (p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload)
+p.comfy = lambda workflow, images, out, loras=(), **kw: Image.new("RGB", (8, 8)).save(out)
+p.comfy_free, p.unload, p.char_lora = lambda: None, lambda m: None, lambda proj, k: None
+p._sub = lambda stage, proj: p._save(proj / "scenes/000/kf_scores.json", {c.name: 0.7 for c in proj.glob("scenes/000/kf*_*.png")})
+p.vlm_keyframe = lambda proj, s, c: {
+    "ok": False, "weighted_score": 7.5 if c.name == "kf0_0.png" else 6.0, "reason": "r",
+    "fix_guide_ko": "배경 단순화" if c.name == "kf0_0.png" else "기타"}
+p.keyframes(d)
+qa = p._load(d / "scenes/000/kf_qa.json")
+p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
+assert qa["selected"] == "kf0_0.png" and qa["fix_guide_ko"] == "배경 단순화"
+
+# 자막: 프로젝트별 노래방 효과(SUB_KARAOKE) 토글 및 .srt 생성
+d = Path(tempfile.mkdtemp())
+p._save(d / "align.json", {"duration": 3.0, "lines": [{
+    "text": "안녕 토끼", "start": 0.5, "end": 2.0,
+    "chars": [{"char": "안", "start": 0.5, "end": 0.9}, {"char": "녕", "start": 0.9, "end": 1.2},
+              {"char": " "}, {"char": "토", "start": 1.2, "end": 1.6}, {"char": "끼", "start": 1.6, "end": 2.0}]}]})
+p._save(d / "manifest.json", {"scenes": []})
+p.set_setting(d, "karaoke", False)
+assert p.sub_karaoke(d) is False
+p.write_ass(d)
+assert "{\\kf" not in (d / "lyrics.ass").read_text()
+srt = (d / "lyrics.srt").read_text()
+assert f"1\n{p._srt_time(max(0.5 - p.SUB_LEAD_SEC, 0.0))} --> {p._srt_time(2.0 + p.SUB_HOLD_SEC)}\n안녕 토끼\n" == srt
+p.set_setting(d, "karaoke", True)
+assert p.sub_karaoke(d) is True
+p.write_ass(d)
+assert "{\\kf" in (d / "lyrics.ass").read_text()
+
+# 내레이션: 앞뒤 긴 무음을 자르되 TALE_TRIM_PAD 여백을 보존한다
+import soundfile as sf
+d = Path(tempfile.mkdtemp())
+(d / "lyrics.txt").write_text("안녕\n")
+p.set_setting(d, "tts", "say")
+sr = p.TALE_SR
+tone = (0.5 * np.sin(2 * np.pi * 440 * np.arange(round(0.20 * sr)) / sr)).astype("float32")
+sig = np.concatenate([np.zeros(round(0.30 * sr), dtype="float32"), tone, np.zeros(round(0.30 * sr), dtype="float32")])
+sf.write(d / "fake_tts.wav", sig, sr)
+real_tts = (p.tts_line, p._pcm)
+p.tts_line = lambda proj, text, prev="", nxt="", tag="": (d / "fake_tts.wav", True)
+p._pcm = lambda path: sf.read(path, dtype="float32")[0]
+p.narrate(d)
+p.tts_line, p._pcm = real_tts
+aln_dur = p._load(d / "align.json")["lines"][0]["end"] - p._load(d / "align.json")["lines"][0]["start"]
+assert 0.28 <= aln_dur <= 0.34, aln_dur  # 0.20s 본음 + 앞뒤 ~50ms(TALE_TRIM_PAD) 여백
+
+# STATIC(정지 컷): set_scene_static 토글 및 clips()에서 _clip·judge 없이 still_clip + last.png + qa.json 생성
+d = Path(tempfile.mkdtemp())
+p.scene_dir(d, 0).mkdir(parents=True)
+Image.new("RGB", (64, 36), "green").save(p.scene_dir(d, 0) / "keyframe.png")
+p._save(d / "manifest.json", {"scenes": [{"id": 0, "start": 0.0, "end": 2.0, "shot": True}]})
+(p.scene_dir(d, 0) / "clip.mp4").write_text("old")
+p.set_scene_static(d, 0, True)
+assert p._load(d / "manifest.json")["scenes"][0].get("static") is True and not (p.scene_dir(d, 0) / "clip.mp4").exists()
+called = []
+real_st = (p._clip, p.judge, p._sub, p.comfy_free)
+p._clip, p.judge, p._sub, p.comfy_free = (lambda *a, **kw: called.append("c")), (lambda *a, **kw: called.append("j")), (lambda *a, **kw: called.append("s")), (lambda: None)
+p.clips(d)
+p._clip, p.judge, p._sub, p.comfy_free = real_st
+assert called == [] and (p.scene_dir(d, 0) / "clip.mp4").exists() and (p.scene_dir(d, 0) / "last.png").exists()
+assert p._load(p.scene_dir(d, 0) / "qa.json") == {"static": True, "selected": "static", "vlm": {}}
+p.set_scene_static(d, 0, False)
+assert "static" not in p._load(d / "manifest.json")["scenes"][0] and not (p.scene_dir(d, 0) / "clip.mp4").exists()
+
+# 실제 FFmpeg compose(): offset(2.5초)이 업로드 영상 길이(1.0초)를 넘겨도 0프레임 소실 없이 전체 5.0초(120프레임) 합성
+d = Path(tempfile.mkdtemp())
+(d / "scenes/000").mkdir(parents=True)
+(d / "edits").mkdir()
+p._ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=64x36:d=2.5:r=24", "-c:v", "libx264", "-pix_fmt", "yuv420p", "scenes/000/clip.mp4", cwd=d)
+p._ffmpeg("-f", "lavfi", "-i", "color=c=red:s=64x36:d=1.0:r=24", "-c:v", "libx264", "-pix_fmt", "yuv420p", "edits/up.mp4", cwd=d)
+sf.write(d / "song.wav", (0.2 * np.sin(2 * np.pi * 440 * np.arange(5 * 44100) / 44100)).astype("float32"), 44100)
+p._save(d / "align.json", {"duration": 5.0, "lines": []})
+p._save(d / "manifest.json", {"scenes": [
+    {"id": 0, "start": 0.0, "end": 2.5},
+    {"id": 1, "start": 2.5, "end": 5.0, "source": {"file": "edits/up.mp4", "offset": 2.5}},
+]})
+q_ = p.PREVIEW if p._has_encoder("h264_videotoolbox") else p.PREVIEW | {"x264": ["-preset", "ultrafast", "-crf", "23"]}
+p.compose(d, q_)
+nb = subprocess.check_output(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
+                              "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(d / q_["file"])], text=True).strip()
+assert int(nb) == 120, nb
+
+# 학습 프롬프트(training/prompts.json): 유아 부적합 과장 표정·화난 표정 제외 확인
+prompts_txt = (Path(p.__file__).parent / "training/prompts.json").read_text().lower()
+assert not any(bad in prompts_txt for bad in ("laughing", "wide open", "angry"))
 
 print("ok")

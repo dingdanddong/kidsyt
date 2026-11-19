@@ -51,7 +51,7 @@ COMFY_LORAS = ROOT.parent / "ComfyUI/models/loras"  # setup.sh가 ComfyUI를 이
 # (여러 개를 겹치면 캐릭터끼리 섞인다). LoRA는 Base 모델로 학습해 4스텝 모델에 거는 것이라 1.0은 너무 세다.
 KF_VARIANTS_LORA = [(0.6, True), (0.8, False), (None, True)]
 KF_VARIANTS = [(None, True)] * 3  # 학습한 캐릭터가 없는 컷: 시드만 다르게
-KF_ROUNDS = 2
+KF_ROUNDS = 3
 # 위 조합은 첫 컷에서만 비교한다. 컷마다 다른 모델·조합이 뽑히면 같은 장소인데 색감·선이 달라지고 소품(들고 있는 별)이 생겼다 사라졌다
 # 했다. 그래서 나머지 컷은 첫 컷에서 고른 조합과 시드에서 이어 간다 (kf_lock). 후보끼리는 시드를 1씩 달리한다 (모두 같으면 똑같은 그림이 된다)
 KF_SIM_MIN = 0.45  # 키프레임과 등장 캐릭터 원본의 DINOv2 유사도 기준 (클립 검수 DINO_MIN과 같은 값)
@@ -119,13 +119,6 @@ WAN_NEGATIVE = ("色调艳丽，过曝，静态，细节模糊不清，字幕，
 # 클립 하나 생성 시간 (M5 Max, 3스텝 가속, 1280×704 + 참조 패널). 81프레임(24fps) 실측 146~160초 (2D 12fps 41프레임은 83~91초였다).
 # 예상 시간 안내에 쓴다
 CLIP_SEC = 155
-# 키프레임 영역 분할: 캐릭터가 둘 이상인 컷은 화면을 캐릭터마다 세로 띠로 나눠, 띠마다 그 캐릭터의 프롬프트·참조·LoRA만 보게 한다
-# (두 캐릭터가 한 몸으로 섞이는 것을 막는다). 배경은 화면 전체에 약하게(KF_GLOBAL_W) 깐다. 띠 경계는 KF_REGION_FEATHER px씩 섞는다.
-# 껐다: klein으로 퐁퐁이+황금응가를 그려 보니 화면이 뿌옇게 바래고 캐릭터가 복제되거나 변기와 합쳐졌다 (유사도 0.36~0.63).
-# 끄니 같은 장면이 깨끗했다 (0.81~0.91). 검수(VLM)도 복제를 못 잡았다. 계속 꺼 둬도 되면 영역 분할 코드는 지운다
-REGIONS = False
-KF_GLOBAL_W = 0.3
-KF_REGION_FEATHER = 48
 # 참조 패널: 영상 화면 오른쪽에 캐릭터 원본을 PANEL_W px 붙여 모든 프레임에서 고정하고 끝나면 잘라낸다 (workflows/i2v_ref.json,
 # comfy_nodes). 학습 없는 in-context 방식이라 효과는 샘플 곡으로 확인한다. 캔버스가 넓어져 클립 생성이 느려진다
 REF_PANEL = True
@@ -293,11 +286,20 @@ def align(proj):
     _save(proj / "align.json", {"duration": duration, "lines": out})
 
 
-# ── 자막 (.ass) ──────────────────────────────────────────────────
+# ── 자막 (.ass / .srt) ──────────────────────────────────────────────
 
 # 기본은 흰 글자 + 검은 테두리 (참고 영상 방식). True면 노래방 효과: 아직 안 부른 글자는 흰색(Secondary), 부르는 순간 노란색(Primary)
 SUB_KARAOKE = False
-ASS_HEADER = f"""[Script Info]
+SUB_LEAD_SEC = 0.3  # 부르기 직전에 미리 띄우는 시간
+SUB_HOLD_SEC = 1.0  # 다 부른 뒤 남겨 두는 시간
+
+
+def sub_karaoke(proj=None):
+    return bool(settings(proj).get("karaoke", SUB_KARAOKE)) if proj else SUB_KARAOKE
+
+
+def ass_header(karaoke_on=SUB_KARAOKE):
+    return f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {OUT_W}
 PlayResY: {OUT_H}
@@ -305,19 +307,28 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Lyric,Pretendard-ExtraBold,84,{"&H0000E5FF" if SUB_KARAOKE else "&H00FFFFFF"},&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,6,2,2,80,80,70,1
+Style: Lyric,Pretendard-ExtraBold,84,{"&H0000E5FF" if karaoke_on else "&H00FFFFFF"},&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,6,2,2,80,80,70,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
+
+
 # 폰트 이름은 PostScript 이름으로 쓴다 ("Pretendard ExtraBold"는 libass가 못 찾는다).
-SUB_LEAD_SEC = 0.3  # 부르기 직전에 미리 띄우는 시간
-SUB_HOLD_SEC = 1.0  # 다 부른 뒤 남겨 두는 시간
+ASS_HEADER = ass_header(SUB_KARAOKE)
 
 
 def _ass_time(t):
     t = max(t, 0)
     return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
+
+
+def _srt_time(t):
+    ms = round(max(t, 0) * 1000)
+    h, ms = divmod(ms, 3600000)
+    m, ms = divmod(ms, 60000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
 def _ass_text(s):
@@ -362,18 +373,34 @@ def _retime(line, start, end):
     return {**line, "start": start, "end": end, "chars": chars}
 
 
-def write_ass(proj):
-    """자막 파일. 편집기에서 고친 줄 시간이 있으면 그 시간으로."""
+def _subtitle_spans(proj):
     fixed = {x["k"]: x for x in subtitle_lines(proj)}
     lines = [_retime(line, fixed[k]["start"], fixed[k]["end"]) for k, line in enumerate(_load(proj / "align.json")["lines"])]
-    events, hidden = [], 0.0
+    spans, hidden = [], 0.0
     for i, line in enumerate(lines):
         nxt = lines[i + 1]["start"] if i + 1 < len(lines) else math.inf
         shown = max(line["start"] - SUB_LEAD_SEC, hidden)  # 앞 줄과 겹쳐 두 줄이 동시에 뜨지 않게
         hidden = max(min(line["end"] + SUB_HOLD_SEC, nxt - SUB_LEAD_SEC), line["end"])
-        text = karaoke(line, shown) if SUB_KARAOKE else _ass_text(line["text"])
-        events.append(f"Dialogue: 0,{_ass_time(shown)},{_ass_time(hidden)},Lyric,,0,0,0,,{text}")
-    (proj / "lyrics.ass").write_text(ASS_HEADER + "\n".join(events) + "\n")
+        spans.append((shown, hidden, line))
+    return spans
+
+
+def write_srt(proj):
+    """유튜브 업로드용 .srt 자막 파일 (편집기 자막 시간 반영)."""
+    blocks = [f"{i}\n{_srt_time(sh)} --> {_srt_time(hd)}\n{ln['text']}"
+              for i, (sh, hd, ln) in enumerate(_subtitle_spans(proj), 1)]
+    out = proj / "lyrics.srt"
+    out.write_text("\n\n".join(blocks) + ("\n" if blocks else ""))
+    return out
+
+
+def write_ass(proj):
+    """자막 파일 (.ass 및 .srt). 편집기에서 고친 줄 시간과 프로젝트 노래방 자막 설정을 반영한다."""
+    kara = sub_karaoke(proj)
+    events = [f"Dialogue: 0,{_ass_time(sh)},{_ass_time(hd)},Lyric,,0,0,0,,{karaoke(ln, sh) if kara else _ass_text(ln['text'])}"
+              for sh, hd, ln in _subtitle_spans(proj)]
+    (proj / "lyrics.ass").write_text(ass_header(kara) + "\n".join(events) + "\n")
+    write_srt(proj)
 
 
 # ── 3. 씬 분할 ───────────────────────────────────────────────────
@@ -421,7 +448,8 @@ def split_scenes(proj):
 TALE_TTS = "elevenlabs"
 TALE_VOICE, TALE_RATE = "Yuna", 155  # say 엔진: macOS 한국어 목소리·빠르기(분당 낱말)
 TALE_LEAD, TALE_GAP, TALE_TAIL = 0.8, 0.7, 1.2  # 첫 문장 전·문장 사이·끝 무음 (초)
-TALE_SILENCE = 0.01  # TTS 앞뒤 무음을 자르는 소리 크기 (문장 시작·끝 시간을 정확히)
+TALE_SILENCE = 0.005  # TTS 앞뒤 무음 임계값 (낮춰 여린 자음·어미 잘림 방지)
+TALE_TRIM_PAD = 0.05  # 앞뒤 무음 자를 때 남기는 여유(초): 유아 인지용 자연스러운 여운·틱 노이즈 방지
 TALE_SR = 44100  # 내레이션 song.wav 표본율 (엔진마다 다른 소리를 이 값으로 맞춘다)
 ELEVEN = "https://api.elevenlabs.io/v1"
 ELEVEN_KEYCHAIN = ("kidsyt", "elevenlabs")  # (계정, 서비스) 키체인 항목
@@ -672,7 +700,15 @@ def narrate(proj):
         made, chars_sent = made + new, chars_sent + (len(text) if new else 0)
         y = _pcm(f)
         loud = np.flatnonzero(np.abs(y) > TALE_SILENCE)
-        y = y[loud[0]:loud[-1] + 1] if len(loud) else y
+        if len(loud):
+            pad = round(TALE_TRIM_PAD * TALE_SR)
+            y = y[max(0, loud[0] - pad):min(len(y), loud[-1] + 1 + pad)]
+            fade = min(len(y) // 2, round(0.005 * TALE_SR))
+            if fade > 1:
+                ramp = np.linspace(0.0, 1.0, fade, dtype=y.dtype)
+                y = y.copy()
+                y[:fade] *= ramp
+                y[-fade:] *= ramp[::-1]
         dur = len(y) / TALE_SR
         spoken = [c for c in text if c.strip()]
         step_t, k, chars = dur / max(len(spoken), 1), 0, []
@@ -735,7 +771,7 @@ def tale_scenes(a):
 # 문장 동안만 음악을 낮춘다 (소리를 감지해 줄이는 사이드체인 압축과 달리 출렁이지 않는다). 크기는 settings.json "bgm" (편집 화면).
 # 문장 사이 쉼(TALE_GAP 0.7초)이 짧아 내레이션이 이어지는 동안은 음악이 거의 올라오지 않고 낮게 깔린다 (방송 내레이션처럼).
 # 처음·끝과 1.2초 넘게 쉬는 곳에서만 BGM_LEVELS 크기가 된다. 테스트 동화: 문장 중간 음악 −40dB RMS, 받아쓰기 오류 1.4% 그대로
-BGM_LEVELS = {"off": None, "tiny": -14.0, "small": -11.0, "normal": -8.0, "big": -5.0}  # 쉬는 곳 음악 크기 (내레이션 대비 dB)
+BGM_LEVELS = {"off": None, "tiny": -20.0, "small": -16.0, "normal": -12.0, "big": -8.0}  # 쉬는 곳 음악 크기 (내레이션 대비 dB)
 BGM_DUCK_DB = -12.0  # 문장 동안 더 낮추는 양
 BGM_PRE, BGM_POST, BGM_RAMP = 0.25, 0.35, 0.3  # 문장 시작 전·끝난 뒤 여유, 내려가고 올라오는 시간 (초)
 BGM_FADE_IN, BGM_FADE_OUT, BGM_XFADE = 1.0, 2.5, 2.0  # 시작·끝, 곡이 모자라 반복할 때 이음매 겹침 (초)
@@ -746,8 +782,8 @@ BGM_DEFAULT = ("Gentle, warm children's picture-book background music. Soft pian
 
 
 def bgm_level(proj):
-    """배경음악 크기 (BGM_LEVELS의 키). 동화만, 기본 보통."""
-    return settings(proj).get("bgm", "normal") if tale(proj) else "off"
+    """배경음악 크기 (BGM_LEVELS의 키). 동화만, 기본 작게(-16 dB)."""
+    return settings(proj).get("bgm", "small") if tale(proj) else "off"
 
 
 def bgm_prompt(proj):
@@ -2312,69 +2348,6 @@ def _add_refs(wf, n):
     return wf
 
 
-def _regional(wf, regions):
-    """키프레임 영역 분할 (ComfyUI 기본 노드: 영역 조건 + Hook LoRA). 화면을 캐릭터마다 세로 띠로 나눠 띠마다 따로 계산한다.
-    regions: [{"text", "images": [올린 참조 이미지 이름], "mask": 올린 마스크 이름(None이면 화면 전체), "strength",
-              "lora": (LoRA 파일, 세기) 또는 None}]. 첫 항목은 배경 (화면 전체, 약하게).
-    - 띠는 'mask bounds'라 그 띠만 잘라 계산한다. 그 띠 크기의 그림에 그 캐릭터 하나만 그리고, 결과를 마스크대로 섞는다.
-      띠를 계산할 때는 그 캐릭터의 프롬프트·참조 이미지만 보이므로 다른 캐릭터와 섞일 수 없다.
-    - LoRA는 Hook으로 걸어서 그 띠를 계산할 때만 적용된다. 그래서 캐릭터마다 자기 LoRA를 같이 쓸 수 있다.
-    {{IMAGE}} 쪽 불러오기~인코딩 노드는 참조 이미지마다 복제한다. 부정 조건은 cfg 1이라 계산하지 않는다 (0으로 둔다)."""
-    load, branch, refs = _ref_branch(wf)
-    latent_out = wf[refs[0]]["inputs"]["latent"]  # [인코딩 노드, 출력 번호]
-    tmpl = {k: wf[k] for k in branch}
-    text = next(k for k, v in wf.items() if v["class_type"] == "CLIPTextEncode" and "{{PROMPT}}" in str(v["inputs"].get("text")))
-    zero = next(k for k, v in wf.items() if v["class_type"] == "ConditioningZeroOut")
-    guider = next(k for k, v in wf.items() if v["class_type"] == "CFGGuider")
-    for k in branch + refs:
-        del wf[k]
-    ids = _new_ids(wf)
-
-    def add(cls, **inputs):
-        k = next(ids)
-        wf[k] = {"class_type": cls, "inputs": inputs}
-        return k
-
-    combined = None
-    for i, r in enumerate(regions):
-        if i == 0:
-            wf[text]["inputs"]["text"] = r["text"]
-            cond = text
-        else:
-            cond = add("CLIPTextEncode", clip=wf[text]["inputs"]["clip"], text=r["text"])
-        for name in r["images"]:
-            new = _clone(tmpl, wf, branch, ids, load, name)
-            cond = add("ReferenceLatent", conditioning=[cond, 0], latent=[new[latent_out[0]], latent_out[1]])
-        props = {"cond_NEW": [cond, 0], "strength": r["strength"], "set_cond_area": "mask bounds" if r["mask"] else "default"}
-        if r["mask"]:
-            props["mask"] = [add("LoadImageMask", image=r["mask"], channel="red"), 0]
-        if r.get("lora"):
-            props["hooks"] = [add("CreateHookLoraModelOnly", lora_name=r["lora"][0], strength_model=r["lora"][1]), 0]
-        cond = add("ConditioningSetProperties", **props)
-        combined = cond if combined is None else add("ConditioningCombine", conditioning_1=[combined, 0],
-                                                     conditioning_2=[cond, 0])
-    wf[guider]["inputs"]["positive"] = [combined, 0]
-    wf[guider]["inputs"]["negative"] = [zero, 0]
-    return wf
-
-
-def region_masks(n, w=W, h=H, feather=KF_REGION_FEATHER, positions=None):
-    """캐릭터 n명의 세로 띠 마스크 (왼쪽부터, 흑백 PNG용). 경계는 2·feather 폭으로 서서히 넘어가고, 어느 칸이든 합이 1이다.
-    positions(씬 그래프의 left·center·right)가 있으면 이웃한 두 캐릭터 자리의 가운데를 띠 경계로 한다 (없으면 똑같이 나눈다)."""
-    x = np.arange(w) + 0.5
-    if positions and len(positions) == n:
-        mids = [w * (POSITIONS[a] + POSITIONS[b]) / 2 for a, b in zip(positions, positions[1:])]
-        edges = [0.0, *mids, float(w)]
-    else:
-        edges = [w * i / n for i in range(n + 1)]
-    out = []
-    for i in range(n):
-        lo = np.clip((x - (edges[i] - feather)) / (2 * feather), 0, 1) if i > 0 else np.ones(w)
-        hi = np.clip((edges[i + 1] + feather - x) / (2 * feather), 0, 1) if i < n - 1 else np.ones(w)
-        out.append(Image.fromarray(np.tile((lo * hi * 255).round().astype(np.uint8), (h, 1)), "L"))
-    return out
-
-
 def _add_loras(wf, loras):
     """모델을 불러오는 노드 바로 뒤에 LoRA를 이어 붙인다. loras: [(LoRA 파일 이름, 세기), ...] (ComfyUI models/loras 안)."""
     loader = next(k for k, v in wf.items() if v["class_type"] in ("UNETLoader", "UnetLoaderGGUF", "CheckpointLoaderSimple"))
@@ -2424,13 +2397,12 @@ def comfy_has(node, *inputs):
     return bool(info) and all(i in have for i in inputs)
 
 
-def comfy(workflow, images, out, loras=(), files=None, also=(), regions=None, **values):
+def comfy(workflow, images, out, loras=(), files=None, also=(), **values):
     """images(PIL 한 장 또는 목록)를 올리고 워크플로를 실행해 첫 번째 out 확장자 출력 파일을 out에 저장한다.
     여러 장이면 모두 참조 이미지로 넣고, 빈 목록이면 참조 없이 만든다 (_add_refs).
     loras: 모델에 걸 [(LoRA 파일 이름, 세기), ...] (_add_loras).
     files: {"REF": PIL 또는 파일 경로} → 올린 파일 이름을 {{REF}} 자리에 넣는다. None이면 그 그림을 읽는 노드를 뺀다.
-    also: 함께 받을 다른 출력 파일 경로들 (확장자로 찾는다. 예: 영상과 같이 저장한 마지막 프레임 png).
-    regions: 키프레임 영역 분할 (_regional). 이때 images는 영역들이 번호로 가리키는 참조 이미지 목록이다."""
+    also: 함께 받을 다른 출력 파일 경로들 (확장자로 찾는다. 예: 영상과 같이 저장한 마지막 프레임 png)."""
     images = images if isinstance(images, list) else [images]
     names = [_upload(image) for image in images]
     values = {f"{{{{{k.upper()}}}}}": v for k, v in values.items()}
@@ -2438,13 +2410,9 @@ def comfy(workflow, images, out, loras=(), files=None, also=(), regions=None, **
     wf = json.loads((WORKFLOWS / workflow).read_text())
     for k in [k for k, v in (files or {}).items() if v is None]:  # 선택 입력을 빼고 돌린다 (예: 끝 프레임 없이)
         wf = _drop_image(wf, f"{{{{{k.upper()}}}}}")
-    if regions is not None:
-        wf = _regional(wf, [dict(r, images=[names[i] for i in r["images"]],
-                                 mask=_upload(r["mask"]) if r.get("mask") is not None else None) for r in regions])
-    else:
-        values.update({"{{IMAGE}}" if i == 1 else f"{{{{IMAGE{i}}}}}": name for i, name in enumerate(names, 1)})
-        if len(names) != 1:
-            wf = _add_refs(wf, len(names))
+    values.update({"{{IMAGE}}" if i == 1 else f"{{{{IMAGE{i}}}}}": name for i, name in enumerate(names, 1)})
+    if len(names) != 1:
+        wf = _add_refs(wf, len(names))
     if loras:
         wf = _add_loras(wf, loras)
     wf = _fill(wf, values)
@@ -2669,28 +2637,6 @@ def keyframe_text(s, names=None, gaits=None):
                                 f"The background is {bg}, filling the whole frame.", SOFT_LIGHT, NO_TEXT) if x)
 
 
-def regional(s):
-    """이 컷의 키프레임을 영역 분할로 그리는지: 캐릭터가 둘 이상이고 캐릭터별 장면 설명(keyframe_cast)이 있을 때."""
-    return REGIONS and len(s.get("cast") or []) > 1 and len(s.get("keyframe_cast") or []) == len(s["cast"])
-
-
-def region_bg_text(s):
-    """영역 분할의 배경 조건: 캐릭터 이름 없이 배경만 (캐릭터를 부르면 이 조건에서 캐릭터끼리 섞인다)."""
-    bg = s.get("background", "").strip().rstrip(".")
-    return " ".join(x for x in (camera_text(s), f"The background is {bg}, filling the whole frame." if bg else "", STYLE,
-                                NO_TEXT) if x)
-
-
-def region_text(s, names, i, trigger=None):
-    """영역 분할에서 i번째(왼쪽부터) 띠의 프롬프트: 그 캐릭터 혼자의 모습 + 배경. 다른 캐릭터 이름은 넣지 않는다."""
-    name, bg = names[s["cast"][i] - 1], s.get("background", "").strip().rstrip(".")
-    em = s.get("emotions") or []
-    face = f"It has {EMOTIONS[em[i]]['face']}." if len(em) == len(s["cast"]) and em[i] in EMOTIONS and not detail(s) else ""
-    return " ".join(x for x in (_clean_kf(s["keyframe_cast"][i].strip(), bg), face, f"Only {name} is in this picture.",
-                                camera_text(s), f"The background is {bg}, filling the whole frame." if bg else "", STYLE, NO_TEXT,
-                                f"{name} is {trigger}." if trigger else "") if x)
-
-
 def anchored(proj, s, scenes=None):
     """컷 안 이어지는 씬이 자기 키프레임(컷 첫 키프레임을 고쳐 그린 것)에서 시작하는지 (ANCHORS, FLF).
     앞 씬이 뼈대 영상(Animate)이면 끝을 고정할 수 없어 예전처럼 앞 씬 마지막 프레임에서 잇고, 그 뒤 씬도 따라 잇는다."""
@@ -2719,6 +2665,7 @@ def end_image(proj, s, scenes=None):
 
 
 SIZE = re.compile(r"\bsize:\s*([^.]+)", re.I)  # 캐릭터 설명의 크기 (예: Size: about half as tall as character 1)
+CHAR_REF_RX = re.compile(r"\bcharacter (\d+)")
 
 
 def size_text(s, chars, names):
@@ -2727,7 +2674,7 @@ def size_text(s, chars, names):
     if not names or len(s.get("cast") or []) < 2:
         return ""
     name = lambda g: names[int(g[1]) - 1] if 0 < int(g[1]) <= len(names) else g[0]  # noqa: E731
-    return "".join(f" {names[k - 1][:1].upper()}{names[k - 1][1:]} is {re.sub(r'\bcharacter (\d+)', name, m[1].strip())}."
+    return "".join(f" {names[k - 1][:1].upper()}{names[k - 1][1:]} is {CHAR_REF_RX.sub(name, m[1].strip())}."
                    for k in s["cast"] if k <= len(chars) and k <= len(names) and (m := SIZE.search(chars[k - 1][1])))
 
 
@@ -2802,22 +2749,21 @@ def keyframes(proj):
 
 
 def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
-    """한 컷의 키프레임: 후보를 만들어 등장 캐릭터 원본과의 유사도로 줄 세우고, 기준을 넘은 상위 VLM_TOP개를 VLM이
-    깨짐 판정해 처음 통과한 것을 고른다. 모두 미달이면 KF_ROUNDS번까지 다시 만들고, 그래도 미달이면 가장 비슷한 것을 쓰고 기록한다.
+    """한 컷의 키프레임: 후보를 만들어 SAM2+DINOv2 1차 필터를 통과한 상위 VLM_TOP개를 VLM 3항목 가중 채점해 최고 점수 PASS 후보를 고른다.
+    모두 미달이면 KF_ROUNDS번(3차)까지 다시 만들고, 그래도 미달이면 가장 근접한 후보와 보정 가이드(fix_guide_ko)를 기록한다.
     lock: 첫 컷에서 고른 조합과 시드 (kf_lock). 있으면 그 조합 하나로만 후보를 만든다.
-    prev: 컷 안 이어지는 씬이면 컷 첫 씬 키프레임. 그 그림을 첫 참조로 넣고 자세·표정만 고쳐 그린다 (영역 분할은 하지 않는다).
+    prev: 컷 안 이어지는 씬이면 컷 첫 씬 키프레임. 그 그림을 첫 참조로 넣고 자세·표정만 고쳐 그린다.
     기록(kf_qa.json): 후보별 조합·시드(recipes)·VLM 판정, 고른 후보, 대체 여부."""
     d = scene_dir(proj, s["id"])
     qa = _load(d / "kf_qa.json") or {"round": 0, "variants": {}, "vlm": {}}
     who = cast(s, len(chars))
     # 둘 이상 나오는 새 컷은 따로 그려 붙인다 (배경 그림과 캐릭터별 문장이 있을 때). 컷 안 씬은 앞 키프레임을 고쳐 그린다
     paste = bg is not None and prev is None and names and len(who) > 1 and len(s.get("keyframe_cast") or []) == len(who)
-    split = not paste and regional(s) and names and prev is None
     loras = {k: char_lora(proj, k) for k in who}
-    # 한 번에 그리면 LoRA는 한 명일 때만: 한 캐릭터의 LoRA가 그림 전체에 걸려 다른 캐릭터에 번진다. 영역 분할·따로 그리기는 자기 것만
+    # 한 번에 그리면 LoRA는 한 명일 때만: 한 캐릭터의 LoRA가 그림 전체에 걸려 다른 캐릭터에 번진다. 따로 그리기는 자기 것만
     lk = None if len(who) > 1 else next((k for k in who if loras[k]), None)
     lora = loras[lk] if lk else None
-    has_lora = lora or ((split or paste) and any(loras.values()))
+    has_lora = lora or (paste and any(loras.values()))
     # lock 첫 칸은 모델 이름. 예전에 Qwen으로 고른 첫 컷의 조합은 이어 가지 않는다
     if lock and lock[0] == "klein":  # 이 컷에 학습한 캐릭터가 없으면 참조만
         plan, base = [(lock[1] if has_lora else None, lock[2])] * len(KF_VARIANTS), lock[3]
@@ -2832,16 +2778,12 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
         working(proj, s["id"], f"키프레임 후보 만드는 중 ({r + 1}차)")
         for i, (strength, lora_ref) in enumerate(plan):
             c, seed = d / f"kf{r}_{i}.png", base + r * len(plan) + i
-            qa["variants"][c.name] = ("따로 그려 붙이기" if paste else kf_variant_label(strength, lora_ref)
-                                      + (" · 영역 분할" if split else ""))
+            qa["variants"][c.name] = "따로 그려 붙이기" if paste else kf_variant_label(strength, lora_ref)
             qa.setdefault("recipes", {})[c.name] = ["klein", strength, lora_ref, seed]
             if c.exists():
                 continue
             if paste:
                 _keyframe_paste(proj, s, chars, names, bg, loras, c, seed)
-                continue
-            if split:
-                _keyframe_regions(proj, s, chars, names, bg, loras, strength, lora_ref, c, seed)
                 continue
             refs = [_on_white(chars[k - 1][0]) for k in who if lora_ref or k != lk or strength is None]
             base_img = [Image.open(prev).convert("RGB")] if prev else []  # 이어지는 씬: 컷 첫 키프레임이 첫 참조
@@ -2873,18 +2815,22 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
         top = [c for c in cands if (detail(s) or scores[c.name] >= KF_SIM_MIN) and not problems.get(c.name)][:VLM_TOP]
         with llm(vlm_model()):
             for c in top:
-                qa["vlm"][c.name] = vlm_keyframe(proj, s, c)
-                if qa["vlm"][c.name]["ok"]:
-                    picked = c
-                    break
+                if c.name not in qa["vlm"]:
+                    qa["vlm"][c.name] = vlm_keyframe(proj, s, c)
+        passing = [c for c in top if qa["vlm"][c.name].get("ok")]
+        if passing:
+            picked = max(passing, key=lambda c: (qa["vlm"][c.name].get("weighted_score", scores[c.name]), scores[c.name]))
         if picked or r + 1 >= KF_ROUNDS:
             break
         qa["round"] = r + 1
         _save(d / "kf_qa.json", qa)
         print(f"키프레임 씬 {s['id'] + 1}: 후보 모두 미달, 다시 만듭니다", flush=True)
-    if not picked:  # 캐릭터별 검수에 걸리지 않은 것 중에서 먼저 고른다
-        picked = max(sorted(d.glob("kf*_*.png")), key=lambda c: (not problems.get(c.name), scores[c.name]))
-        qa["fallback"] = f"키프레임 후보 {len(scores)}개 모두 검수 미달 → 원본과 가장 비슷한 것을 썼습니다. 확인하세요."
+    if not picked:  # 캐릭터별 검수에 걸리지 않은 것 중 VLM 점수·원본 유사도가 가장 높은 것을 고른다
+        picked = max(sorted(d.glob("kf*_*.png")),
+                     key=lambda c: (not problems.get(c.name), (qa["vlm"].get(c.name) or {}).get("weighted_score", -1.0), scores[c.name]))
+        qa["fallback"] = f"키프레임 후보 {len(scores)}개 모두 검수 미달 → 가장 근접한 후보를 썼습니다. 확인하세요."
+        if guide := (qa["vlm"].get(picked.name) or {}).get("fix_guide_ko"):
+            qa["fix_guide_ko"] = guide
     shutil.copy(picked, d / "keyframe.part.png")
     (d / "keyframe.part.png").rename(d / "keyframe.png")
     qa["selected"] = picked.name
@@ -2970,28 +2916,6 @@ def _keyframe_paste(proj, s, chars, names, bg, loras, out, seed):
     scene = _clean_kf(s["keyframe_prompt"], s.get("background", "").strip().rstrip(".")).strip()
     comfy("keyframe.json", [canvas], out, prompt=restyle(HARMONIZE_PROMPT.format(scene=scene, style=STYLE, no_text=NO_TEXT)),
           seed=seed, width=W, height=H)
-
-
-def _keyframe_regions(proj, s, chars, names, bg, loras, strength, lora_ref, out, seed):
-    """영역 분할 키프레임 후보 하나 (_regional). 띠마다 그 캐릭터의 프롬프트, 참조 사진(LoRA 후보에서 lora_ref가 False면 뺌),
-    LoRA(strength가 None이면 안 씀)만 넣는다. 배경 조건은 화면 전체에 약하게 깔고, 같은 장소의 앞 컷 키프레임은 배경 조건에만
-    넣는다 (그 키프레임에 나온 캐릭터가 띠에 끼어들지 않게)."""
-    images, regions = [], [{"text": restyle(region_bg_text(s)), "images": [], "mask": None, "strength": KF_GLOBAL_W,
-                            "lora": None}]
-    if bg:
-        images.append(Image.open(bg).convert("RGB"))
-        regions[0]["images"] = [0]
-        regions[0]["text"] += " Use the reference image only for the place, background and art style."
-    for i, (k, mask) in enumerate(zip(s["cast"], region_masks(len(s["cast"]), positions=s.get("positions")))):
-        lora = loras.get(k) if strength is not None else None
-        region = {"text": restyle(region_text(s, names, i, lora[1] if lora else None)), "images": [], "mask": mask,
-                  "strength": 1.0,
-                  "lora": (lora[0], strength) if lora else None}
-        if not lora or lora_ref:
-            images.append(_on_white(chars[k - 1][0]))
-            region["images"] = [len(images) - 1]
-        regions.append(region)
-    comfy("keyframe.json", images, out, regions=regions, prompt=regions[0]["text"], seed=seed, width=W, height=H)
 
 
 def char_refs(proj, who):
@@ -3239,32 +3163,51 @@ VLM_PROMPT = f"""첫 번째 이미지는 캐릭터 원본이고(여러 명이면
 - ok: 미달 항목이 하나도 없으면 true"""
 
 
-def _jpeg(img):
+def _jpeg(img, max_side=1024):
+    if max(img.size) > max_side:
+        img = img.copy()
+        img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
     buf = BytesIO()
     img.save(buf, "JPEG", quality=90)
     return buf.getvalue()
 
 
-KF_VLM_PROMPT = """첫 번째 이미지는 캐릭터 원본이고(여러 명이면 왼쪽부터 나란히), 두 번째 이미지는 그 캐릭터들이 나오는 어린이 애니메이션 장면이다.
-장면 속 캐릭터가 깨졌는지 판정하라.
-먼저 원본 이미지만 보고 캐릭터의 옷·소품·특징을 색까지 빠짐없이 적은 뒤, 장면 속 캐릭터와 하나하나 비교한다.
-깨짐: 얼굴이나 몸이 녹거나 뭉개짐, 눈·팔다리 개수 이상, 원본과 다른 캐릭터로 바뀜, 원본에 있는 부위나 옷·소품이 사라짐,
-두 캐릭터가 섞이거나 합쳐짐, 같은 캐릭터가 두 번 나옴, 원본에 없는 캐릭터가 더 있음, 화면에 글자·말풍선이 있음,
-아이가 무서워할 모습 (이빨·혀가 드러나게 입을 크게 벌림, 찡그리거나 화난 험한 얼굴, 눈이 이상하게 크거나 비어 보임, 몸이 뒤틀림).
-- original: 원본 캐릭터의 옷·소품·특징 목록 (원본 이미지만 보고)
-- limbs: 장면 속 캐릭터마다 팔(앞발) 개수, 다리 개수, 손·발이 각각 몸 어디에서 나와 무엇을 하는지 한국어로
-  (예: 퐁퐁이: 팔 2개(양 어깨에서 나와 사탕을 듦), 다리 2개). 몸에서 떨어져 떠 있는 손, 귀·머리·배에서 나온 손, 세 번째 팔은 이상이다
-- limbs_ok: 모든 캐릭터의 팔·다리 개수가 원본과 같고 모든 손발이 제자리(어깨·엉덩이)에서 나오면 true
-- count: 장면에 보이는 캐릭터 수 (같은 캐릭터가 둘 그려졌으면 2로 센다)
-- reason: 판정 이유 한국어 한 줄
-- ok: 깨지지 않았으면 true"""
-# 키프레임 검수는 팔·다리와 캐릭터 수를 먼저 세게 한다. 세지 않고 판정하게 하니 충치 괴물 둘(충치 괴물과 칫솔 용사 씬 35)·귀 옆에서 사탕을 든
-# 손(씬 40)을 '추가된 소품'이라며 통과시켰다. 센 수가 등장인물 수와 다르거나 팔다리가 이상하면 ok와 상관없이 미달 (vlm_keyframe)
+KF_VLM_MIN_ITEM = 7
+KF_VLM_MIN_SCORE = 8.0
+KF_VLM_WEIGHTS = {"character_consistency": 0.40, "anatomy_fingers": 0.35, "toddler_friendliness": 0.25}
+KF_VLM_PROMPT = """You are a strict QA art director inspecting 2D children's storybook animation keyframes for toddlers (ages 2-5).
+
+You will receive TWO images in order:
+- Image 1: The OFFICIAL CHARACTER REFERENCE SHEET (ground truth for design, colors, proportions, outfit, and 2D line style).
+- Image 2: A GENERATED KEYFRAME CANDIDATE to evaluate.
+
+Evaluate Image 2 against Image 1 strictly across 3 criteria (integer scores 0 to 10):
+1. character_consistency (0-10):
+   - Does the character count match Image 1 without missing, duplicated, or blended characters, and match face shape, ear/hair shape, color palette, outfit/props, proportions, and 2D storybook line weight?
+   - Deduct heavily if features bleed between characters, colors shift noticeably, or the art style turns 3D/photorealistic.
+2. anatomy_fingers (0-10):
+   - Check hands, fingers, paws, arms, legs, and joints carefully.
+   - Score 6 or lower and set has_fatal_defect=true if there are extra/merged/missing fingers, twisted limbs, detached/misplaced body parts, or melted anatomy.
+3. toddler_friendliness (0-10):
+   - Is the facial expression warm, gentle, and reassuring for toddlers, with no unwanted text or speech bubbles?
+   - Score 6 or lower and set has_fatal_defect=true if there are uncanny/creepy eyes, distorted mouth with bared teeth/tongue, angry/scary face, scary shadows, harsh neon contrast, or disturbing visual artifacts.
+
+Rules:
+- Be conservative. When in doubt about hand deformities or creepy faces, lower the score.
+- Output ONLY a single valid JSON object. Do NOT wrap it in markdown fences or add extra commentary."""
 KF_VLM_SCHEMA = {
     "type": "object",
-    "properties": {"original": {"type": "string"}, "limbs": {"type": "string"}, "limbs_ok": {"type": "boolean"},
-                   "count": {"type": "integer"}, "reason": {"type": "string"}, "ok": {"type": "boolean"}},
-    "required": ["original", "limbs", "limbs_ok", "count", "reason", "ok"],
+    "properties": {
+        "character_consistency": {"type": "integer"},
+        "anatomy_fingers": {"type": "integer"},
+        "toddler_friendliness": {"type": "integer"},
+        "has_fatal_defect": {"type": "boolean"},
+        "detected_defects": {"type": "array", "items": {"type": "string"}},
+        "reason_ko": {"type": "string"},
+        "fix_guide_ko": {"type": "string"},
+    },
+    "required": ["character_consistency", "anatomy_fingers", "toddler_friendliness", "has_fatal_defect",
+                 "detected_defects", "reason_ko", "fix_guide_ko"],
 }
 
 
@@ -3274,12 +3217,8 @@ DETAIL_RULE = """이 장면은 캐릭터 몸의 한 부분(이빨·발톱·등�
 깨짐: 보이는 부위의 색·무늬가 원본과 다름, 녹거나 뭉개짐, 원본에 없는 부위(사람 손 등)가 생김, 다른 캐릭터·동물이 나옴,
 화면에 글자·말풍선이 있음, 아이가 무서워할 모습 (험하게 노려보는 눈, 피, 뒤틀린 모양. 보여 주려는 부위가 이빨이면 이빨이
 보이는 것은 정상이고, 침·혀가 드러나 사납게 보이면 깨짐)."""
-KF_VLM_DETAIL = """첫 번째 이미지는 캐릭터 원본이고, 두 번째 이미지는 그 캐릭터가 나오는 어린이 애니메이션 장면이다.
-장면 속 캐릭터가 깨졌는지 판정하라.
-""" + DETAIL_RULE + """
-- original: 원본 캐릭터의 부위별 색·무늬 목록 (원본 이미지만 보고)
-- reason: 판정 이유 한국어 한 줄
-- ok: 깨지지 않았으면 true"""
+KF_VLM_DETAIL_NOTE = ("\n\nSpecial rule for extreme close-up: Image 2 intentionally fills the frame with one body part (e.g. teeth, paw, tail). "
+                      "Do NOT penalize for missing the rest of the body; judge texture/color consistency, anatomy, and toddler-safe warmth.")
 VLM_DETAIL = f"""첫 번째 이미지는 캐릭터 원본이고, 나머지 {VLM_FRAMES}장은 어린이 애니메이션 클립에서 시간 순서대로 뽑은 프레임이다.
 클립 속 캐릭터가 원본과 달라졌거나 형태가 무너졌는지 판정하라.
 """ + DETAIL_RULE + """
@@ -3309,18 +3248,31 @@ def action_note(s):
             "\n- action: 그 동작을 실제로 하면 true (다른 동작을 하거나 거의 움직이지 않으면 false). ok 판정과는 따로다") if want else ""
 
 
+def _parse_kf_vlm(out):
+    c = max(0, min(10, int(out["character_consistency"])))
+    a = max(0, min(10, int(out["anatomy_fingers"])))
+    t = max(0, min(10, int(out["toddler_friendliness"])))
+    fatal = bool(out.get("has_fatal_defect", False))
+    weighted = round(sum(s * w for s, w in zip((c, a, t), KF_VLM_WEIGHTS.values())), 2)
+    passed = not fatal and min(c, a, t) >= KF_VLM_MIN_ITEM and weighted >= KF_VLM_MIN_SCORE
+    reason_ko = str(out.get("reason_ko", "")).strip()
+    return {
+        "character_consistency": c, "anatomy_fingers": a, "toddler_friendliness": t,
+        "weighted_score": weighted, "has_fatal_defect": fatal,
+        "detected_defects": [str(x) for x in (out.get("detected_defects") or [])],
+        "reason_ko": reason_ko, "fix_guide_ko": str(out.get("fix_guide_ko", "")).strip(),
+        "ok": passed, "reason": reason_ko,
+    }
+
+
 def vlm_keyframe(proj, s, img):
     if not (who := cast(s, len(characters(proj)))):
-        return {"ok": True, "reason": "캐릭터 없는 장면"}
+        return {"character_consistency": 10, "anatomy_fingers": 10, "toddler_friendliness": 10, "weighted_score": 10.0,
+                "has_fatal_defect": False, "detected_defects": [], "reason_ko": "캐릭터 없는 장면", "fix_guide_ko": "",
+                "ok": True, "reason": "캐릭터 없는 장면"}
     images = [_jpeg(ref_image(proj, who)), _jpeg(Image.open(img).convert("RGB"))]
-    if detail(s):  # 부분 클로즈업은 몸 일부만 보여 팔다리·캐릭터 수를 세지 않는다
-        return _vlm(KF_VLM_DETAIL + expression_note(proj, s), images)
-    got = _vlm(KF_VLM_PROMPT + expression_note(proj, s), images, KF_VLM_SCHEMA)
-    if got["ok"] and got.get("count") not in (None, len(who)):
-        got.update(ok=False, reason=f"캐릭터가 {got['count']}명 (나와야 할 캐릭터 {len(who)}명). {got['reason']}")
-    elif got["ok"] and got.get("limbs_ok") is False:
-        got.update(ok=False, reason=f"팔·다리 이상: {got.get('limbs', '')}")
-    return got
+    prompt = KF_VLM_PROMPT + (KF_VLM_DETAIL_NOTE if detail(s) else expression_note(proj, s))
+    return _vlm(prompt, images, KF_VLM_SCHEMA)
 
 
 def vlm_check(proj, s, clip):
@@ -3335,47 +3287,54 @@ def vlm_check(proj, s, clip):
 
 
 def _vlm(prompt, images, schema=VLM_SCHEMA):
-    """VLM 판정 {"ok", "reason"} (+ 받았으면 "action"). 답이 비거나 형식이 틀리면 VLM_TRIES번까지 다시 묻고(다시 물을 때는 온도를 조금 올린다),
+    """VLM 판정. 답이 비거나 형식이 틀리면 VLM_TRIES번까지 다시 묻고(다시 물을 때는 온도를 조금 올린다),
     끝내 못 읽으면 미달로 본다. 판정 하나 때문에 밤새 돌던 실행이 멈추지 않게 한다."""
     for t in range(VLM_TRIES):
         resp = ollama.chat(
             model=vlm_model(),
             messages=[{"role": "user", "content": prompt, "images": images}],
             format=schema,
-            options={"temperature": 0 if t == 0 else 0.5, "num_predict": 1024},  # 길게 늘어지는 답을 끊는다 (팔다리까지 적어도 남게)
+            options={"temperature": 0 if t == 0 else 0.5, "num_predict": 1024},  # 길게 늘어지는 답을 끊는다
             keep_alive=LLM_KEEP_ALIVE,
         )
         try:
-            out = json.loads(resp.message.content)
+            raw = resp.message.content.strip()
+            a, b = raw.find("{"), raw.rfind("}")
+            out = json.loads(raw[a:b + 1] if a != -1 and b > a else raw)
+            if schema is KF_VLM_SCHEMA:
+                return _parse_kf_vlm(out)
             if isinstance(out.get("ok"), bool):
                 got = {"ok": out["ok"], "reason": str(out.get("reason", ""))}
-                got.update({k: out[k] for k in ("limbs", "limbs_ok", "count") if k in out})  # 키프레임 검수 (KF_VLM_SCHEMA)
                 if isinstance(out.get("action"), bool):
                     got.update(action=out["action"], action_reason=str(out.get("action_reason", "")))
                 return got
-        except (ValueError, AttributeError):
+        except (ValueError, KeyError, TypeError, AttributeError):
             pass
         print(f"VLM 답을 읽지 못해 다시 묻습니다 ({t + 1}/{VLM_TRIES}): {resp.message.content[:80]!r}", flush=True)
+    if schema is KF_VLM_SCHEMA:
+        return {"character_consistency": 0, "anatomy_fingers": 0, "toddler_friendliness": 0, "weighted_score": 0.0,
+                "has_fatal_defect": True, "detected_defects": ["json_parse_error"],
+                "reason_ko": "VLM 답을 읽지 못했습니다 (미달로 처리)", "fix_guide_ko": "원본 이미지를 직접 육안 확인하세요.",
+                "ok": False, "reason": "VLM 답을 읽지 못했습니다 (미달로 처리)"}
     return {"ok": False, "reason": "VLM 답을 읽지 못했습니다 (미달로 처리)"}
 
 
-def still_clip(keyframe, out, frames, end=None):
-    """후보가 모두 미달일 때 대체: 시작 이미지에 천천히 줌인했다가 원래 크기로. 확대 후 줌해야 떨리지 않는다.
-    다음 씬이 이 클립의 마지막 프레임에서 시작하므로, 끝을 원래 크기로 돌려 대체될 때마다 화면이 커지지 않게 한다.
-    end(FLF: 다음 씬 키프레임)가 있으면 줌 대신 시작 그림에서 끝 그림으로 서서히 바꾼다 (다음 씬이 그 그림에서 시작한다)."""
+def still_clip(keyframe, out, frames, end=None, zoom=0.04):
+    """정지 컷(STATIC) 및 대체 클립: 시작 이미지에 미세 줌(기본 4%)을 주거나 끝 그림으로 서서히 바꾼다."""
+    enc = ["-c:v", "h264_videotoolbox", "-b:v", "8M"] if _has_encoder("h264_videotoolbox") else ["-c:v", "libx264", "-preset", "medium", "-crf", "16"]
     if end:
         sec = frames / FPS
         graph = (f"[0:v]scale={W}:{H},fps={FPS},format=yuv420p[a];[1:v]scale={W}:{H},fps={FPS},format=yuv420p[b];"
                  f"[a][b]xfade=transition=fade:duration={sec * 0.4:.3f}:offset={sec * 0.3:.3f}")
         _ffmpeg("-loop", "1", "-t", f"{sec:.3f}", "-i", str(keyframe), "-loop", "1", "-t", f"{sec:.3f}", "-i", str(end),
-                "-filter_complex", graph, "-frames:v", str(frames), "-c:v", "h264_videotoolbox", "-b:v", "8M",
+                "-filter_complex", graph, "-frames:v", str(frames), *enc,
                 "-pix_fmt", "yuv420p", "-f", "mp4", str(out.with_suffix(".part")))
         out.with_suffix(".part").rename(out)
         return
-    z = f"1+0.12*sin(PI*on/{frames})"
+    z = f"1+{zoom}*sin(PI*on/{frames})"
     vf = (f"scale={W * 4}:{H * 4},zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
           f":d={frames}:s={W}x{H}:fps={FPS}")
-    _ffmpeg("-i", str(keyframe), "-vf", vf, "-frames:v", str(frames), "-c:v", "h264_videotoolbox", "-b:v", "8M",
+    _ffmpeg("-i", str(keyframe), "-vf", vf, "-frames:v", str(frames), *enc,
             "-pix_fmt", "yuv420p", "-f", "mp4", str(out.with_suffix(".part")))
     out.with_suffix(".part").rename(out)
 
@@ -3617,8 +3576,20 @@ def clips(proj):
                 ready.append(s)
         if not ready:
             raise RuntimeError("시작 이미지가 있는 씬이 없습니다. 키프레임 단계를 먼저 실행하세요.")
+        gen = [s for s in ready if not s.get("static")]
+        for s in ready:
+            if s.get("static"):
+                d, start = scene_dir(proj, s["id"]), start_image(proj, s, scenes)
+                end = end_image(proj, s, scenes)
+                working(proj, s["id"], "정지 컷(STATIC) 만드는 중")
+                still_clip(start, d / "clip.mp4", gen_frames(scene_frames(s, GEN_FPS)), end)
+                shutil.copy(end or start, d / "last.png")
+                _save(d / "qa.json", {"static": True, "selected": "static", "vlm": {}})
+                print(f"정지 컷 씬 {s['id'] + 1}/{len(scenes)}", flush=True)
+        if not gen:
+            continue
         try:
-            for s in ready:
+            for s in gen:
                 d = scene_dir(proj, s["id"])
                 attempt = (_load(d / "qa.json") or {"attempt": 0})["attempt"]
                 if attempt >= CLIP_TRIES:  # 시도를 다 쓴 씬(시도 횟수를 줄이기 전에 다시 만들기로 했던 씬): 더 만들지 않고 검수(구제·대체)로
@@ -3644,7 +3615,7 @@ def clips(proj):
             comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
         _sub("score", proj)
         with llm(vlm_model()):
-            for s in ready:
+            for s in gen:
                 working(proj, s["id"], "검수 중")
                 judge(proj, s)
 
@@ -3948,6 +3919,13 @@ def drop_videos(proj):
         (proj / f).unlink(missing_ok=True)
 
 
+def _clip_dur(path):
+    """영상 파일의 길이(초). 읽을 수 없으면 None (더미 테스트 파일 등)."""
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(path)], capture_output=True, text=True).stderr
+    mt = re.search(r"Duration:\s*(\d+):(\d+):([\d.]+)", err)
+    return int(mt[1]) * 3600 + int(mt[2]) * 60 + float(mt[3]) if mt else None
+
+
 def clip_source(proj, s):
     """씬 자리에 들어갈 영상 (프로젝트 기준 경로, 시작 초). 편집기에서 다른 씬 영상(복사·순서 바꾸기)이나 올린 영상을 넣었으면 그것."""
     src = s.get("source") or {}
@@ -3980,6 +3958,8 @@ def compose(proj, quality=None):
     for i, s in enumerate(scenes):
         path, offset = clip_source(proj, s)
         path = graded.get(path, path)
+        if offset > 0 and (cdur := _clip_dur(proj / path)) is not None:
+            offset = min(offset, max(cdur - 0.1, 0.0))  # 마지막 프레임 PTS 이후로 탐색(-ss)해 0프레임으로 잘리는 현상 방지
         inputs += (["-ss", f"{offset:.3f}"] if offset > 0 else []) + ["-i", path]
         n = scene_frames(s)
         pre, post = half if xf[i] else 0, half if i + 1 < len(scenes) and xf[i + 1] else 0
@@ -4574,6 +4554,17 @@ def reset_scene(proj, i):
         else:
             shutil.rmtree(scene_dir(proj, t), ignore_errors=True)
     drop_videos(proj)
+
+
+def set_scene_static(proj, i, static=True):
+    """씬 i의 정지 컷(STATIC) 여부를 바꾸고, 해당 씬 영상만 다시 만들게 비운다."""
+    m = _load(proj / "manifest.json")
+    if static:
+        m["scenes"][i]["static"] = True
+    else:
+        m["scenes"][i].pop("static", None)
+    _save(proj / "manifest.json", m)
+    reset_scene(proj, i)
 
 
 def redo_targets(proj, i, scenes=None):
