@@ -269,8 +269,7 @@ p.invalidate(d, {"plan"})
 assert p._load(d / "manifest.json") == {"scenes": [{"id": 0, "start": 0, "end": 4}]}  # 씬 시간만 남음
 assert not (d / "scenes").exists() and not (d / "final.mp4").exists() and len(list(d.glob("final_이전_*.mp4"))) == 1
 assert (d / "align.json").exists() and (d / "vocals.wav").exists()
-# 줄거리·캐릭터를 고쳐 기획·키프레임부터 다시 해도, 화풍을 바꿔도 내레이션은 그대로 (대본을 고칠 때만 다시 읽는다)
-p.set_style(d, "2d")
+# 줄거리·캐릭터를 고쳐 기획·키프레임부터 다시 해도 내레이션은 그대로 (대본을 고칠 때만 다시 읽는다)
 assert all((d / f).read_text() == "x" for f in [*narr, "align.json"]) and (d / "lyrics.ass").exists()
 p._save(d / "settings.json", {})
 p.invalidate(d, {"lyrics"})
@@ -318,7 +317,7 @@ sims.update({("001", f"kf{r}_{i}.png"): v for r in (0, 1) for i, v in enumerate(
 sims.update({(sc, f"kf0_{i}.png"): 0.7 for sc in ("002", "003") for i in range(3)})
 vlm.update({("002", "kf0_0.png"): True, ("003", "kf0_0.png"): True})
 p.keyframes(d)
-assert all(p.style_text(d) in m[4] for m in made)  # 화풍 문장은 기획 LLM이 빠뜨려도 늘 붙는다 (2D 프로젝트가 3D로 나왔다)
+assert all(p.STYLE in m[4] for m in made)  # 화풍 문장은 기획 LLM이 빠뜨려도 늘 붙는다 (2D 프로젝트가 3D로 나왔다)
 s0 = [m for m in made if m[0] == "000"]
 assert [(n, imgs, loras) for _, n, imgs, loras, _ in s0] == [
     ("kf0_0.png", 1, [("pup.safetensors", 0.6)]),  # LoRA 0.6 + 참조
@@ -1149,65 +1148,41 @@ real_music, p.needs_music = p.needs_music, lambda m: False  # 노래 분석(libr
 p.run(d)
 p.needs_music = real_music
 assert made == [("keyframe.json", f"{k}_{i}.png") for k in (1, 2) for i in range(4)]
-assert not p.bases_ready(d) and len(p.base_candidates(d, 1)) == 4
+assert not p.bases_ready(d) and len(p.flat_candidates(d, 1)) == 4  # 2D 기준 그림 후보
 p.scene_dir(d, 0).mkdir(parents=True)
 (d / "final.mp4").write_text("x")
-p.pick_base(d, 1, "1_2.png")
-assert p.char_3d(d, 1) and Image.open(d / "characters/1.png").getpixel((0, 0)) == (0, 0, 255)
-assert Image.open(p.char_2d(d, 1)).getpixel((0, 0)) == (255, 0, 0)  # 원본은 2d/에
+p.pick_flat(d, 1, "1_2.png")
+assert Image.open(p.char_flat(d, 1)).getpixel((0, 0))[:3] == (0, 0, 255)
+assert Image.open(d / "characters/1.png").getpixel((0, 0)) == (255, 0, 0)  # 원본은 그대로
 assert not (d / "scenes").exists() and not (d / "final.mp4").exists() and list(d.glob("final_이전_*.mp4"))
-assert [k for k, _ in enumerate(p.characters(d), 1)] == [1, 2]  # 2d/·base/ 폴더 그림은 캐릭터로 세지 않는다
-p.pick_base(d, 2)  # 이미 3D 그림: 원본 그대로
-assert p.bases_ready(d) and Image.open(d / "characters/2.png").getpixel((0, 0)) == (0, 128, 0)
-p.unpick_base(d, 1)  # 다시 고르기: 원본으로 되돌린다 (후보는 남는다)
-assert not p.char_3d(d, 1) and Image.open(d / "characters/1.png").getpixel((0, 0)) == (255, 0, 0) and p.base_candidates(d, 1)
-p.redo_bases(d, 1)
-assert not p.base_candidates(d, 1)
-buf = __import__("io").BytesIO()
-Image.new("RGB", (8, 8), "yellow").save(buf, "PNG")
-p.pick_base(d, 1, None, buf.getvalue())  # 직접 올린 3D 그림
-assert Image.open(d / "characters/1.png").getpixel((0, 0)) == (255, 255, 0) and p.bases_ready(d)
-# 저장소에서 기준 그림을 고른 캐릭터는 그 그림을 그대로 쓴다 (3D 전에 만든 프로젝트도)
-real_lib, p.LIBRARY = p.LIBRARY, d / "lib"
-(p.LIBRARY / "pup").mkdir(parents=True)
-Image.new("RGB", (8, 8), "purple").save(p.LIBRARY / "pup/base.png")
-p.unpick_base(d, 2)
-(d / "characters/2.name").write_text("pup")
-made.clear()
-p.char_bases(d)
-assert not made and p.char_3d(d, 2) and Image.open(d / "characters/2.png").getpixel((0, 0)) == (128, 0, 128)
-p.LIBRARY = real_lib
+assert [k for k, _ in enumerate(p.characters(d), 1)] == [1, 2]  # flat/·flat_cands/ 폴더 그림은 캐릭터로 세지 않는다
+p.pick_flat(d, 2)  # 이미 2D 그림: 원본 그대로
+assert p.bases_ready(d)
 p.comfy, p.comfy_free, p.comfy_has, p.plan = real
-# 화풍: 기획 지시의 화풍 문장은 프로젝트 화풍으로 채운다 (3D 기본). 3D 기준 그림·영역 프롬프트는 3D 문장, 2D 기준 그림은 2D 문장
-assert "3D animated movie" in p.STYLE and "{style}" in p.KEYFRAME_FIELD and "{style}" in p.TALE_KEYFRAME_FIELD
-assert p.STYLES["2d"] in p.TALE_KEYFRAME_FIELD.format(face="", style=p.STYLES["2d"]) and "2D" not in p.KEYFRAME_FIELD
-assert "3D 애니메이션" in p.STORY_PROMPT and p.STYLE in p.region_bg_text({"background": "a farm"}) and p.STYLE in p.BASE_PROMPT
-assert p.STYLES["2d"] in p.FLAT_PROMPT and "3D" not in p.FLAT_PROMPT
+# 화풍은 2D 하나: 기획 지시·기준 그림·영역 프롬프트 모두 2D 문장 (3D 화풍은 지웠다)
+assert "2D cartoon" in p.STYLE and "{style}" in p.KEYFRAME_FIELD and "{style}" in p.TALE_KEYFRAME_FIELD
+assert "2D 애니메이션" in p.STORY_PROMPT and "3D" not in p.STORY_PROMPT and p.STYLE in p.region_bg_text({"background": "a farm"})
+assert p.STYLE in p.FLAT_PROMPT and "3D" not in p.FLAT_PROMPT
 
-# ── 2D 화풍 (프로젝트마다): 2D 기준 그림, 그 화풍 LoRA, 화풍 문장 바꾸기, 24fps 생성 ─────────────────
+# ── 예전 3D 프로젝트: 3D 기준 그림을 고른 캐릭터(원본이 2d/)도 원본으로 2D 기준 그림을 고른다. 2D 학습 LoRA만 건다 ─────────
 d = Path(tempfile.mkdtemp())
 (d / "characters/2d").mkdir(parents=True)
-Image.new("RGB", (8, 8), "blue").save(d / "characters/1.png")  # 3D 기준 그림을 고른 캐릭터: 원본은 2d/
+Image.new("RGB", (8, 8), "blue").save(d / "characters/1.png")  # 예전에 고른 3D 기준 그림: 원본은 2d/
 Image.new("RGB", (8, 8), "yellow").save(d / "characters/2d/1.png")
-Image.new("RGB", (8, 8), "red").save(d / "characters/2.png")  # 사진으로 넣은 캐릭터 (3D 그림 그대로)
+Image.new("RGB", (8, 8), "red").save(d / "characters/2.png")  # 사진으로 넣은 캐릭터
 for k in (1, 2):
     (d / f"characters/{k}.txt").write_text("a pup")
 sc = [{"id": 0, "start": 0.0, "end": 3.3, "shot": True, "cast": [1], "location": 1, "background": "a farm",
-       "keyframe_prompt": f"A 3D animated scene showing the pup. {p.STYLE}", "motion_prompt": "The pup hops in 3D style."}]
+       "keyframe_prompt": f"A 3D animated scene showing the pup. {p.OLD_3D}", "motion_prompt": "The pup hops in 3D style."}]
 p._save(d / "manifest.json", {"story": {"characters": ["the pup", "the dino"]}, "scenes": sc})
-assert p.style_of(d) == "3d" and p.gen_fps(d) == 24 and [f.name for f, _ in p.characters(d)] == ["1.png", "2.png"]
-(d / "scenes/000").mkdir(parents=True)
-(d / "scenes/000/keyframe.png").write_text("x")
-p.set_style(d, "2d")  # 화풍을 바꾸면 키프레임부터 다시 (3D 기준 그림은 그대로 남는다)
-assert p.style_of(d) == "2d" and not (d / "scenes").exists() and (d / "characters/1.png").exists()
-assert p.gen_fps(d) == 24 and p.clip_sec(d) == p.CLIP_SEC["3d"]  # 2D도 24fps (12fps는 움직임이 절반이었다)
-# 2D 기준 그림을 고르기 전에는 원본(3D로 바꾸기 전 그림), 고르면 그 그림. 기준 그림을 다 골라야 기획으로 넘어간다
+p._save(d / "settings.json", {"style": "3d"})  # 예전 화풍 표시는 무시한다
+# 2D 기준 그림을 고르기 전에는 원본(3D 기준 그림을 고르기 전 그림), 고르면 그 그림. 기준 그림을 다 골라야 기획으로 넘어간다
 assert [str(f.relative_to(d)) for f, _ in p.characters(d)] == ["characters/2d/1.png", "characters/2.png"] and not p.bases_ready(d)
 made, real = [], (p.comfy, p.comfy_free)
 p.comfy = lambda wf, images, out, **kw: (made.append((out.name, kw["prompt"][:30], images.getpixel((0, 0)))),
                                          Image.new("RGB", (8, 8), "green").save(out))
 p.comfy_free = lambda: None
-p.char_bases(d)  # 2D 후보는 원본으로 만든다 (2D 문장으로)
+p.char_bases(d)  # 2D 후보는 원본으로 만든다
 assert sorted(m[0] for m in made) == sorted(f"{k}_{i}.png" for k in (1, 2) for i in range(p.BASE_CANDS))
 assert all(m[1] == p.FLAT_PROMPT[:30] for m in made) and {m[2] for m in made} == {(255, 255, 0), (255, 0, 0)}
 p.pick_flat(d, 1)  # 원본 그대로 (원본이 2D 그림일 때)
@@ -1219,31 +1194,26 @@ assert not p.bases_ready(d) and p.flat_candidates(d, 2)
 p.redo_flats(d, 2)
 assert not p.flat_candidates(d, 2)
 p.comfy, p.comfy_free = real
-# 저장소 캐릭터: 프로젝트 화풍으로 학습한 LoRA만 건다. 2D 학습은 library/<이름>/2d/, 예전(3D 전) 2D 학습 기록도 2D로 본다.
+# 저장소 캐릭터: 2D 학습 LoRA만 건다 (library/<이름>/2d/, 3D 화풍 전 예전 2D 학습 기록도). 3D 학습은 쓰지 않는다.
 # 저장소에서 고른 2D 기준 그림은 그대로 가져온다
 real_lib, p.LIBRARY = p.LIBRARY, d / "library"
 (p.LIBRARY / "pup/2d").mkdir(parents=True)
 (d / "characters/1.name").write_text("pup")
 p._save(p.LIBRARY / "pup/lora.json", {"state": "done", "style": "3d", "file": "k3.safetensors", "trigger": "kdsx"})
-assert p.char_lora(d, 1) is None  # 2D 프로젝트에 3D LoRA는 걸지 않는다
+assert p.char_lora(d, 1) is None
 p._save(p.LIBRARY / "pup/2d/lora.json", {"state": "done", "style": "2d", "file": "k2.safetensors", "trigger": "kdsx"})
 assert p.char_lora(d, 1) == ("k2.safetensors", "kdsx")
-p.set_style(d, "3d")
-assert p.char_lora(d, 1) == ("k3.safetensors", "kdsx")
 p._save(p.LIBRARY / "pup/lora.json", {"state": "done", "file": "old.safetensors", "trigger": "kdsx"})  # 예전 2D 학습
 (p.LIBRARY / "pup/2d/lora.json").unlink()
-assert p.char_lora(d, 1) is None and p.lib_lora("pup", "2d")["file"] == "old.safetensors"
-p.set_style(d, "2d")
-assert p.char_lora(d, 1) == ("old.safetensors", "kdsx")
+assert p.char_lora(d, 1) == ("old.safetensors", "kdsx") and p.lib_lora("pup")["file"] == "old.safetensors"
 Image.new("RGB", (8, 8), "white").save(p.LIBRARY / "pup/2d/base.png")
 p.unpick_flat(d, 1)
 p.sync_flats(d)
 assert Image.open(p.char_flat(d, 1)).getpixel((0, 0))[:3] == (255, 255, 255)
 p.LIBRARY = real_lib
-# 화풍 문장 바꾸기: 다른 화풍으로 기획한 프롬프트의 화풍 문장·낱말을 이 화풍으로
-assert p.restyle(sc[0]["keyframe_prompt"], "2d") == f"A 2D animated scene showing the pup. {p.STYLES['2d']}"
-assert p.restyle(f"A 2D cartoon. {p.STYLES['2d']}", "3d") == f"A 3D cartoon. {p.STYLE}"
-assert p.restyle("The pup hops.", "2d") == "The pup hops."
+# 예전 3D 화풍으로 기획한 프롬프트의 화풍 문장·낱말은 2D로
+assert p.restyle(sc[0]["keyframe_prompt"]) == f"A 2D animated scene showing the pup. {p.STYLE}"
+assert p.restyle("The pup hops.") == "The pup hops."
 # 초당 프레임이 다른 클립(예전 2D 12fps): 씬 길이를 영상 모델의 초당 프레임으로 센다 (3.3초 → 24fps 79, 12fps 40), 움직임은 초당 값이라 초당 프레임과 상관없이 같다
 assert p.scene_frames(sc[0]) == 79 and p.scene_frames(sc[0], 12) == 40
 moving24 = np.stack([blob(40 + 2 * t) for t in range(24)])
@@ -1895,5 +1865,52 @@ assert len(calls) == 9 and (p.scene_dir(d, 0) / "keyframe.png").exists()
 p.set_scene_prompts(d, 0, situation="the pup sits on the left, the moonball stands on the right")
 s0 = p._load(d / "manifest.json")["scenes"][0]
 assert "keyframe_cast" not in s0 and "spots" not in s0 and p.needs_cast(s0)
+
+# 그림책(동화): 같은 장소·캐릭터면 한 컷에 TALE_SHOT_MAX씬까지. 컷 안 키프레임은 컷 첫 그림을 고쳐 그리고(변형이 쌓이지 않게),
+# 컷 안 씬을 고치면 그 씬만 다시 (뒤 씬은 컷 첫 그림에서 그려 상관없다). 컷 첫 씬을 고치면 컷 끝까지
+same = {"scenes": [{"scene": i, "location": 1, "characters": [1], "description": "x"} for i in range(1, 7)]}
+assert [x["shot"] for x in p.fix_story(same, 6, 1, p.TALE_SHOT_MAX)[1]] == [True, False, False, False, True, False]
+d = Path(tempfile.mkdtemp())
+(d / "characters").mkdir()
+Image.new("RGB", (8, 8)).save(d / "characters/1.png")
+(d / "characters/1.txt").write_text("-")
+(d / "characters/1.name").write_text("퐁퐁이")
+sc = [{"id": i, "start": i * 3.0, "end": i * 3.0 + 3, "shot": i == 0, "cast": [1], "location": 1, "background": "a kitchen",
+       "keyframe_prompt": f"pose {i}", "motion_prompt": f"move {i}"} for i in range(4)]
+p._save(d / "manifest.json", {"mode": "tale", "story": {"characters": ["the fluffball"]}, "scenes": sc})
+bases, real = [], (p._keyframe, p.comfy_free)
+p._keyframe = lambda proj, s, chars, names, bg, lock=None, prev=None: (bases.append(prev and prev.parent.name),
+                                                                        Image.new("RGB", (8, 8)).save(p.start_image(proj, s)))
+p.comfy_free = lambda: None
+p.keyframes(d)
+assert bases == [None, "000", "000", "000"], bases
+for i in range(4):
+    (p.scene_dir(d, i) / "clip.mp4").write_text("x")
+p.set_scene_prompts(d, 2, situation="퐁퐁이가 두 앞발로 볼을 감싼다")
+assert [p.scene_dir(d, i).exists() for i in range(4)] == [True, True, False, True]
+assert not (p.scene_dir(d, 1) / "clip.mp4").exists() and (p.scene_dir(d, 3) / "clip.mp4").exists()  # 앞 씬은 영상만
+p.set_scene_prompts(d, 0, situation="퐁퐁이가 사탕을 먹는다")
+assert not any(p.scene_dir(d, i).exists() for i in range(4))
+p._keyframe, p.comfy_free = real
+# 배경 글을 바꾸면 기획이 쓴 키프레임 프롬프트는 지워 새 배경으로 다시 쓴다 (예전 장소 묘사가 남아 새 배경 위에 사탕 가게를 그렸다).
+# 사람이 쓴 상황(한국어 원문)은 그대로
+m_ = p._load(d / "manifest.json")
+for s_ in m_["scenes"]:
+    s_.pop("bg", None)
+    s_["background"] = "a candy shop"
+m_["scenes"][1]["keyframe_prompt"] = "the fluffball in the candy shop"
+m_["scenes"][2].update(keyframe_prompt="the fluffball waves", keyframe_prompt_ko="퐁퐁이가 손을 흔든다")
+p.sync_backgrounds(d, m_)
+b_ = next(b for b in p.bg_list(d) if b["prompt"] == "a candy shop")
+p.set_bg_prompt(d, b_["id"], "a cozy kitchen")
+p.sync_backgrounds(d, m_)
+assert [s_["background"] for s_ in m_["scenes"]] == ["a cozy kitchen"] * 4
+assert "keyframe_prompt" not in m_["scenes"][1] and m_["scenes"][2]["keyframe_prompt"] == "the fluffball waves"
+# 키프레임 프롬프트를 지운 컷 첫 씬도 기획 단계가 다시 받는다 (움직임이 있어도)
+assert p.needs_plan({"id": 3, "shot": True, "motion_prompt": "m"})
+assert not p.needs_plan({"id": 3, "shot": True, "motion_prompt": "m", "keyframe_prompt": "k"})
+# 따로 그려 붙이기: 두 캐릭터 자리가 같으면(둘 다 가운데) 콘티 위치(왼쪽·오른쪽) 순서로 편다. 가까운 자리(안기)는 그대로
+assert [x for x, _, _ in p.paste_layout({"spots": [0.5, 0.5], "positions": ["right", "left"]}, [1, 1])] == [2 / 3, 1 / 3]
+assert [x for x, _, _ in p.paste_layout({"spots": [0.45, 0.55]}, [1, 1])] == [0.45, 0.55]
 
 print("ok")

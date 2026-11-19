@@ -24,11 +24,13 @@ Image.new("RGBA", (64, 48), (255, 0, 0, 0)).save(tmp / "pup.png")
 # 저장소: 만들기·고유 id로 만든 트리거 단어와 LoRA 파일 이름·프로젝트로 복사
 lib.create("뽀삐", tmp / "pup.png", "주황 강아지")
 assert lib.names() == ["뽀삐"] and lib.meta("뽀삐")["desc"] == "주황 강아지"
-cid = lib.meta("뽀삐")["id"]
+mid = lib.meta("뽀삐")["id"]
+cid = lib.train_id("뽀삐")  # 학습 이름(Kaggle·LoRA): id 뒤에 2d (예전 학습과 섞이지 않게)
 lib.set_desc("뽀삐", "주황 강아지, 파란 목줄")  # 설명만 바뀌고 id(Kaggle·LoRA 이름)는 그대로
-assert lib.meta("뽀삐") == {"id": cid, "desc": "주황 강아지, 파란 목줄"}
+assert lib.meta("뽀삐") == {"id": mid, "desc": "주황 강아지, 파란 목줄"}
 lib.set_desc("뽀삐", "주황 강아지")
-assert lib.trigger("뽀삐") == f"kds{cid}" and lib.lora_file("뽀삐") == f"kidsyt_{cid}.safetensors"
+assert lib.trigger("뽀삐") == f"kds{mid}" and lib.lora_file("뽀삐") == f"kidsyt_{cid}.safetensors" and cid == mid + "2d"
+assert lib.sdir("뽀삐") == lib.char_dir("뽀삐") / "2d" and lib.train_dir("뽀삐") == lib.char_dir("뽀삐") / "2d/training"
 assert lib.clean_name(' 뽀/삐. ') == "뽀삐"
 proj = tmp / "proj"
 lib.copy_to_project("뽀삐", proj, 1)
@@ -62,7 +64,7 @@ def fake_score(f):
 
 p.comfy, p.comfy_free = fake_comfy, lambda: None
 
-# 3D 기준 그림: 고르기 전에는 학습 이미지를 만들지 않는다. 후보는 klein 4장
+# 2D 기준 그림: 고르기 전에는 학습 이미지를 만들지 않는다. 후보는 klein 4장 (2D 문장으로)
 try:
     lib.make_images("뽀삐", score=fake_score)
     raise AssertionError("기준 그림 없이 만들었다")
@@ -72,19 +74,20 @@ used = []
 p.comfy = lambda workflow, image, out, **v: (used.append((workflow, out.name, v["prompt"])), Image.new("RGB", (8, 8), "blue").save(out))
 with contextlib.redirect_stdout(io.StringIO()):
     lib.make_base("뽀삐")
-assert [(w, n) for w, n, _ in used] == [("keyframe.json", f"c_{i}.png") for i in range(4)] and p.STYLE in used[0][2]
+assert [(w, n) for w, n, _ in used] == [("keyframe.json", f"c_{i}.png") for i in range(4)] and used[0][2] == p.FLAT_PROMPT
 used.clear()
 with contextlib.redirect_stdout(io.StringIO()):
     lib.make_base("뽀삐")  # 다시 만들기: 예전 후보는 지운다
 assert len(used) == 4 and len(lib.base_candidates("뽀삐")) == 4
 p.comfy = fake_comfy
 lib.set_base("뽀삐", "c_2.png")
-assert Image.open(lib.base("뽀삐")).getpixel((0, 0)) == (0, 0, 255)
-# 기준 그림을 고른 캐릭터를 프로젝트에 넣으면 기준 그림이 캐릭터 그림, 원본은 2d/에
+assert Image.open(lib.base("뽀삐")).getpixel((0, 0)) == (0, 0, 255) and lib.base("뽀삐") == lib.char_dir("뽀삐") / "2d/base.png"
+# 저장소 캐릭터를 프로젝트에 넣으면 원본이 캐릭터 그림. 2D 기준 그림은 실행할 때 저장소에서 가져온다 (sync_flats)
 proj3 = tmp / "proj3"
 lib.copy_to_project("뽀삐", proj3, 1)
-assert p.char_3d(proj3, 1) and Image.open(proj3 / "characters/1.png").getpixel((0, 0)) == (0, 0, 255)
-assert Image.open(p.char_2d(proj3, 1)).size == (64, 48) and p.bases_ready(proj3)
+assert Image.open(proj3 / "characters/1.png").size == (64, 48) and not p.char_2d(proj3, 1).exists() and not p.bases_ready(proj3)
+p.sync_flats(proj3)
+assert Image.open(p.char_flat(proj3, 1)).getpixel((0, 0))[:3] == (0, 0, 255) and p.bases_ready(proj3)
 
 lib.make_images("뽀삐", score=fake_score)
 n = len(lib.spec()["items"])
@@ -92,8 +95,8 @@ assert n == 14 and len(calls) == 1 + 6 + (n - 2), calls
 assert calls[:3] == ["01_a0.png", "02_a0.png", "02_a1.png"]
 imgs = {i["no"]: i for i in lib.images("뽀삐")}
 assert imgs["01"]["state"] == "ok" and imgs["02"]["state"] == "low" and imgs["02"]["sim"] == 0.75
-# 00.png는 3D 기준 그림 (2D 원본은 넣지 않는다)
-assert lib.low_count("뽀삐") == 1 and Image.open(tmp / "library/뽀삐/training/00.png").getpixel((0, 0)) == (0, 0, 255)
+# 00.png는 2D 기준 그림 (원본은 넣지 않는다)
+assert lib.low_count("뽀삐") == 1 and Image.open(tmp / "library/뽀삐/2d/training/00.png").getpixel((0, 0)) == (0, 0, 255)
 lib.make_images("뽀삐", score=fake_score)  # 다 만든 뒤에는 다시 만들지 않는다
 assert len(calls) == 1 + 6 + (n - 2)
 
@@ -191,13 +194,9 @@ assert api.log[0] == ("new", ["00.png", *[f"{i:02d}.png" for i in range(1, 15)],
 assert api.log[1] == ("push", f"me/kidsyt-train-{cid}", [f"me/kidsyt-{cid}"], True, True, "NvidiaTeslaT4")
 info = lib.lora("뽀삐")
 assert info["state"] == "done" and info["file"] == lib.lora_file("뽀삐") and info["url"] == "https://kaggle.com/x"
-assert (p.COMFY_LORAS / lib.lora_file("뽀삐")).read_text() == "lora" and (tmp / "library/뽀삐/samples/s1.jpg").exists()
+assert (p.COMFY_LORAS / lib.lora_file("뽀삐")).read_text() == "lora" and (tmp / "library/뽀삐/2d/samples/s1.jpg").exists()
 assert p.char_lora(proj, 1) == (lib.lora_file("뽀삐"), lib.trigger("뽀삐"))  # 이제 프로젝트 키프레임에 걸린다
-assert info["style"] == p.STYLE_ID and not lib.lora_2d("뽀삐")
-# 예전 2D 학습 이미지로 학습한 LoRA(화풍 표시 없음)는 3D 영상에 걸지 않는다
-p._save(tmp / "library/뽀삐/lora.json", {k: v for k, v in info.items() if k != "style"})
-assert lib.lora_2d("뽀삐") and p.char_lora(proj, 1) is None
-p._save(tmp / "library/뽀삐/lora.json", info)
+assert info["style"] == "2d"
 
 # 다시 학습: 데이터셋은 새 버전으로 올린다
 api = FakeApi([Status.COMPLETE], dataset_exists=True)
@@ -205,7 +204,7 @@ lib.train("뽀삐", api=api, sleep=lambda s: None)
 assert api.log[0] == ("version",)
 
 # 진행 중인 학습이 있으면(화면을 다시 띄운 경우) 올리지 않고 상태 확인부터 이어 한다
-p._save(tmp / "library/뽀삐/lora.json", {"state": "running", "kernel": "me/k"})
+p._save(tmp / "library/뽀삐/2d/lora.json", {"state": "running", "kernel": "me/k"})
 api = FakeApi([Status.COMPLETE])
 lib.train("뽀삐", api=api, sleep=lambda s: None)
 assert api.log[0][0] == "output" and lib.lora("뽀삐")["state"] == "done"
@@ -239,7 +238,7 @@ assert info["state"] == "error" and "error" in info["message"] and "boom" in inf
 assert lib.log_tail("뽀삐") == "line1\nline2"
 
 # Kaggle 실행 기록: 끝에 붙는 nbconvert(노트북→HTML) 기록은 빼고, 실패한 곳(Traceback부터)을 보여준다
-log = sorted((tmp / "library/뽀삐/kaggle/output").glob("*.log"))[-1]
+log = sorted((tmp / "library/뽀삐/2d/kaggle/output").glob("*.log"))[-1]
 entries = [
     {"stream_name": "stdout", "time": 3.0, "data": "설치 중\n"},
     {"stream_name": "stderr", "time": 150.1, "data": "Traceback (most recent call last):\n"},
@@ -316,10 +315,10 @@ assert [e[2] for e in pushes] == [[f"me/kidsyt-{cid}"]] + [[f"me/kidsyt-{cid}", 
 assert api.uploads[1:] == [sorted([f"{cid}_000001750.safetensors", "dataset-metadata.json", "optimizer.pt"]),
                            sorted([f"{cid}_000002500.safetensors", "dataset-metadata.json", "optimizer.pt"])], api.uploads
 assert "00.png" in api.uploads[0]
-assert (tmp / "library/뽀삐/kaggle/resume_data/optimizer.pt").read_text() == "opt2500"
+assert (tmp / "library/뽀삐/2d/kaggle/resume_data/optimizer.pt").read_text() == "opt2500"
 info = lib.lora("뽀삐")
 assert info["state"] == "done" and info["run"] == 3 and info["resumed_from"] == 2500 and "partial" not in info, info
-assert (p.COMFY_LORAS / lib.lora_file("뽀삐")).read_text() == "final" and (tmp / "library/뽀삐/samples/z.jpg").exists()
+assert (p.COMFY_LORAS / lib.lora_file("뽀삐")).read_text() == "final" and (tmp / "library/뽀삐/2d/samples/z.jpg").exists()
 assert "1750/3000스텝에서 멈췄습니다" in printed.getvalue()
 
 # 실행 횟수를 다 썼는데도 끝나지 않으면: 마지막 실행이 남긴 중간본이라도 쓰고 화면에 알린다
@@ -353,7 +352,7 @@ except RuntimeError as e:
     assert "중간본이 남아 있지 않습니다" in str(e)
 
 # 화면의 이어서 학습 (예전 노트북으로 Kaggle이 끊은 학습): 실행 기록에서 마지막 저장 스텝을 찾아 그 중간본부터
-p._save(tmp / "library/뽀삐/lora.json", {"state": "error", "kernel": f"me/kidsyt-train-{cid}", "run": 1, "message": "x"})
+p._save(tmp / "library/뽀삐/2d/lora.json", {"state": "error", "kernel": f"me/kidsyt-train-{cid}", "run": 1, "message": "x"})
 api = FakeKaggle([finished])
 api.run, api.runs = 0, [killed, finished]  # 마지막 실행 = Kaggle이 끊은 실행
 with contextlib.redirect_stdout(io.StringIO()):
@@ -366,7 +365,7 @@ assert lib.JOB_TITLE["resume"]
 # 이어 맡긴 실행이 중간본을 남기기 전에 실패했으면 (한 주 GPU 한도가 끝난 뒤 등): 그 실행이 이어받으려던 중간본(올릴 때 남긴 사본)에서 다시
 # Kaggle에서 노트북을 지웠어도 같다 (같은 이름으로 새로 올린다)
 for last in ({"statuses": [E]}, {"statuses": [E], "gone": True}):  # 마지막 실행: 결과 파일도 저장 기록도 없다 / 노트북을 지웠다
-    p._save(tmp / "library/뽀삐/lora.json", {"state": "error", "kernel": f"me/kidsyt-train-{cid}", "run": 3, "resumed_from": 2500})
+    p._save(tmp / "library/뽀삐/2d/lora.json", {"state": "error", "kernel": f"me/kidsyt-train-{cid}", "run": 3, "resumed_from": 2500})
     api = FakeKaggle([finished])
     api.run, api.runs = 0, [last, finished]
     with contextlib.redirect_stdout(io.StringIO()):
@@ -374,7 +373,7 @@ for last in ({"statuses": [E]}, {"statuses": [E], "gone": True}):  # 마지막 �
     info = lib.lora("뽀삐")
     assert info["state"] == "done" and info["run"] == 4 and info["resumed_from"] == 2500, info
     assert api.uploads == [sorted([f"{cid}_000002500.safetensors", "dataset-metadata.json", "optimizer.pt"])], api.uploads
-    assert (tmp / "library/뽀삐/kaggle/resume_data/optimizer.pt").read_text() == "opt2500"
+    assert (tmp / "library/뽀삐/2d/kaggle/resume_data/optimizer.pt").read_text() == "opt2500"
 
 # RunPod 학습: Pod를 빌려 SSH로 학습 이미지·스크립트(끊긴 학습이면 중간본도)를 올려 돌리고 결과를 받는다. 끝나든 실패하든 중지하든 Pod를 지운다
 class FakeRunPod:
@@ -426,7 +425,7 @@ class FakeRunPod:
 
 lib.RUNPOD_SSH = tmp / "runpod/key"
 # 끊긴 학습(Kaggle 노트북을 지운 경우 포함): 로컬 사본의 마지막 중간본부터
-p._save(tmp / "library/뽀삐/lora.json", {"state": "error", "run": 1, "resumed_from": 2500, "message": "x"})
+p._save(tmp / "library/뽀삐/2d/lora.json", {"state": "error", "run": 1, "resumed_from": 2500, "message": "x"})
 rp = FakeRunPod(full=1)  # 첫 종류(RTX 4090)가 다 빌려졌으면 다음 종류로
 with contextlib.redirect_stdout(io.StringIO()) as printed:
     lib.train_runpod("뽀삐", rp=rp.api, sh=rp.sh, sleep=lambda s: None)
@@ -447,7 +446,7 @@ assert script[1].name == "cleanup.py" and "podTerminate" in script[1].read_text(
 compile(script[1].read_text(), "cleanup.py", "exec")
 info = lib.lora("뽀삐")
 assert info["state"] == "done" and info["run"] == 2 and info["resumed_from"] == 2500 and "pod" not in info and "partial" not in info, info
-assert (p.COMFY_LORAS / lib.lora_file("뽀삐")).read_text() == "rp-lora" and (tmp / "library/뽀삐/samples/s.jpg").exists()
+assert (p.COMFY_LORAS / lib.lora_file("뽀삐")).read_text() == "rp-lora" and (tmp / "library/뽀삐/2d/samples/s.jpg").exists()
 assert rp.calls.count(("DELETE", "/pods/pod1")) == 1 and "모델 받는 중" in printed.getvalue()
 
 # 다 끝난 캐릭터는 처음부터. Pod 안에서 학습이 실패하면 실행 기록 끝을 알리고 Pod를 지운다
@@ -475,7 +474,7 @@ assert rp.calls.count(("DELETE", "/pods/pod1")) == 1 and lib.lora("뽀삐")["sta
 assert lib.lora("뽀삐")["message"] == "중지됨"
 
 # 요금 상한 안에 끝나지 않으면 마지막 중간본을 쓰고 알린다
-p._save(tmp / "library/뽀삐/lora.json", {"state": "done"})
+p._save(tmp / "library/뽀삐/2d/lora.json", {"state": "done"})
 rp = FakeRunPod(done=False)
 with contextlib.redirect_stdout(io.StringIO()):
     lib.train_runpod("뽀삐", rp=rp.api, sh=rp.sh, sleep=lambda s: None)
@@ -496,46 +495,20 @@ lib.set_base("뽀삐", data=buf.getvalue())
 assert Image.open(lib.base("뽀삐")).getpixel((0, 0)) == (0, 128, 0) and not d.exists()
 assert all(i["state"] == "missing" for i in lib.images("뽀삐"))
 
-# 작업 기록: 마지막 시작 줄부터 (화풍을 붙인 새 시작 줄도)
-(tmp / "library/뽀삐/job.log").write_text("== 학습 이미지를 만듭니다\nold\n== 학습을 시작합니다\nnew\n")
-assert lib.job_log("뽀삐") == ["== 학습을 시작합니다", "new"]
-(tmp / "library/뽀삐/job.log").write_text("== 학습을 시작합니다 (3D)\nold\n== 기준 그림 후보를 만듭니다 (2D)\nnew\n")
-assert lib.job_log("뽀삐") == ["== 기준 그림 후보를 만듭니다 (2D)", "new"]
+# 작업 기록: 마지막 시작 줄부터
+(tmp / "library/뽀삐/job.log").write_text("== 학습 이미지를 만듭니다\nold\n== 2D 기준 그림 후보를 만듭니다\nnew\n")
+assert lib.job_log("뽀삐") == ["== 2D 기준 그림 후보를 만듭니다", "new"]
 
-# 2D 학습: 3D 학습 파일은 그대로 두고 library/<이름>/2d/에 따로. 학습 결과·Kaggle 이름은 id 뒤에 2d, 트리거 단어는 같다
-three = {f.relative_to(lib.char_dir("뽀삐")) for f in lib.char_dir("뽀삐").rglob("*")}
-assert lib.sdir("뽀삐", "2d") == lib.char_dir("뽀삐") / "2d" and lib.train_dir("뽀삐", "2d") == lib.char_dir("뽀삐") / "2d/training"
-assert lib.train_id("뽀삐", "2d") == cid + "2d" and lib.lora_file("뽀삐", "2d") == f"kidsyt_{cid}2d.safetensors"
-assert lib.base("뽀삐", "2d") is None and lib.lora("뽀삐", "2d") == {}
-try:
-    lib.make_images("뽀삐", score=fake_score, style="2d")
-    raise AssertionError("2D 기준 그림 없이 만들면 안 된다")
-except RuntimeError as e:
-    assert "2D 기준 그림" in str(e)
-calls.clear()
-made_prompts = []
-p.comfy = lambda workflow, image, out, **values: (made_prompts.append(values["prompt"]), fake_comfy(workflow, image, out))
-lib.make_base("뽀삐", "2d")  # 2D 후보는 2D 문장으로
-assert len(lib.base_candidates("뽀삐", "2d")) == p.BASE_CANDS and all(x == p.FLAT_PROMPT for x in made_prompts)
-lib.set_base("뽀삐", style="2d", original=True)  # 원본 그대로 (이미 2D 그림일 때)
-assert lib.base("뽀삐", "2d") == lib.char_dir("뽀삐") / "2d/base.png"
-made_prompts.clear()
-lib.make_images("뽀삐", score=fake_score, style="2d")
-assert lib.COMMON_2D in made_prompts[0] and "3D" not in made_prompts[0] and lib.COMMON_3D in lib.spec()["common"]
-assert all(i["state"] in ("ok", "low") for i in lib.images("뽀삐", "2d"))
-assert all(i["state"] == "missing" for i in lib.images("뽀삐"))  # 3D 학습 이미지는 따로 (위에서 지운 그대로)
-assert {f.relative_to(lib.char_dir("뽀삐")) for f in lib.char_dir("뽀삐").rglob("*") if "2d" not in f.parts} <= three | {Path("job.log")}
-p.comfy = fake_comfy
-src2 = "".join("".join(c["source"]) for c in lib.notebook("뽀삐", "2d")["cells"])
-assert f'NAME = "{cid}2d"' in src2 and f'TRIGGER = "kds{cid}"' in src2 and 'DOP_CLASS = "2D cartoon character"' in src2
-assert "3D" not in src2.split("SAMPLES = [")[1].split("]")[0]
-assert "3D animated movie style" in "".join("".join(c["source"]) for c in lib.notebook("뽀삐")["cells"])  # 3D는 그대로
-# 작업은 화풍을 넘겨 띄운다
+# 학습 노트북·학습 이미지 문장은 2D (3D 화풍은 지웠다)
+src2 = "".join("".join(c["source"]) for c in lib.notebook("뽀삐")["cells"])
+assert f'NAME = "{cid}"' in src2 and f'TRIGGER = "kds{mid}"' in src2 and 'DOP_CLASS = "2D cartoon character"' in src2 and "3D" not in src2
+assert "2D cartoon look" in lib.spec()["common"] and "3D" not in lib.PROMPTS.read_text()
+# 작업은 별도 프로세스로 띄운다
 started, real_popen = [], lib.subprocess.Popen
 lib.subprocess.Popen = lambda cmd, **kw: started.append(cmd)
-lib.start("뽀삐", "images", "2d")
+lib.start("뽀삐", "images")
 lib.subprocess.Popen = real_popen
-assert started[0][-3:] == ["images", "뽀삐", "2d"] and lib.job_log("뽀삐")[0] == "== 학습 이미지를 만듭니다 (2D)"
+assert started[0][-2:] == ["images", "뽀삐"] and lib.job_log("뽀삐")[0] == "== 학습 이미지를 만듭니다"
 
 # 키프레임 LoRA: 모델을 불러오는 노드 뒤에 LoRA를 차례로 붙이고, 모델을 쓰던 노드는 마지막 LoRA를 쓴다
 wf = p._add_loras(json.loads((p.WORKFLOWS / "keyframe.json").read_text()), [("a.safetensors", 0.6), ("b.safetensors", 0.8)])
@@ -554,11 +527,11 @@ img = tmp / "del.png"
 Image.new("RGB", (64, 64), "red").save(img)
 lib.create("지울캐릭터", img, "빨간 공")
 lib.create("남길캐릭터", img, "파란 공")
-p._save(lib.char_dir("지울캐릭터") / "lora.json", {"state": "done", "file": lib.lora_file("지울캐릭터"), "trigger": "x", "style": "3d"})
+p._save(lib.char_dir("지울캐릭터") / "lora.json", {"state": "done", "file": "kidsyt_old.safetensors", "trigger": "x", "style": "3d"})
 p.COMFY_LORAS.mkdir(parents=True, exist_ok=True)
 (p.COMFY_LORAS / lib.lora_file("지울캐릭터")).write_text("lora")
-(p.COMFY_LORAS / lib.lora_file("지울캐릭터", "2d")).write_text("lora 2d")  # 2D LoRA도 함께 지운다
-deleted_2d = lib.lora_file("지울캐릭터", "2d")
+(p.COMFY_LORAS / "kidsyt_old.safetensors").write_text("lora 3d")  # 예전 학습 LoRA도 함께 지운다
+deleted_2d = "kidsyt_old.safetensors"
 (p.COMFY_LORAS / lib.lora_file("남길캐릭터")).write_text("lora")
 for proj_name, k in (("가", 2), ("나", 1)):
     cd = p.PROJECTS / proj_name / "characters"
@@ -605,7 +578,7 @@ class Where:
         shown.append(("caption", text))
 
 
-characters_page.show(Where(), w / "00.png", caption="00 3D 기준 그림")
+characters_page.show(Where(), w / "00.png", caption="00 2D 기준 그림")
 characters_page.show(Where(), w / "02.png", caption="02 옆")
 assert shown[0] == ("image", "00.png") and shown[1][0] == "caption" and shown[1][1].startswith("02 옆: 읽는 중")
 print("ok")

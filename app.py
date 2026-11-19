@@ -1,4 +1,4 @@
-"""음원·가사·캐릭터 이미지로 어린이 노래 3D 애니메이션을 만드는 화면.
+"""음원·가사·캐릭터 이미지로 어린이 노래·동화 2D 애니메이션을 만드는 화면.
 
 실행: streamlit run app.py
 작업은 pipeline.start()로 별도 프로세스에서 돌아서, 브라우저를 닫아도 계속된다.
@@ -76,7 +76,7 @@ def m_has_plan(proj):
 
 
 def trained():
-    return [n for n in lib.names() if any(p.lib_lora(n, style).get("state") == "done" for style in p.STYLES)]
+    return [n for n in lib.names() if p.lib_lora(n).get("state") == "done"]
 
 
 def char_slot(key, slot=None, old_desc=""):
@@ -132,15 +132,11 @@ def slots_error(slots):
     return None
 
 
-STYLE_HELP = ("3D: 3D 애니메이션 영화풍 (털·재질이 살아 있다). 2D: 윤곽선 있는 만화풍 (작은 영상 모델이 다시 그려도 캐릭터가 덜 "
-              "무너진다). 둘 다 24fps. 캐릭터 화면에서 그 화풍으로 학습한 캐릭터는 LoRA가 걸리고, "
-              "아니면 기준 그림만으로 그린다. 이미 만든 프로젝트도 수정에서 바꿀 수 있다 (키프레임부터 다시, 내레이션·기획은 그대로)")
-
-
 def save_slots(proj, slots):
     """프로젝트 캐릭터 폴더를 1번부터 다시 쓴다. 저장소 캐릭터는 이름으로 연결한다 (키프레임에 그 캐릭터의 LoRA가 걸린다).
     사진으로 추가한 캐릭터는 이름 파일 없이 사진·설명만 둔다 (학습 없이 참조 사진으로 그린다).
-    3D 기준 그림이 있으면(저장소에서 골랐거나 이 프로젝트에서 골랐으면) 그 그림을 캐릭터 그림으로, 원본은 2d/에 둔다."""
+    캐릭터 그림은 원본 (2D 기준 그림은 실행하면 저장소에서 가져오거나 후보를 만들어 고른다). 예전에 3D 기준 그림을 고른 칸은
+    2d/의 원본도 함께 옮긴다."""
     def load(path):  # 기존 사진은 폴더를 지우기 전에 메모리로 읽어 둔다. 휴대폰 사진은 회전 정보대로 세운다
         return ImageOps.exif_transpose(Image.open(path)).copy()
 
@@ -157,9 +153,8 @@ def save_slots(proj, slots):
             imgs.append(load(c["img"]))
             origs.append(None)
         else:
-            b = lib.base(c["lib"])
-            imgs.append(load(b or lib.char_dir(c["lib"]) / "image.png"))
-            origs.append(load(lib.char_dir(c["lib"]) / "image.png") if b else None)
+            imgs.append(load(lib.char_dir(c["lib"]) / "image.png"))
+            origs.append(None)
     shutil.rmtree(proj / "characters", ignore_errors=True)
     (proj / "characters").mkdir(parents=True)
     for k, (im, orig, c, walk) in enumerate(zip(imgs, origs, slots, walks), 1):
@@ -237,8 +232,6 @@ with st.sidebar:
         kind = st.radio("종류", ["동요", "동화"], horizontal=True, key=f"kind_{fv}",
                         help="동화: 줄거리와 내레이션 대본으로 만든다. 음원 없이 ElevenLabs 목소리가 대본을 읽는다")
         tale = kind == "동화"
-        new_style = st.radio("화풍", list(p.STYLES), format_func=p.STYLE_NAMES.get, horizontal=True, key=f"style_new_{fv}",
-                             help=STYLE_HELP)
         name = st.text_input("이름", key=f"name_{fv}")
         scenario = st.text_area("줄거리" if tale else "시나리오", placeholder="어떤 내용의 영상인지: 줄거리, 분위기, 배경 등",
                                 key=f"scenario_{fv}")
@@ -282,7 +275,6 @@ with st.sidebar:
                     p.set_setting(proj, "mode", "tale")
                     if voice:
                         p.set_setting(proj, "voice", voice)
-                p.set_setting(proj, "style", new_style)
                 save_slots(proj, chars)
                 st.session_state.update(select_next=name, form_v=fv + 1, n_chars=1)
                 st.rerun()
@@ -299,8 +291,6 @@ with st.sidebar:
             st.text_input("이름", project, disabled=True, key=f"v_name_{project}_{ev}")
             st.text_area("줄거리" if tale else "시나리오", (proj / "scenario.txt").read_text(), disabled=True,
                          key=f"v_scenario_{project}_{ev}")
-            st.radio("화풍", [p.STYLE_NAMES[p.style_of(proj)]], disabled=True, horizontal=True, key=f"v_style_{project}_{ev}",
-                     help="바꾸려면 아래 수정")
             st.caption(narration_caption(proj) if tale else "음원")
             if any(proj.glob("song.*")):
                 st.audio(str(p.song(proj)))
@@ -313,8 +303,8 @@ with st.sidebar:
                     cname = p.char_name(proj, k)
                     if cname and cname in lib.names():
                         st.markdown(f"**캐릭터 {k}: {characters_page.label(cname)}**")
-                        if low := lib.low_count(cname, p.style_of(proj)):
-                            st.markdown(f":red[● 기준 미달 {p.STYLE_NAMES[p.style_of(proj)]} 학습 이미지 {low}장] (캐릭터 화면에서 확인)")
+                        if low := lib.low_count(cname):
+                            st.markdown(f":red[● 기준 미달 학습 이미지 {low}장] (캐릭터 화면에서 확인)")
                     else:
                         st.markdown(f"**캐릭터 {k}** (이 프로젝트 사진, 학습 없음)")
                     st.image(str(img))
@@ -350,10 +340,8 @@ with st.sidebar:
                             if not new or new in lib.names():
                                 st.error("비었거나 이미 있는 이름입니다.")
                             else:
-                                three, main = p.char_3d(proj, k), p.char_main(proj, k)  # 3D 기준 그림을 골랐으면 원본과 함께
-                                lib.create(new, p.char_2d(proj, k) if three else main, desc, base=main if three else None)
-                                if p.char_flat(proj, k).exists():  # 2D 기준 그림도 골랐으면 저장소의 2D 기준 그림으로
-                                    lib.set_base(new, data=p.char_flat(proj, k).read_bytes(), style="2d")
+                                flat = p.char_flat(proj, k)  # 2D 기준 그림을 골랐으면 저장소의 2D 기준 그림으로
+                                lib.create(new, p.char_original(proj, k), desc, base=flat if flat.exists() else None)
                                 (proj / "characters" / f"{k}.name").write_text(new)
                                 st.rerun()
             if st.button("수정", width="stretch", disabled=p.running(proj), help="실행 중에는 수정할 수 없습니다"):
@@ -378,8 +366,6 @@ with st.sidebar:
             tale = p.tale(proj)
             scenario = st.text_area("줄거리" if tale else "시나리오", (proj / "scenario.txt").read_text(),
                                     key=f"e_scenario_{project}_{ev}")
-            style = st.radio("화풍", list(p.STYLES), index=list(p.STYLES).index(p.style_of(proj)), format_func=p.STYLE_NAMES.get,
-                             horizontal=True, key=f"e_style_{project}_{ev}", help=STYLE_HELP)
             cur_voice, voice = p.tale_voice(proj), None
             if tale:
                 voice = voice_picker(f"e_voice_{project}_{ev}", cur_voice)
@@ -418,8 +404,6 @@ with st.sidebar:
                     or [(c["old"], c["desc"], c["lib"]) for c in edited]
                     != [(str(p.char_main(proj, k)), desc, p.char_name(proj, k)) for k, (_, desc) in enumerate(chars, 1)]):
                 changed.add("plan")
-            if style != p.style_of(proj):
-                changed.add("style")
             if changed:
                 m = p._load(proj / "manifest.json")
                 if "song" in changed:
@@ -428,8 +412,6 @@ with st.sidebar:
                 elif "lyrics" in changed:
                     redo = ("대본이 바뀌어 **내레이션·씬 분할부터** 다시 합니다 (같은 문장은 다시 읽지 않습니다)." if tale
                             else "가사가 바뀌어 **가사 정렬·씬 분할부터** 다시 합니다 (보컬 분리는 그대로).")
-                elif changed == {"style"}:
-                    redo = f"화풍이 {p.STYLE_NAMES[style]}로 바뀌어 **키프레임부터** 다시 합니다 (내레이션·기획은 그대로)."
                 elif "voice" in changed and "plan" not in changed:
                     redo = ("목소리가 바뀌어 **내레이션만** 다시 읽고 씬 시간을 맞춥니다. 기획·키프레임·영상은 그대로 두고, "
                             f"길어져 영상이 모자란 씬({p.RETIME_SLACK}초 넘게)만 다시 만듭니다.")
@@ -438,7 +420,7 @@ with st.sidebar:
                             if tale else "시나리오·캐릭터가 바뀌어 **기획부터** 다시 합니다 (분리·정렬·씬 분할은 그대로).")
                 if m and changed != {"voice"}:
                     n = len(m["scenes"])
-                    redo += f" 키프레임과 씬 {n}개 영상을 모두 새로 만들어 약 {n * p.SEEDS * p.clip_sec(proj) / 3600:.1f}시간 걸립니다."
+                    redo += f" 키프레임과 씬 {n}개 영상을 모두 새로 만들어 약 {n * p.SEEDS * p.CLIP_SEC / 3600:.1f}시간 걸립니다."
                 if (proj / "final.mp4").exists():
                     redo += " 지금 완성 영상은 `final_이전_날짜.mp4`로 남겨 둡니다."
                 st.warning(redo + " 저장한 뒤 실행 버튼을 누르면 그 단계부터 이어서 합니다.")
@@ -460,7 +442,6 @@ with st.sidebar:
                         (proj / f"song{Path(song.name).suffix.lower()}").write_bytes(song.getvalue())
                     if "voice" in changed:
                         p.set_setting(proj, "voice", voice)
-                    p.set_style(proj, style)
                     save_slots(proj, edited)
                     st.session_state.update(editing=None, edit_v=ev + 1)
                     st.rerun()
@@ -541,61 +522,36 @@ m = p._load(proj / "manifest.json")
 scenes = m["scenes"] if m else []
 fallbacks = [s["id"] + 1 for s in scenes if (p._load(p.scene_dir(proj, s["id"]) / "qa.json") or {}).get("fallback")]
 
-# 화풍(3D·2D)과 캐릭터 기준 그림: 캐릭터마다 프로젝트 화풍의 기준 그림 하나를 골라야 기획·키프레임으로 넘어간다 (pipeline.run)
+# 캐릭터 2D 기준 그림: 캐릭터마다 하나를 골라야 기획·키프레임으로 넘어간다 (pipeline.run)
 proj_chars = p.characters(proj)
-style = p.style_of(proj)
-flat = style == "2d"
-need = [k for k in range(1, len(proj_chars) + 1) if not (p.char_flat(proj, k).exists() if flat else p.char_3d(proj, k))]
+need = [k for k in range(1, len(proj_chars) + 1) if not p.char_flat(proj, k).exists()]
 if proj_chars:
-    kind = p.STYLE_NAMES[style]
-    with st.expander(f"화풍 {kind} · 캐릭터 {kind} 기준 그림" + (f" (고를 캐릭터 {len(need)}명)" if need else ""), expanded=bool(need)):
+    with st.expander("캐릭터 2D 기준 그림" + (f" (고를 캐릭터 {len(need)}명)" if need else ""), expanded=bool(need)):
         dis = running or editing
-        st.caption(("2D 만화 화풍(윤곽선·단색 면)입니다. 캐릭터마다 2D 기준 그림 하나를 고르면 모든 컷이 그 그림을 참조합니다. "
-                    "원본이 2D 그림이면 원본 그대로, 3D 그림이면 2D로 옮긴 후보 중에서 고릅니다. 저장소에서 2D 기준 그림을 고른 캐릭터는 "
-                    "그 그림을 그대로 씁니다.") if flat else
-                   ("3D 애니메이션 영화풍입니다. 캐릭터마다 3D 기준 그림 하나를 고르면 모든 컷이 그 그림을 참조합니다 "
-                    "(컷마다 따로 3D로 옮기면 털·재질이 컷마다 달라진다). 저장소에서 기준 그림을 고른 캐릭터는 그 그림을 그대로 씁니다.")
-                   + " 고르거나 바꾸면 키프레임부터 다시 만듭니다.")
+        st.caption("2D 만화 화풍(윤곽선·단색 면)입니다. 캐릭터마다 2D 기준 그림 하나를 고르면 모든 컷이 그 그림을 참조합니다. "
+                   "원본이 2D 그림이면 원본 그대로, 사진·3D 그림이면 2D로 옮긴 후보 중에서 고릅니다. 저장소에서 2D 기준 그림을 고른 "
+                   "캐릭터는 그 그림을 그대로 씁니다. 고르거나 바꾸면 키프레임부터 다시 만듭니다.")
         for k, (img, desc) in enumerate(proj_chars, 1):
             with st.container(border=True):
                 st.markdown(f"**캐릭터 {k}** · {desc}")
                 orig = p.char_original(proj, k)
-                if flat:
-                    if p.char_flat(proj, k).exists():
-                        a, b, _ = st.columns([1, 1, 2])
-                        a.image(str(orig), caption="원본")
-                        b.image(str(img), caption="2D 기준 그림")
-                        st.button("다시 고르기", key=f"unflat_{project}_{k}", on_click=p.unpick_flat, args=(proj, k), disabled=dis)
-                        continue
-                    cands = p.flat_candidates(proj, k)
-                    if cands:
-                        characters_page.base_grid(f"flat_{project}_{k}", cands, partial(p.pick_flat, proj, k), dis, original=orig)
-                        st.button("후보 다시 만들기", key=f"reflat_{project}_{k}", on_click=p.redo_flats, args=(proj, k),
-                                  disabled=dis, help="후보를 지웁니다. 다음 실행에서 새로 만듭니다")
-                    else:
-                        st.image(str(orig), width=200, caption="원본")
-                        st.caption(f"**전체 실행**을 누르면 2D 후보 {p.BASE_CANDS}장을 만들고 멈춥니다. 여기서 고른 뒤 다시 실행하세요.")
-                    st.button("원본 그대로 쓰기 (이미 2D 그림일 때)", key=f"keepflat_{project}_{k}", on_click=p.pick_flat,
-                              args=(proj, k), disabled=dis)
-                    characters_page.base_upload(f"upflat_{project}_{k}", partial(p.pick_flat, proj, k, None), dis, "2D")
-                    continue
-                if p.char_3d(proj, k):
+                if p.char_flat(proj, k).exists():
                     a, b, _ = st.columns([1, 1, 2])
-                    a.image(str(p.char_2d(proj, k)), caption="원본")
-                    b.image(str(img), caption="3D 기준 그림")
-                    st.button("다시 고르기", key=f"unbase_{project}_{k}", on_click=p.unpick_base, args=(proj, k), disabled=dis)
+                    a.image(str(orig), caption="원본")
+                    b.image(str(img), caption="2D 기준 그림")
+                    st.button("다시 고르기", key=f"unflat_{project}_{k}", on_click=p.unpick_flat, args=(proj, k), disabled=dis)
                     continue
-                cands = p.base_candidates(proj, k)
+                cands = p.flat_candidates(proj, k)
                 if cands:
-                    characters_page.base_grid(f"base_{project}_{k}", cands, partial(p.pick_base, proj, k), dis, original=img)
-                    st.button("후보 다시 만들기", key=f"rebase_{project}_{k}", on_click=p.redo_bases, args=(proj, k),
+                    characters_page.base_grid(f"flat_{project}_{k}", cands, partial(p.pick_flat, proj, k), dis, original=orig)
+                    st.button("후보 다시 만들기", key=f"reflat_{project}_{k}", on_click=p.redo_flats, args=(proj, k),
                               disabled=dis, help="후보를 지웁니다. 다음 실행에서 새로 만듭니다")
                 else:
-                    st.image(str(img), width=200, caption="원본")
-                    st.caption(f"**전체 실행**을 누르면 3D 후보 {p.BASE_CANDS}장을 만들고 멈춥니다. 여기서 고른 뒤 다시 실행하세요.")
-                st.button("원본 그대로 쓰기 (이미 3D 그림일 때)", key=f"keepbase_{project}_{k}", on_click=p.pick_base,
+                    st.image(str(orig), width=200, caption="원본")
+                    st.caption(f"**전체 실행**을 누르면 2D 후보 {p.BASE_CANDS}장을 만들고 멈춥니다. 여기서 고른 뒤 다시 실행하세요.")
+                st.button("원본 그대로 쓰기 (이미 2D 그림일 때)", key=f"keepflat_{project}_{k}", on_click=p.pick_flat,
                           args=(proj, k), disabled=dis)
-                characters_page.base_upload(f"upbase_{project}_{k}", partial(p.pick_base, proj, k, None), dis)
+                characters_page.base_upload(f"upflat_{project}_{k}", partial(p.pick_flat, proj, k, None), dis, "2D")
 
 has_brand = [n for k, n in (("title", "타이틀"), ("logo", "로고")) if p.brand(proj, k)]
 SFX_LEVELS = {"off": "끄기", "small": "작게", "normal": "보통", "big": "크게"}
