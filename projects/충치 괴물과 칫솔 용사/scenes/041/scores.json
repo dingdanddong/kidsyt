@@ -1,0 +1,27 @@
+{
+ "c0_0.mp4": {
+  "dino": 0.604,
+  "flicker": 2.0,
+  "chars": {
+   "the fluffball": 0.809,
+   "the toothbrush hero": 0.717
+  },
+  "problems": [
+   "the fluffball·the toothbrush hero: 겹치거나 합쳐짐 (IoU 0.52)"
+  ],
+  "motion": 4.49
+ },
+ "c1_0.mp4": {
+  "dino": 0.553,
+  "flicker": 1.28,
+  "chars": {
+   "the fluffball": 0.663,
+   "the toothbrush hero": 0.701
+  },
+  "problems": [
+   "the toothbrush hero: 크기가 갑자기 바뀜 (이웃 프레임 사이 61%)",
+   "the fluffball·the toothbrush hero: 겹치거나 합쳐짐 (IoU 0.53)"
+  ],
+  "motion": 2.94
+ }
+}

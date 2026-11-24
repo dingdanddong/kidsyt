@@ -1,0 +1,1522 @@
+{
+ "scenes": [
+  {
+   "id": 0,
+   "start": 0.0,
+   "end": 3.358,
+   "lyrics": "달콤하고 바삭바삭한 과자를 세상에서 제일 좋아하는 귀여운 퐁퐁이!",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball holds up a rainbow star in front of its chest",
+   "emotions": [
+    "happy"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "the fluffball is eating a candy with a happy face. the fluffball is not eating the rainbow-colored star that is attached to the scarf",
+   "motion_prompt": "the fluffball is eating a candy with a happy face. the fluffball does not eat the rainbow-colored star attached to the scarf.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "keyframe_prompt_ko": "the fluffball 가 행복한 얼굴로 과자를 먹습니다\n목도리에 달린 무지개색 별을 먹지 않습니다",
+   "motion_prompt_ko": "the fluffball 가 행복한 얼굴로 과자를 먹습니다\n목도리에 달린 무지개색 별을 먹지 않습니다",
+   "bg": 1
+  },
+  {
+   "id": 1,
+   "start": 3.358,
+   "end": 6.323,
+   "lyrics": "달콤하고 바삭바삭한 과자를 세상에서 제일 좋아하는 귀여운 퐁퐁이!",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball smiles with big eyes and wiggles its ears",
+   "emotions": [
+    "happy"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "The fluffball stands in the center of the colorful kitchen, holding the rainbow star close to its chest, with ears gently flapping and a relaxed body posture. the fluffball is happily eating candy. the fluffball does not eat the rainbow star hanging on the scarf.",
+   "motion_prompt": "The fluffball stands in the center of the colorful kitchen, holding the rainbow star close to its chest, with ears gently flapping and a relaxed body posture. the fluffball is smiling happily while eating candy. the fluffball does not eat the rainbow star hanging on the scarf.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "keyframe_prompt_ko": "The fluffball stands in the center of the colorful kitchen, holding the rainbow star close to its chest, with ears gently flapping and a relaxed body posture.\nthe fluffball 가 행복한 얼굴로 과자를 먹습니다\n목도리에 달린 무지개색 별을 먹지 않습니다",
+   "motion_prompt_ko": "The fluffball stands in the center of the colorful kitchen, holding the rainbow star close to its chest, with ears gently flapping and a relaxed body posture.\nthe fluffball 가 행복한 얼굴로 과자를 먹습니다\n목도리에 달린 무지개색 별을 먹지 않습니다",
+   "bg": 1
+  },
+  {
+   "id": 2,
+   "start": 6.323,
+   "end": 9.463,
+   "lyrics": "오독오독, 냠냠. 퐁퐁이는 하루 종일 과자만 먹어요.",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "(메모) “퐁퐁이”의 왼쪽에 과자와 아이스크림들이 쌓여있고, “퐁퐁이”는 과자를 먹습니다.\n목도리에 달려있는 무지개색 별을 먹지 않습니다",
+   "camera": "close-up, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "The fluffball in the middle of the picture.",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 1,
+   "memo": {
+    "id": "19f8e66e",
+    "mode": "edit",
+    "text": "“퐁퐁이”의 왼쪽에 과자와 아이스크림들이 쌓여있고, “퐁퐁이”는 과자를 먹습니다.\n목도리에 달려있는 무지개색 별을 먹지 않습니다",
+    "base": "edits/memo_19f8e66e_base.png",
+    "keep_bg": true,
+    "description": "the fluffball bounces up and down and holds up a candy",
+    "keyframe": "A fluffy, round character bounces up and down on the floor in the center of a colorful kitchen. The character holds up a candy with one paw, eyes wide with excitement, facing the camera. The background shows a candy jar on the table, a soft golden light from the window, and pastel-colored walls with bright candy accents. the fluffball holds candy in both paws and smiles widely",
+    "planned": true
+   },
+   "memo_id": "19f8e66e",
+   "keyframe_prompt": "the fluffball is in the center of the screen. The fluffball is seen eating a candy with one paw, looking happy and focused on the treat.",
+   "motion_prompt": "the fluffball is in the center of the screen. the fluffball is seen eating a candy with one paw, looking happy and focused on the treat.",
+   "keyframe_prompt_ko": "the fluffball는 화면 중앙에 위치합니다\nThe fluffball is seen eating a candy with one paw, looking happy and focused on the treat.",
+   "motion_prompt_ko": "the fluffball는 화면 중앙에 위치합니다\nThe fluffball is seen eating a candy with one paw, looking happy and focused on the treat."
+  },
+  {
+   "id": 3,
+   "start": 9.463,
+   "end": 12.21,
+   "lyrics": "오독오독, 냠냠. 퐁퐁이는 하루 종일 과자만 먹어요.",
+   "part": [
+    2,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "(메모) 씬3와 이어지도록 합니다.\n입모양과 “퐁퐁이”의 형태가 깨지지 않도록 합니다.\n\n“퐁퐁이”의 오른쪽에 과자와 아이스크림이 쌓여있고 “퐁퐁이”는 과자들을 먹습니다.\n\n“퐁퐁이”의 목도리에 있는 무지개색 별을 먹지 않습니다",
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "The fluffball in the middle of the picture.",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 1,
+   "memo": {
+    "id": "0eb9bb2f",
+    "mode": "edit",
+    "text": "씬3와 이어지도록 합니다.\n입모양과 “퐁퐁이”의 형태가 깨지지 않도록 합니다.\n\n“퐁퐁이”의 오른쪽에 과자와 아이스크림이 쌓여있고 “퐁퐁이”는 과자들을 먹습니다.\n\n“퐁퐁이”의 목도리에 있는 무지개색 별을 먹지 않습니다",
+    "base": "edits/memo_0eb9bb2f_base.png",
+    "keep_bg": true,
+    "description": "the fluffball waves its paws in the air and makes eating motions",
+    "keyframe": "The fluffball stands on the floor with one paw raised high, holding a candy in front of its face, ears flapping gently, eyes wide with excitement.",
+    "planned": true
+   },
+   "memo_id": "0eb9bb2f",
+   "keyframe_prompt": "The fluffball stands on the floor with one paw raised high, holding a candy in front of its face, ears flapping gently, eyes wide with excitement. To the right of the fluffball, a tall pile of candies and ice cream is stacked on the floor, next to the countertop. The fluffball’s scarf has a rainbow-colored star, but it is not eaten.",
+   "motion_prompt": "The fluffball bounces up and down gently while holding the candy in front of its face, with ears flapping and eyes wide with excitement."
+  },
+  {
+   "id": 4,
+   "start": 12.21,
+   "end": 16.693,
+   "lyrics": "하지만 퐁퐁이가 세상에서 제일 싫어하는 게 딱 하나 있었어요.",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball frowns and crosses its paws over its chest",
+   "emotions": [
+    "worried"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "The fluffball stands in the center of the colorful kitchen, facing forward with a frown on its face. Its paws are crossed over its chest, and it stands still, looking slightly worried.",
+   "motion_prompt": "The fluffball stands in the center of the colorful kitchen, facing forward with a frown on its face. Its paws are crossed over its chest, and it stands still, looking slightly worried.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 1
+  },
+  {
+   "id": 5,
+   "start": 16.693,
+   "end": 22.041,
+   "lyrics": "하지만 퐁퐁이가 세상에서 제일 싫어하는 게 딱 하나 있었어요.",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball looks around with a worried expression",
+   "emotions": [
+    "worried"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "The fluffball stands still in the centet of the colorful kitchen, paws crossed over its chest, frowning slightly, with a worried look on its face.",
+   "motion_prompt": "The fluffball stands still in the centet of the colorful kitchen, paws crossed over its chest, frowning slightly, with a worried look on its face.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 1
+  },
+  {
+   "id": 6,
+   "start": 22.041,
+   "end": 25.202,
+   "lyrics": "그건 바로 치카치카 양치질 시간!",
+   "part": [
+    1,
+    1
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    3
+   ],
+   "description": "the fluffball holds up a toothbrush and frowns",
+   "camera": "close-up, eye level",
+   "background": "A cheerful, light blue background filled with scattered, translucent white tooth icons and bubble-like shapes, creating a playful and clean dental-themed pattern. The scene is evenly lit with soft, bright illumination, emphasizing the gentle pastel tones and whimsical design.",
+   "keyframe_prompt": "the toothbrush hero appears in the center of the screen, gently shaking toothpaste and a toothbrush in both hands while waving hello",
+   "motion_prompt": "the toothbrush hero appears in the center of the screen and lightly shakes the toothpaste and toothbrush in both hands while greeting",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "keyframe_prompt_ko": "“the toothbrush hero”가 화면 가운데에 나오고 양손의 치약과 칫솔을 가볍게 흔들며 인사합니다\n",
+   "motion_prompt_ko": "“the toothbrush hero”가 화면 가운데에 나오고 양손의 치약과 칫솔을 가볍게 흔들며 인사합니다\n",
+   "bg": 2
+  },
+  {
+   "id": 7,
+   "start": 25.202,
+   "end": 29.55,
+   "lyrics": "엄마가 양치를 하자고 칫솔을 들고 오면,",
+   "part": [
+    1,
+    1
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1,
+    2
+   ],
+   "description": "the moonrabbit holds up a toothbrush and the fluffball runs away",
+   "camera": "wide shot, eye level",
+   "positions": [
+    "left",
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "From left to right: the fluffball on the left side, the moonrabbit in the middle.",
+   "keyframe_prompt": "The fluffball stands on the left side of the kitchen with a grumpy scowl, its two front paws holding the rainbow star on its chest. The moonrabbit walks slowly toward the fluffball from the right side, holding a small toothbrush in its right paw and smiling warmly, its other paw holding the crescent moon on its chest.",
+   "motion_prompt": "The fluffball stands on the left side of the screen. The fluffball frowns and stands in a stiff posture. The moonrabbit walks slowly toward the fluffball from the right side, holding a toothbrush in the right hand and smiling.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 1,
+   "keyframe_prompt_ko": "“the fluffball”는 화면 왼쪽에 서서 두 앞발로 가슴의 무지개 별을 잡은 채 싫은 듯 인상을 찌푸립니다. 꼬리는 없고, 화면 왼쪽 귀는 주황·오른쪽 귀는 보라입니다.\n“the moonrabbit”는 오른쪽에서 오른앞발에 작은 칫솔을 들고 따뜻하게 웃으며 “the fluffball” 쪽으로 천천히 걸어옵니다.",
+   "motion_prompt_ko": "The fluffball stands on the left side of the screen.\n\n“the fluffball”는 싫은듯 인상을 찌뿌립니다.\n“the fluffball”는 서있는 자세로 있습니다.\n\n“the moonrabbit”는 오른쪽에서 오른손에 칫솔을 들고 웃는 얼굴로 천천히 “the fluffball”를 향해 걸어갑니다.",
+   "keyframe_cast": [
+    "The fluffball stands with a grumpy scowl, its two front paws holding the rainbow star on its chest, looking toward the right side. The fluffball has no tail. Its ear on the left side of the picture is peach-orange and its ear on the right side of the picture is lavender-purple.",
+    "The moonrabbit walks slowly toward the left side, holding a small toothbrush in its right paw and smiling warmly."
+   ],
+   "spots": [
+    0.25,
+    0.52
+   ]
+  },
+  {
+   "id": 8,
+   "start": 29.55,
+   "end": 32.766,
+   "lyrics": "퐁퐁이는 싫다며 요리조리 쏙쏙 숨어버리고 쌩~ 도망가기 바빴답니다.",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1,
+    2
+   ],
+   "description": "the fluffball hides behind a cushion and looks around",
+   "camera": "medium shot, eye level",
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "keyframe_prompt": "The fluffball is on the left side and the moonrabbit stands to its right. The fluffball frowns with a grumpy look and turns toward the left, starting to run away. The moonrabbit stands still with a surprised look, holding a small toothbrush up in its right paw.",
+   "motion_prompt": "The fluffball stands on the left side of the screen. The moonrabbit stands to the right of the fluffball. The fluffball frowns and runs to the left. The moonrabbit stands still with a shocked expression, holding a toothbrush in their right hand.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 1,
+   "keyframe_prompt_ko": "“the fluffball”는 화면 왼쪽, “the moonrabbit”는 그 오른쪽에 서 있습니다.\n“the fluffball”는 싫은 듯 인상을 쓰며 왼쪽으로 몸을 돌려 달려가기 시작합니다.\n“the moonrabbit”는 오른앞발에 작은 칫솔을 든 채 놀란 표정으로 그대로 서 있습니다.",
+   "motion_prompt_ko": "The fluffball stands on the left side of the screen.\n“the moonrabbit”는 “the fluffball”의 오른쪽에 서있습니다.\n\n“the fluffball”는 싫은듯 인상을 쓰며 왼쪽으로 달려가는 모습을 합니다.\n“the moonrabbit”는 오른손에 칫솔을 든 상태로 놀란 표정을 하고 그대로 서있습니다.",
+   "keyframe_cast": [
+    "The fluffball frowns with a grumpy look and turns toward the left side, one back foot lifted as it starts to run away.",
+    "The moonrabbit stands still with a surprised look, holding a small toothbrush up in its right paw."
+   ],
+   "spots": [
+    0.3,
+    0.66
+   ]
+  },
+  {
+   "id": 9,
+   "start": 32.766,
+   "end": 35.982,
+   "lyrics": "퐁퐁이는 싫다며 요리조리 쏙쏙 숨어버리고 쌩~ 도망가기 바빴답니다.",
+   "part": [
+    2,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball runs out of the room and looks back over its shoulder",
+   "camera": "full shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "There is a large table in the study.",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "The fluffball lies on its tummy on the floor under the big table in the middle of the study, chin resting on its two front paws, both back feet visible behind it, with a grumpy frowning face. The table top is above the fluffball's head.",
+   "motion_prompt": "the fluffball is positioned in the center of the screen. the fluffball frowns and crawls under the table to lie down.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 3,
+   "keyframe_prompt_ko": "“the fluffball”는 서재 한가운데 큰 테이블 밑 바닥에 엎드려 있습니다. 두 앞발 위에 턱을 괴고, 뒷발 두 개가 뒤로 보이며, 싫은 듯 인상을 찌푸립니다. 테이블 윗면은 “the fluffball” 머리 위에 있습니다.",
+   "motion_prompt_ko": "“the fluffball”는 화면 한 가운데에 위치합니다\n“the fluffball”는 싫은 듯 인상을 찌뿌린 표정으로 테이블 밑으로 들어가서 누워있습니다."
+  },
+  {
+   "id": 10,
+   "start": 35.982,
+   "end": 38.561,
+   "lyrics": "그러던 어느 날이었어요!",
+   "part": [
+    1,
+    1
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball looks up with wide eyes and points at something",
+   "emotions": [
+    "surprised"
+   ],
+   "camera": "close-up, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "The fluffball sits in the center of the kitchen with a happy smile, holding one candy in its two front paws in front of its chest, about to take a bite. It has exactly two front paws. The fluffball has no tail. Its ear on the left side of the picture is peach-orange and its ear on the right side of the picture is lavender-purple.",
+   "motion_prompt": "the fluffball is located in the center of the screen. it is sitting and smiling, holding candy in both hands and eating it.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "keyframe_prompt_ko": "“the fluffball”는 화면 한가운데 앉아 웃는 얼굴로 두 앞발에 과자 하나를 가슴 앞에 들고 먹으려 합니다. 앞발은 두 개뿐입니다. 꼬리는 없고, 화면 왼쪽 귀는 주황·오른쪽 귀는 보라입니다.",
+   "motion_prompt_ko": "“the fluffball”는 화면 한 가운데에 위치합니다.\n앉아서 웃는 표정으로 양손에 과자를 들고 먹습니다.",
+   "bg": 1
+  },
+  {
+   "id": 11,
+   "start": 38.561,
+   "end": 41.88,
+   "lyrics": "오늘도 달콤한 과자를 한입 앙~ 베어 무는데, 갑자기 퐁퐁이의 이빨이 찌릿찌릿!",
+   "part": [
+    1,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball bites into a candy and winces",
+   "emotions": [
+    "surprised"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "the fluffball is located in the center of the screen. the fluffball is sitting. the fluffball has a startled expression. The fluffball has no tail. Its ear on the left side of the picture is peach-orange and its ear on the right side of the picture is lavender-purple.",
+   "motion_prompt": "the fluffball is located in the center of the screen. the fluffball is sitting. the fluffball has a startled expression.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 1,
+   "keyframe_prompt_ko": "“the fluffball”는 화면 가운데에 위치합니다.\n“the fluffball”는 앉아있는 자세를 합니다.\n\n“the fluffball”는 화들짝 놀란 표정을 합니다",
+   "motion_prompt_ko": "“the fluffball”는 화면 가운데에 위치합니다.\n“the fluffball”는 앉아있는 자세를 합니다.\n\n“the fluffball”는 화들짝 놀란 표정을 합니다"
+  },
+  {
+   "id": 12,
+   "start": 41.88,
+   "end": 45.198,
+   "lyrics": "오늘도 달콤한 과자를 한입 앙~ 베어 무는데, 갑자기 퐁퐁이의 이빨이 찌릿찌릿!",
+   "part": [
+    2,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball clutches its face and winces",
+   "emotions": [
+    "surprised"
+   ],
+   "camera": "close-up, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "The fluffball stands in the center of a colorful kitchen, clutching its face with both paws, head slightly tilted back, eyes wide, and body slightly recoiling as if in surprise. The fluffball's face turns red and shows a sad expression.",
+   "motion_prompt": "The fluffball stands in the center of a colorful kitchen, clutching its face with both paws, head slightly tilted back, eyes wide, and body slightly recoiling as if in surprise. The fluffball's face turns red and shows a sad expression.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 1,
+   "keyframe_prompt_ko": "The fluffball stands in the center of a colorful kitchen, clutching its face with both paws, head slightly tilted back, eyes wide, and body slightly recoiling as if in surprise.\n\n“the fluffball”의 얼굴이 빨개지며 슬픈 표정을 합니다",
+   "motion_prompt_ko": "The fluffball stands in the center of a colorful kitchen, clutching its face with both paws, head slightly tilted back, eyes wide, and body slightly recoiling as if in surprise.\n\n“the fluffball”의 얼굴이 빨개지며 슬픈 표정을 합니다"
+  },
+  {
+   "id": 13,
+   "start": 45.198,
+   "end": 47.636,
+   "lyrics": "너무너무 아팠어요.",
+   "part": [
+    1,
+    1
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball drops to the floor and looks up with sad eyes",
+   "emotions": [
+    "sad"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "The fluffball slowly lifts both paws to its face, pressing gently against its cheeks, then lets out a small, startled wiggle, still holding its face with its paws as if in pain or surprise, remaining in that position for the rest of the scene.",
+   "motion_prompt": "The fluffball continues to hold its face with its paws, its body sagging slightly as it looks up with wide, sad eyes, the expression showing distress and discomfort, but remaining still and focused on the pain.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 1
+  },
+  {
+   "id": 14,
+   "start": 47.636,
+   "end": 51.122,
+   "lyrics": "퐁퐁이는 눈물이 찔끔 났지요.",
+   "part": [
+    1,
+    1
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball sags with its head down and looks at the floor",
+   "emotions": [
+    "sad"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "The fluffball sits on the floor in the center of the kitchen, ears drooping, crying with a sad expression and tears on its cheeks, its two front paws holding the rainbow star on its chest. The fluffball has no tail. Its ear on the left side of the picture is peach-orange and its ear on the right side of the picture is lavender-purple.",
+   "motion_prompt": "A 2D cartoon-style scene showing the fluffball sitting on the floor in the center of a colorful kitchen. The fluffball's ears are drooping slightly, and its paws are resting on the floor, showing a sad and droopy posture. The fluffball is crying with a sad expression.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "keyframe_prompt_ko": "“the fluffball”는 주방 한가운데 바닥에 앉아 귀를 늘어뜨리고, 두 앞발로 가슴의 무지개 별을 잡은 채 슬픈 표정으로 눈물을 흘립니다. 꼬리는 없고, 화면 왼쪽 귀는 주황·오른쪽 귀는 보라입니다.",
+   "motion_prompt_ko": "A 2D cartoon-style scene showing the fluffball sitting on the floor in the center of a colorful kitchen. The fluffball's ears are drooping slightly, and its paws are resting on the floor, showing a sad and droopy posture.\n\n“the fluffball”는 슬픈 표정을 하다가 눈물을 흘립니다.",
+   "bg": 1
+  },
+  {
+   "id": 15,
+   "start": 51.122,
+   "end": 54.252,
+   "lyrics": "그건 바로 퐁퐁이의 입속에 무시무시한 '충치 괴물'이 나타났기 때문이에요!",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    4
+   ],
+   "description": "the fluffball looks into the mirror and frowns",
+   "camera": "medium shot, eye level",
+   "background": "There is one giant tooth on the left side of the screen.",
+   "keyframe_prompt": "the cavity devil is located on the right side of the tooth. the cavity devil raises his hands upward as if shouting and jumps up and down. the cavity devil holds a white fork in his left hand.",
+   "motion_prompt": "the cavity devil is located on the right side of the tooth. the cavity devil raises his arms up as if shouting and jumps up and down. the cavity devil holds a white fork in his left hand.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "keyframe_prompt_ko": "“the cavity devil”은 치아 오른쪽에 위치합니다.\n“the cavity devil“이 소리를 지르는 듯 손을 위로 번쩍 들고 폴짝폴짝 뜁니다.\n“the cavity devil” 왼손에는 흰색 포크를 들고 있습니다",
+   "motion_prompt_ko": "“the cavity devil”은 치아 오른쪽에 위치합니다.\n“the cavity devil“이 소리를 지르는 듯 손을 위로 번쩍 들고 폴짝폴짝 뜁니다.\n“the cavity devil” 왼손에는 흰색 포크를 들고 있습니다",
+   "bg": 4
+  },
+  {
+   "id": 16,
+   "start": 54.252,
+   "end": 57.383,
+   "lyrics": "그건 바로 퐁퐁이의 입속에 무시무시한 '충치 괴물'이 나타났기 때문이에요!",
+   "part": [
+    2,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    4
+   ],
+   "description": "the fluffball points at the mirror with a worried look",
+   "camera": "close-up, eye level",
+   "background": "There is one giant tooth on the left side of the screen.",
+   "keyframe_prompt": "the cavity devil is located on the right side of the tooth. the cavity devil raises his hands upward as if shouting and jumps up and down. the cavity devil holds a white fork in his left hand.",
+   "motion_prompt": "the cavity devil is located on the right side of the tooth. the cavity devil raises his hands upward as if shouting and jumps up and down. the cavity devil holds a white fork in his left hand.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "keyframe_prompt_ko": "“the cavity devil”은 치아 오른쪽에 위치합니다.\n“the cavity devil“이 소리를 지르는 듯 손을 위로 번쩍 들고 폴짝폴짝 뜁니다.\n“the cavity devil” 왼손에는 흰색 포크를 들고 있습니다",
+   "motion_prompt_ko": "“the cavity devil”은 치아 오른쪽에 위치합니다.\n“the cavity devil“이 소리를 지르는 듯 손을 위로 번쩍 들고 폴짝폴짝 뜁니다.\n“the cavity devil” 왼손에는 흰색 포크를 들고 있습니다",
+   "bg": 4
+  },
+  {
+   "id": 17,
+   "start": 57.383,
+   "end": 61.194,
+   "lyrics": "충치 괴물들은 뾰족한 포크를 들고 퐁퐁이의 하얀 이빨을 쿵쾅쿵쾅 부수고 있었어요.",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    4
+   ],
+   "description": "the cavity devil wiggles its fork and points at the fluffball",
+   "emotions": [
+    "excited"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "There is one giant tooth on the left side of the screen.",
+   "layout": "The cavity devil in the middle of the picture.",
+   "keyframe_prompt": "The Cavity Devil is located on the right side of the tooth. The Cavity Devil is happily holding a white fork in his right hand and attacking the tooth. His left hand is empty. Character name: The Cavity Devil",
+   "motion_prompt": "The Cavity Devil is located on the right side of the tooth. The Cavity Devil is happily holding a white fork in his right hand and attacking the tooth. His left hand is empty. Character name: The Cavity Devil",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 4,
+   "keyframe_prompt_ko": "“the cavity devil”은 치아 오른쪽에 위치합니다.\n“the cavity devil“이 즐거운 표정으로 오른손에 들고 있는 흰색 포크로 치아를 공격합니다.\n\n왼손에는 아무것도 들고있지 않습니다.",
+   "motion_prompt_ko": "“the cavity devil”은 치아 오른쪽에 위치합니다.\n“the cavity devil“이 즐거운 표정으로 오른손에 들고 있는 흰색 포크로 치아를 공격합니다.\n\n왼손에는 아무것도 들고있지 않습니다."
+  },
+  {
+   "id": 18,
+   "start": 61.194,
+   "end": 65.004,
+   "lyrics": "충치 괴물들은 뾰족한 포크를 들고 퐁퐁이의 하얀 이빨을 쿵쾅쿵쾅 부수고 있었어요.",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    4
+   ],
+   "description": "the cavity devil wags its tail and hits a tooth with the fork",
+   "emotions": [
+    "excited"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "There is one giant tooth on the left side of the screen.",
+   "layout": "The cavity devil in the middle of the picture.",
+   "keyframe_prompt": "the cavity devil is located on the right side of the tooth. the cavity devil is smiling and holding a white fork in his right hand, attacking the tooth. his left hand is empty. character name: the cavity devil",
+   "motion_prompt": "The Cavity Devil is located on the right side of the tooth. The Cavity Devil is smiling and holding a white fork in his right hand, attacking the tooth. His left hand is empty. Character name: The Cavity Devil",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 4,
+   "keyframe_prompt_ko": "“the cavity devil”은 치아 오른쪽에 위치합니다.\n“the cavity devil“이 즐거운 표정으로 오른손에 들고 잇는 흰색 포크로 치아를 공격합니다.\n\n왼손에는 아무 것도 들고있지 않습니다.",
+   "motion_prompt_ko": "“the cavity devil”은 치아 오른쪽에 위치합니다.\n“the cavity devil“이 즐거운 표정으로 오른손에 들고 잇는 흰색 포크로 치아를 공격합니다.\n\n왼손에는 아무 것도 들고있지 않습니다."
+  },
+  {
+   "id": 19,
+   "start": 65.004,
+   "end": 67.961,
+   "lyrics": "엄마는 퐁퐁이에게 지금 당장 '칫솔 용사'가 출동해야 한다고 알려주었어요.",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1,
+    2
+   ],
+   "description": "the moonrabbit holds up a toothbrush and looks at the fluffball",
+   "emotions": [
+    "determined",
+    "curious"
+   ],
+   "camera": "wide shot, eye level",
+   "positions": [
+    "left",
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "From left to right: the fluffball on the left side, the moonrabbit in the middle.",
+   "keyframe_prompt": "the fluffball is located on the left side of the screen. the moonrabbit is located to the right of the fluffball. the fluffball is crying with a sad expression. the moonrabbit slowly passes the toothbrush that was held in their right hand to the fluffball. the fluffball does not receive it.",
+   "motion_prompt": "the fluffball is located on the left side of the screen. the moonrabbit is located to the right of the fluffball. the fluffball is crying with a sad expression. the moonrabbit slowly passes the toothbrush that was held in their right hand to the fluffball. the fluffball does not receive it.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "keyframe_prompt_ko": "“the fluffball”는 화면 왼쪽에 위치합니다.\n“the moonrabbit”는 “the fluffball”의 오른쪽에 위치합니다.\n\n“the fluffball”는 슬픈 표정으로 울고 있습니다.\n“the moonrabbit”는 천천히 오른손에 들고 있던 칫솔을 “the fluffball”에게 전달해줍니다.\n“the fluffball”가 받지는 않습니다\n\n\n“the fluffball”는 슬픈 표정으로 울고 있습니다.\n“the moonrabbit”는 천천히 오른손에 들고 있던 칫솔을 “the fluffball”에게 전달해줍니다.\n“the fluffball”가 받지는 않습니다\n\n",
+   "motion_prompt_ko": "“the fluffball”는 화면 왼쪽에 위치합니다.\n“the moonrabbit”는 “the fluffball”의 오른쪽에 위치합니다.\n\n“the fluffball”는 슬픈 표정으로 울고 있습니다.\n“the moonrabbit”는 천천히 오른손에 들고 있던 칫솔을 “the fluffball”에게 전달해줍니다.\n“the fluffball”가 받지는 않습니다\n\n\n“the fluffball”는 슬픈 표정으로 울고 있습니다.\n“the moonrabbit”는 천천히 오른손에 들고 있던 칫솔을 “the fluffball”에게 전달해줍니다.\n“the fluffball”가 받지는 않습니다\n\n",
+   "bg": 1,
+   "keyframe_cast": [
+    "The fluffball sits on the floor with a sad expression, tears rolling down its cheeks.",
+    "The moonrabbit stands slightly to the right of the left side, slowly extending their right hand toward the left side."
+   ],
+   "spots": [
+    0.3,
+    0.6
+   ]
+  },
+  {
+   "id": 20,
+   "start": 67.961,
+   "end": 70.918,
+   "lyrics": "엄마는 퐁퐁이에게 지금 당장 '칫솔 용사'가 출동해야 한다고 알려주었어요.",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1,
+    2
+   ],
+   "description": "the fluffball looks at the toothbrush with wide eyes",
+   "emotions": [
+    "curious",
+    "determined"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center",
+    "right"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "From left to right: the fluffball in the middle, the moonrabbit on the right side.",
+   "keyframe_prompt": "the fluffball is located on the left side of the screen. the moonrabbit is on the right side of the fluffball. the fluffball is crying with a sad expression. the moonrabbit is extending their right hand holding a toothbrush toward the fluffball. the fluffball is receiving the toothbrush.",
+   "motion_prompt": "the fluffball is located on the left side of the screen. the moonrabbit is on the right side of the fluffball. the fluffball is crying with a sad expression. the moonrabbit is extending their right hand holding a toothbrush toward the fluffball. the fluffball is receiving the toothbrush.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "keyframe_prompt_ko": "“the fluffball”는 화면 왼쪽에 위치합니다.\n“the moonrabbit”는 “the fluffball”의 오른쪽에 위치합니다.\n\n“the fluffball”는 슬픈 표정으로 울고 있습니다.\n“the moonrabbit”는 칫솔을 들고있는 오른손을 the fluffball에게 내밀고 있는 상태.\n“the fluffball”가 칫솔을 건네받는다.",
+   "motion_prompt_ko": "“the fluffball”는 화면 왼쪽에 위치합니다.\n“the moonrabbit”는 “the fluffball”의 오른쪽에 위치합니다.\n\n“the fluffball”는 슬픈 표정으로 울고 있습니다.\n“the moonrabbit”는 칫솔을 들고있는 오른손을 the fluffball에게 내밀고 있는 상태.\n“the fluffball”가 칫솔을 건네받는다.",
+   "bg": 1
+  },
+  {
+   "id": 21,
+   "start": 70.918,
+   "end": 75.66,
+   "lyrics": "멋진 칫솔 용사는 뽀글뽀글 하얀 거품이 나는 강력한 치약 공격으로 충치 괴물을 단숨에 물리칠 수 있거든요!",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 2,
+   "cast": [
+    3
+   ],
+   "description": "the toothbrush hero wiggles its bristles and holds up a toothpaste tube",
+   "emotions": [
+    "excited"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a bright bathroom with a sink and mirror, with toothbrush, toothpaste, mirror, sink and cushion, soft white light from above, clean white and light blue",
+   "layout": "The toothbrush hero in the middle of the picture.",
+   "keyframe_prompt": "A bright bathroom with a sink and mirror, soft white light from above. The toothbrush hero stands in the center, facing the camera with excitement. Its bristles are wiggling slightly, and it holds up a toothpaste tube in its hand, ready to start the action.",
+   "motion_prompt": "The toothbrush hero wiggles its bristles and raises the toothpaste tube slightly, showing enthusiasm. It moves its body up and down gently, as if preparing for a powerful brushing motion.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 5
+  },
+  {
+   "id": 22,
+   "start": 75.66,
+   "end": 80.401,
+   "lyrics": "멋진 칫솔 용사는 뽀글뽀글 하얀 거품이 나는 강력한 치약 공격으로 충치 괴물을 단숨에 물리칠 수 있거든요!",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 2,
+   "cast": [
+    3
+   ],
+   "description": "the toothbrush hero dances and wiggles its bristles in the air",
+   "emotions": [
+    "excited"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a bright bathroom with a sink and mirror, with toothbrush, toothpaste, mirror, sink and cushion, soft white light from above, clean white and light blue",
+   "layout": "The toothbrush hero in the middle of the picture.",
+   "keyframe_prompt": "The toothbrush hero stands at the center of the bright bathroom. The toothbrush hero squirts toothpaste everywhere.",
+   "motion_prompt": "The toothbrush hero stands at the center of the bright bathroom. The toothbrush hero squirts toothpaste everywhere.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "keyframe_prompt_ko": "The toothbrush hero stands at the center of the bright bathroom.\n“the toothbrush hero”는 치약을 사방에 짜버립니다.",
+   "motion_prompt_ko": "The toothbrush hero stands at the center of the bright bathroom.\n“the toothbrush hero”는 치약을 사방에 짜버립니다.",
+   "bg": 5
+  },
+  {
+   "id": 23,
+   "start": 80.401,
+   "end": 84.525,
+   "lyrics": "게다가 칫솔 용사가 지금 당장 충치 괴물을 쫓아내 주지 않으면, 퐁퐁이는 앞으로 이빨이 다 망가져서",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 2,
+   "cast": [
+    3
+   ],
+   "description": "the fluffball looks around with a worried expression",
+   "camera": "close-up, eye level",
+   "background": "a bright bathroom with a sink and mirror, with toothbrush, toothpaste, mirror, sink and cushion, soft white light from above, clean white and light blue",
+   "keyframe_prompt": "the toothbrush hero is positioned in the center of the screen. the toothbrush hero has a determined expression.",
+   "motion_prompt": "the toothbrush hero is positioned in the center of the screen. the toothbrush hero has a determined expression.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 5,
+   "keyframe_prompt_ko": "“the toothbrush hero”는 화면 한 가운데에 위치합니다.\n\n“the toothbrush hero”는 다짐한 표정을 합니다.",
+   "motion_prompt_ko": "“the toothbrush hero”는 화면 한 가운데에 위치합니다.\n\n“the toothbrush hero”는 다짐한 표정을 합니다."
+  },
+  {
+   "id": 24,
+   "start": 84.525,
+   "end": 88.65,
+   "lyrics": "게다가 칫솔 용사가 지금 당장 충치 괴물을 쫓아내 주지 않으면, 퐁퐁이는 앞으로 이빨이 다 망가져서",
+   "part": [
+    2,
+    2
+   ],
+   "shot": true,
+   "location": 3,
+   "cast": [
+    4
+   ],
+   "description": "the fluffball holds its head and looks around with big eyes",
+   "camera": "medium shot, eye level",
+   "background": "A single large tooth with a cavity is located on the left side of the screen.",
+   "keyframe_prompt": "the cavity devil is located on the right side of the tooth. he is smiling and waving his hands. his left hand holds a white fork. character name: the cavity devil",
+   "motion_prompt": "the cavity devil is located on the right side of the tooth. he is smiling and waving his hands. his left hand holds a white fork. character name: the cavity devil",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "keyframe_prompt_ko": "“the cavity devil”은 치아 오른쪽에 위치합니다.\n기분 좋은 표정을 지으면서 손을 흔듭니다.\n왼손에는 하얀색 포크를 들고 있습니다",
+   "motion_prompt_ko": "“the cavity devil”은 치아 오른쪽에 위치합니다.\n기분 좋은 표정을 지으면서 손을 흔듭니다.\n왼손에는 하얀색 포크를 들고 있습니다",
+   "bg": 6
+  },
+  {
+   "id": 25,
+   "start": 88.65,
+   "end": 91.457,
+   "lyrics": "평생~ 좋아하는 과자를 절대 먹을 수 없게 될지도 모른대요!",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 3,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball looks at the floor and frowns",
+   "emotions": [
+    "sad"
+   ],
+   "camera": "close-up, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A variety of candies and ice creams are located in the center of the screen. A large red X sign covers the entire screen, as if prohibiting the sweets.",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "The fluffball stands in the center of the screen, facing downward with its head slightly lowered. Its ears are drooped, its body posture is slumped and its two front paws holding the rainbow star on its chest, showing a sad and worried expression. The screen is filled with colorful candies and ice cream, but a large red X symbol covers the entire background, blocking the treats from view. The fluffball has no tail. Its ear on the left side of the picture is peach-orange and its ear on the right side of the picture is lavender-purple.",
+   "motion_prompt": "The fluffball slowly lifts its head slightly, then lets it drop again, showing hesitation and sadness. It remains in the same spot, looking at the floor with a frowny face, not moving its body much, but showing visible emotion through its posture.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 7
+  },
+  {
+   "id": 26,
+   "start": 91.457,
+   "end": 94.263,
+   "lyrics": "평생~ 좋아하는 과자를 절대 먹을 수 없게 될지도 모른대요!",
+   "part": [
+    2,
+    2
+   ],
+   "shot": true,
+   "location": 3,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball clutches its chest and looks at the mirror",
+   "camera": "medium shot, eye level",
+   "background": "A variety of candies and ice creams are located in the center of the screen. A large red X sign covers the entire screen, as if prohibiting the sweets.",
+   "keyframe_prompt": "The fluffball stands in the center of the screen, facing downward with its head slightly lowered. Its ears are drooped and its body posture is slumped, showing a sad and worried expression. The screen is filled with colorful candies and ice cream, but a large red X symbol covers the entire background, blocking the treats from view.",
+   "motion_prompt": "The fluffball stands in the center of the screen, facing downward with its head slightly lowered. Its ears are drooped and its body posture is slumped, showing a sad and worried expression. The screen is filled with colorful candies and ice cream, but a large red X symbol covers the entire background, blocking the treats from view.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 7
+  },
+  {
+   "id": 27,
+   "start": 94.263,
+   "end": 99.182,
+   "lyrics": "과자를 영영 못 먹게 된다는 엄청난 사실에 깜짝 놀란 퐁퐁이!",
+   "part": [
+    1,
+    1
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball gasps and jumps back with wide eyes",
+   "emotions": [
+    "surprised"
+   ],
+   "camera": "close-up, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "the fluffball's face is zoomed in and centered on the screen. the fluffball has a surprised expression.",
+   "motion_prompt": "the fluffball's face is zoomed in and positioned in the center of the screen. the fluffball has a surprised expression.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "keyframe_prompt_ko": "“the fluffball”의 얼굴이 줌인되서 화면 중앙에 위치합니다.\n“the fluffball”는 놀란 얼굴을 합니다",
+   "motion_prompt_ko": "“the fluffball”의 얼굴이 줌인되서 화면 중앙에 위치합니다.\n“the fluffball”는 놀란 얼굴을 합니다",
+   "bg": 1
+  },
+  {
+   "id": 28,
+   "start": 99.182,
+   "end": 102.431,
+   "lyrics": "퐁퐁이는 충치 괴물을 물리치기 위해 우다다다 화장실로 쏜살같이 달려갔어요.",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball runs into the bathroom and looks around",
+   "emotions": [
+    "determined"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "the fluffball is located in the center of the screen. the fluffball stands up from a sitting position with a determined expression.",
+   "motion_prompt": "the fluffball is positioned in the center of the screen. the fluffball stands up from a sitting position with a determined expression.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "keyframe_prompt_ko": "“the fluffball”는 화면 중앙에 위치합니다\n\n“the fluffball”가 앉은 상태에사 다짐을 한 얼굴로 일어납니다.",
+   "motion_prompt_ko": "“the fluffball”는 화면 중앙에 위치합니다\n\n“the fluffball”가 앉은 상태에사 다짐을 한 얼굴로 일어납니다.",
+   "bg": 1
+  },
+  {
+   "id": 29,
+   "start": 102.431,
+   "end": 105.681,
+   "lyrics": "퐁퐁이는 충치 괴물을 물리치기 위해 우다다다 화장실로 쏜살같이 달려갔어요.",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball runs up to the sink and looks at the toothbrush",
+   "emotions": [
+    "determined"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "The fluffball is in the center of the screen and starts to run toward the bathroom with a determined expression, its two front paws holding the rainbow star on its chest. The fluffball has no tail. Its ear on the left side of the picture is peach-orange and its ear on the right side of the picture is lavender-purple.",
+   "motion_prompt": "\"the fluffball\" is positioned in the center of the screen. \"the fluffball\" runs toward the bathroom with a determined expression.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "keyframe_prompt_ko": "“the fluffball”는 화면 중앙에서 두 앞발로 가슴의 무지개 별을 잡은 채 다짐한 얼굴로 화장실을 향해 달려가기 시작합니다. 꼬리는 없고, 화면 왼쪽 귀는 주황·오른쪽 귀는 보라입니다.",
+   "motion_prompt_ko": "“the fluffball”는 화면 중앙에 위치합니다.\n\n“the fluffball”는 다짐한 얼굴로 화장실로 달려갑니다.",
+   "bg": 1
+  },
+  {
+   "id": 30,
+   "start": 105.681,
+   "end": 109.581,
+   "lyrics": "그리고는 칫솔 용사를 입에 물고, 위로 아래로 치카치카, 오른쪽 왼쪽 푸카푸카! 용감하게 양치질을 시작했답니다.",
+   "part": [
+    1,
+    3
+   ],
+   "shot": true,
+   "location": 2,
+   "cast": [
+    1,
+    3
+   ],
+   "description": "the fluffball holds the toothbrush and makes brushing motions",
+   "emotions": [
+    "determined",
+    "excited"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "left",
+    "right"
+   ],
+   "background": "a bright bathroom with a sink and mirror, with toothbrush, toothpaste, mirror, sink and cushion, soft white light from above, clean white and light blue",
+   "layout": "From left to right: the fluffball on the left side, the toothbrush hero on the right side.",
+   "keyframe_prompt": "A bright bathroom with a sink and mirror. The fluffball stands on the left, holding the toothbrush in its paws, facing the mirror with determination. The toothbrush hero is on the right, standing beside the sink, raising its bristles excitedly. The fluffball's ears are flapping slightly, and its body is slightly tilted forward as it begins to make brushing motions.",
+   "motion_prompt": "The fluffball slowly lifts the toothbrush and moves it up and down in front of its face, making gentle brushing motions. The toothbrush hero stands beside it, wiggling its bristles and raising its arms in a playful, excited way, encouraging the fluffball as it continues the motion.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 5,
+   "keyframe_cast": [
+    "The fluffball tilts its head forward slightly and lifts its paws in a brushing motion, ears flapping gently.",
+    "The toothbrush hero lifts its bristles high in excitement, standing proudly beside the sink."
+   ],
+   "spots": [
+    0.3,
+    0.7
+   ]
+  },
+  {
+   "id": 31,
+   "start": 109.581,
+   "end": 113.481,
+   "lyrics": "그리고는 칫솔 용사를 입에 물고, 위로 아래로 치카치카, 오른쪽 왼쪽 푸카푸카! 용감하게 양치질을 시작했답니다.",
+   "part": [
+    2,
+    3
+   ],
+   "shot": false,
+   "location": 2,
+   "cast": [
+    1,
+    3
+   ],
+   "description": "the fluffball moves the toothbrush up and down with the hero",
+   "emotions": [
+    "determined",
+    "excited"
+   ],
+   "camera": "close-up, eye level",
+   "positions": [
+    "left",
+    "right"
+   ],
+   "background": "a bright bathroom with a sink and mirror, with toothbrush, toothpaste, mirror, sink and cushion, soft white light from above, clean white and light blue",
+   "layout": "From left to right: the fluffball on the left side, the toothbrush hero on the right side.",
+   "keyframe_prompt": "the fluffball is located on the left side of the screen. the toothbrush hero is located on the right side of the screen. the fluffball holds a toothbrush in his right hand and raises his hand upward. at this time, he makes a determined expression.",
+   "motion_prompt": "the fluffball is located on the left side of the screen. the toothbrush hero is located on the right side of the screen. the fluffball holds a toothbrush in his right hand and raises his hand upward. at this time, he makes a determined expression.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 5,
+   "keyframe_prompt_ko": "the fluffball는 화면 왼쪽에 위치합니다.\n\nthe toothbrush hero는 와면 우측에 위치합니다.\n\nthe fluffball는 오른손에 칫솔을 들고 손을 위로 올립니다.\n이때 다짐한 표정을 합니다.\n",
+   "motion_prompt_ko": "the fluffball는 화면 왼쪽에 위치합니다.\n\nthe toothbrush hero는 와면 우측에 위치합니다.\n\nthe fluffball는 오른손에 칫솔을 들고 손을 위로 올립니다.\n이때 다짐한 표정을 합니다.\n"
+  },
+  {
+   "id": 32,
+   "start": 113.481,
+   "end": 117.381,
+   "lyrics": "그리고는 칫솔 용사를 입에 물고, 위로 아래로 치카치카, 오른쪽 왼쪽 푸카푸카! 용감하게 양치질을 시작했답니다.",
+   "part": [
+    3,
+    3
+   ],
+   "shot": true,
+   "location": 2,
+   "cast": [
+    1,
+    3
+   ],
+   "description": "the fluffball moves the toothbrush left and right with the hero",
+   "emotions": [
+    "determined",
+    "excited"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "left",
+    "right"
+   ],
+   "background": "a bright bathroom with a sink and mirror, with toothbrush, toothpaste, mirror, sink and cushion, soft white light from above, clean white and light blue",
+   "layout": "From left to right: the fluffball on the left side, the toothbrush hero on the right side.",
+   "keyframe_prompt": "The fluffball stands slightly to the left of the center, facing the toothbrush hero on the right. The fluffball's paws are outstretched, gently guiding the toothbrush left and right in a smooth, deliberate motion. The toothbrush hero is positioned to the right, bristles facing up, bouncing slightly with excitement as it follows the fluffball's movement. The scene is set in a bright, clean bathroom with soft lighting, a mirror, and a toothpaste tube on the sink. The fluffball's ears are slightly flapping, showing determination, while the toothbrush hero's bristles are raised in joy.",
+   "motion_prompt": "The fluffball slowly moves the toothbrush left and right in a smooth, confident motion, guiding the toothbrush hero along with it. The toothbrush hero bounces gently with each movement, showing excitement and participation. The motion continues throughout the scene in a steady and playful rhythm.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 5,
+   "keyframe_cast": [
+    "The fluffball stands slightly to the left of the center, paws outstretched in a smooth, guiding motion.",
+    "The toothbrush hero bounces slightly with excitement, bristles facing upward."
+   ],
+   "spots": [
+    0.4,
+    0.7
+   ]
+  },
+  {
+   "id": 33,
+   "start": 117.381,
+   "end": 120.749,
+   "lyrics": "칫솔 용사의 강력한 치약 거품 공격에 충치 괴물들은 \"아이고 무서워~\" 하며 입 밖으로 몽땅 도망쳐 버렸어요!",
+   "part": [
+    1,
+    3
+   ],
+   "shot": true,
+   "location": 3,
+   "cast": [
+    4,
+    3
+   ],
+   "description": "the cavity devil jumps back and waves its arms",
+   "camera": "full shot, eye level",
+   "background": "sky blue background",
+   "keyframe_prompt": "The cavity devil is on the left side, leaning back in surprise and holding its one white fork. The toothbrush hero is on the right side and squeezes white toothpaste from its own tube toward the cavity devil.",
+   "motion_prompt": "the cavity devil is located on the left side of the screen. the cavity devil holds a white fork in his right hand. the toothbrush hero is located on the right side of the screen. the toothbrush hero squeezes toothpaste to attack the cavity devil",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 8,
+   "keyframe_prompt_ko": "“the cavity devil”은 화면 왼쪽, “the toothbrush hero”는 화면 오른쪽에 있습니다.\n“the toothbrush hero”가 치약을 짜서 “the cavity devil”을 공격하고, “the cavity devil”은 놀라 몸을 뒤로 젖힙니다.",
+   "motion_prompt_ko": "“the cavity devil”은 화면 왼쪽에 위치합니다.\nthe cavity devil은 오른손에 흰색 포크를 들고 있습니다.\n\n“the toothbrush hero”는 화면 오른쪽에 위치합니다.\n\n“the toothbrush hero”는 치약을 짜서 “the cavity devil”을 공격합니다",
+   "keyframe_cast": [
+    "The cavity devil leans back in surprise, holding one white fork in its right paw and raising its left paw.",
+    "The toothbrush hero squeezes its toothpaste tube toward the left side with a small blob of white toothpaste coming out, standing firm with a brave smile."
+   ],
+   "spots": [
+    0.3,
+    0.68
+   ]
+  },
+  {
+   "id": 34,
+   "start": 120.749,
+   "end": 124.118,
+   "lyrics": "칫솔 용사의 강력한 치약 거품 공격에 충치 괴물들은 \"아이고 무서워~\" 하며 입 밖으로 몽땅 도망쳐 버렸어요!",
+   "part": [
+    2,
+    3
+   ],
+   "shot": true,
+   "location": 3,
+   "cast": [
+    4,
+    3
+   ],
+   "description": "the cavity devil runs out of the mouth and looks back",
+   "camera": "medium shot, eye level",
+   "background": "sky blue background",
+   "keyframe_prompt": "The cavity devil is on the left side and falls backward with a sad look after the toothpaste attack, still holding its one white fork. No wounds or marks on its face. The toothbrush hero is on the right side, smiling coolly and proudly with its toothpaste tube.",
+   "motion_prompt": "the cavity devil is positioned on the left side of the screen. the toothbrush hero is positioned on the right side of the screen. the toothbrush hero has a cool expression and is smiling. the toothbrush hero launches a toothpaste attack, and the cavity devil falls over as if in pain. the cavity devil has a sad expression.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 8,
+   "keyframe_prompt_ko": "“the cavity devil”은 화면 왼쪽, “the toothbrush hero”는 화면 오른쪽에 있습니다.\n“the toothbrush hero”의 치약 공격에 “the cavity devil”은 아픈 듯 슬픈 표정으로 뒤로 넘어집니다.\n“the toothbrush hero”는 멋지게 웃습니다.",
+   "motion_prompt_ko": "“the cavity devil”은 화면 왼쪽에 위치합니다\n”the toothbrush hero“는 화면 오른쪽에 위치합니다.\n\nthe toothbrush hero는 멋진 표정을 하며 웃습니다.\n\n“the toothbrush hero”가 한 치약 공격에 “the cavity devil”은 아픈듯 쓰러집니다.\nthe cavity devil은 슬픈 표정을 합니다.",
+   "spots": [
+    0.3,
+    0.68
+   ],
+   "keyframe_cast": [
+    "The cavity devil falls backward with a sad look, its arms flung up, still holding its one white fork. No wounds or marks on its face.",
+    "The toothbrush hero stands with a cool, proud smile, holding its toothpaste tube up after the attack."
+   ]
+  },
+  {
+   "id": 35,
+   "start": 124.118,
+   "end": 127.486,
+   "lyrics": "칫솔 용사의 강력한 치약 거품 공격에 충치 괴물들은 \"아이고 무서워~\" 하며 입 밖으로 몽땅 도망쳐 버렸어요!",
+   "part": [
+    3,
+    3
+   ],
+   "shot": true,
+   "location": 3,
+   "cast": [
+    4
+   ],
+   "description": "the cavity devil wags its tail and runs off",
+   "emotions": [
+    "surprised"
+   ],
+   "camera": "close-up, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "sky blue background",
+   "layout": "The cavity devil in the middle of the picture.",
+   "keyframe_prompt": "the cavity devil is located in the center of the screen. the cavity devil has a scared expression. the cavity devil is running to the left to escape.",
+   "motion_prompt": "the cavity devil is positioned in the center of the screen. the cavity devil has a frightened expression. the cavity devil runs to the left to escape.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "keyframe_prompt_ko": "“the cavity devil”이 화면 한가운데에 위치합니다\n\n“the cavity devil”은 겁 먹은 표정을 합니다.\n“the cavity devil”은 왼쪽으로 달려 도망을 갑니다.",
+   "motion_prompt_ko": "“the cavity devil”이 화면 한가운데에 위치합니다\n\n“the cavity devil”은 겁 먹은 표정을 합니다.\n“the cavity devil”은 왼쪽으로 달려 도망을 갑니다.",
+   "bg": 8
+  },
+  {
+   "id": 36,
+   "start": 127.486,
+   "end": 130.405,
+   "lyrics": "충치 괴물을 무찌르고 반짝반짝 튼튼한 이빨을 되찾은 퐁퐁이!",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 2,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball smiles and looks in the mirror with proud eyes",
+   "emotions": [
+    "proud"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a bright bathroom with a sink and mirror, with toothbrush, toothpaste, mirror, sink and cushion, soft white light from above, clean white and light blue",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "A bright bathroom with a sink and mirror. The fluffball stands in the center, facing the mirror with a proud expression. Its ears are slightly flared, and its body is slightly tilted forward as it looks at its reflection. The fluffball's paws are resting on the edge of the sink, and it is smiling with its eyes wide and bright. The scene is in a 2D cartoon style with flat colors and clean outlines, suitable for children's animation.",
+   "motion_prompt": "The fluffball slowly turns its head from side to side while continuing to look at its reflection in the mirror. The movement is smooth and calm, maintaining the proud and confident posture throughout the scene.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 5
+  },
+  {
+   "id": 37,
+   "start": 130.405,
+   "end": 133.325,
+   "lyrics": "충치 괴물을 무찌르고 반짝반짝 튼튼한 이빨을 되찾은 퐁퐁이!",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 2,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball wiggles its ears and smiles in the mirror",
+   "emotions": [
+    "proud"
+   ],
+   "camera": "close-up, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a bright bathroom with a sink and mirror, with toothbrush, toothpaste, mirror, sink and cushion, soft white light from above, clean white and light blue",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "The fluffball stands in front of the mirror, slowly turning its head from side to side while looking at its reflection with a proud smile. The fluffball has no tail. Its ear on the left side of the picture is peach-orange and its ear on the right side of the picture is lavender-purple.",
+   "motion_prompt": "The fluffball continues to look at its reflection in the mirror, gradually wiggling its ears and smiling with pride. The movement is smooth and calm, showing a sense of accomplishment and happiness.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 5
+  },
+  {
+   "id": 38,
+   "start": 133.325,
+   "end": 136.265,
+   "lyrics": "이제 퐁퐁이는 다시 맛있는 과자를 마음껏 먹을 수 있게 되었어요.",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball holds up a candy and wiggles with excitement",
+   "emotions": [
+    "excited"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "A colorful kitchen with soft golden light coming from a window. The fluffball stands in the center, holding up a candy with both paws, eyes wide with excitement. Its ears are flapping gently, and its body is bouncing slightly in place, showing joy and energy. The candy jar, cushion, and toy spoon are visible in the background.",
+   "motion_prompt": "The fluffball continues to bounce lightly in place, holding the candy high with both paws, while its ears flap and body sways with excitement. The movement is cheerful and expressive, showing the fluffball's joy at being able to eat candy again.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 1
+  },
+  {
+   "id": 39,
+   "start": 136.265,
+   "end": 139.206,
+   "lyrics": "이제 퐁퐁이는 다시 맛있는 과자를 마음껏 먹을 수 있게 되었어요.",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball bites into a candy and smiles with joy",
+   "emotions": [
+    "happy"
+   ],
+   "camera": "close-up, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors.",
+   "layout": "The fluffball in the middle of the picture.",
+   "keyframe_prompt": "The fluffball stands on the kitchen table, holding a candy high above its head with both paws, ears flapping excitedly, body swaying gently with anticipation.",
+   "motion_prompt": "The fluffball slowly bites into the candy, then smiles broadly with joy, its ears flapping and body relaxing as it savors the sweet taste, continuing to hold the candy in its paws with a happy expression.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 1
+  },
+  {
+   "id": 40,
+   "start": 139.206,
+   "end": 143.964,
+   "lyrics": "물론, 과자를 다 먹고 난 후에는 칫솔 용사와 함께 깨끗하게 양치질하는 것도 절대 잊지 않았답니다!",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 2,
+   "cast": [
+    1,
+    3
+   ],
+   "description": "the fluffball holds the toothbrush and wiggles with the hero",
+   "emotions": [
+    "happy",
+    "excited"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "left",
+    "right"
+   ],
+   "background": "a bright bathroom with a sink and mirror, with toothbrush, toothpaste, mirror, sink and cushion, soft white light from above, clean white and light blue",
+   "layout": "From left to right: the fluffball on the left side, the toothbrush hero on the right side.",
+   "keyframe_prompt": "A bright bathroom with a clean white and light blue background. The fluffball stands on the left side, holding the toothbrush in its paws, facing the toothbrush hero on the right. The toothbrush hero is raised slightly, ready for brushing. Both characters are looking at each other with excitement, their ears and bristles slightly wiggling. Soft white light shines from above, creating a cheerful and inviting atmosphere. 2D cartoon style, flat colors, clean outlines, children's animation style.",
+   "motion_prompt": "The fluffball bounces slightly on the spot while holding the toothbrush, gently moving it up and down in the air as if practicing brushing. The toothbrush hero wiggles its bristles and moves in sync with the fluffball, raising and lowering its handle in a playful, coordinated motion.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 5,
+   "keyframe_cast": [
+    "The fluffball stands on its hind paws, holding the toothbrush tightly in its front paws, looking excitedly toward the right.",
+    "The toothbrush hero is slightly raised, bristles pointing upward, looking excitedly toward the left with its bristles wiggling slightly."
+   ],
+   "spots": [
+    0.2,
+    0.8
+   ]
+  },
+  {
+   "id": 41,
+   "start": 143.964,
+   "end": 148.722,
+   "lyrics": "물론, 과자를 다 먹고 난 후에는 칫솔 용사와 함께 깨끗하게 양치질하는 것도 절대 잊지 않았답니다!",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 2,
+   "cast": [
+    1,
+    3
+   ],
+   "description": "the fluffball and the toothbrush hero brush together with smiles",
+   "emotions": [
+    "happy",
+    "excited"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "left",
+    "right"
+   ],
+   "background": "a bright bathroom with a sink and mirror, with toothbrush, toothpaste, mirror, sink and cushion, soft white light from above, clean white and light blue",
+   "layout": "From left to right: the fluffball on the left side, the toothbrush hero on the right side.",
+   "keyframe_prompt": "The fluffball and the toothbrush hero stand side by side, both holding the toothbrush and smiling. The fluffball gently moves the toothbrush up and down in the air, and the toothbrush hero wiggles its bristles in response, both in a playful, synchronized motion.",
+   "motion_prompt": "The fluffball and the toothbrush hero continue to move the toothbrush in a smooth, coordinated up-and-down motion, their movements joyful and synchronized. The fluffball bounces slightly on the spot with each motion, and the toothbrush hero wiggles its bristles with increasing energy, both smiling the whole time.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "bg": 5
+  }
+ ],
+ "mode": "tale",
+ "memos": {
+  "19f8e66e": {
+   "a": 2,
+   "b": 2,
+   "mode": "edit",
+   "text": "“퐁퐁이”의 왼쪽에 과자와 아이스크림들이 쌓여있고, “퐁퐁이”는 과자를 먹습니다.\n목도리에 달려있는 무지개색 별을 먹지 않습니다",
+   "start": null,
+   "end": null,
+   "state": "applied",
+   "saved": "2026-11-16 06:02",
+   "reasons": [
+    "broken",
+    "scene"
+   ],
+   "keep_bg": true,
+   "base": "edits/memo_19f8e66e_base.png"
+  },
+  "0eb9bb2f": {
+   "a": 3,
+   "b": 3,
+   "mode": "edit",
+   "text": "씬3와 이어지도록 합니다.\n입모양과 “퐁퐁이”의 형태가 깨지지 않도록 합니다.\n\n“퐁퐁이”의 오른쪽에 과자와 아이스크림이 쌓여있고 “퐁퐁이”는 과자들을 먹습니다.\n\n“퐁퐁이”의 목도리에 있는 무지개색 별을 먹지 않습니다",
+   "start": null,
+   "end": null,
+   "state": "applied",
+   "saved": "2026-11-16 06:04",
+   "reasons": [
+    "broken",
+    "scene"
+   ],
+   "keep_bg": true,
+   "base": "edits/memo_0eb9bb2f_base.png"
+  }
+ },
+ "lyric_times": {
+  "1": [
+   7.614,
+   11.51
+  ]
+ },
+ "story": {
+  "characters": [
+   "the fluffball",
+   "the moonrabbit",
+   "the toothbrush hero",
+   "the cavity devil"
+  ],
+  "locations": [
+   "a colorful kitchen with a candy jar on the table, with candy jar, cushion, chair, table and toy spoon, soft golden light from a window, warm pastels with bright candy colors",
+   "a bright bathroom with a sink and mirror, with toothbrush, toothpaste, mirror, sink and cushion, soft white light from above, clean white and light blue",
+   "a spooky mouth-shaped cave with glowing red eyes, with glowing eyes, cracked teeth, shadowy walls, fork-shaped rocks and dusty floor, dim and eerie light, dark reds and purples with glowing highlights"
+  ],
+  "moves": [
+   [
+    "bounces up and down",
+    "ears flap",
+    "sniffs the air",
+    "wags tail",
+    "holds up a candy"
+   ],
+   [
+    "waves arms",
+    "points at the moon",
+    "tilts head",
+    "nods",
+    "holds up a crescent"
+   ],
+   [
+    "brushes teeth",
+    "squeezes toothpaste",
+    "raises toothbrush",
+    "stretches arms",
+    "dances"
+   ],
+   [
+    "crosses arms",
+    "leans forward",
+    "points with fork",
+    "wags tail",
+    "winks"
+   ]
+  ],
+  "chorus_dance": ""
+ }
+}

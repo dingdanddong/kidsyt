@@ -1,0 +1,1549 @@
+{
+ "scenes": [
+  {
+   "id": 0,
+   "start": 0.0,
+   "end": 3.358,
+   "lyrics": "달콤하고 바삭바삭한 과자를 세상에서 제일 좋아하는 귀여운 퐁퐁이!",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is sitting on the rug with its ears perked up and eyes wide with delight",
+   "emotions": [
+    "happy"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "A cozy living room with a colorful rug and a small snack table. In the center, the fluffball is sitting on the rug with its ears perked up and eyes wide with delight. The fluffball's front paws are slightly raised, and its body is relaxed but excited, showing the beginning of its joyful reaction to the candy bowl on the table.",
+   "motion_prompt": "The fluffball's ears wiggle slightly as it becomes more excited. Its front paws slowly rise higher, and its body gently sways from side to side as if feeling the joy of the moment. The movement is calm and subtle, continuing throughout the scene with the fluffball's tail and ears gently moving as if breathing with happiness.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 1,
+   "start": 3.358,
+   "end": 6.323,
+   "lyrics": "달콤하고 바삭바삭한 과자를 세상에서 제일 좋아하는 귀여운 퐁퐁이!",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball's eyes sparkle as it looks at the candy bowl on the table",
+   "emotions": [
+    "excited"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting on the rug, eyes wide and sparkling as it looks at the candy bowl on the table, with both front paws raised in delight and a happy grin on its face.",
+   "motion_prompt": "The fluffball's ears wiggle slightly and its body sways gently from side to side as it continues to look at the candy bowl. Its front paws slowly rise higher, and its tail moves gently in rhythm with the excitement, keeping the movement calm and subtle throughout the scene.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 2,
+   "start": 6.323,
+   "end": 9.463,
+   "lyrics": "오독오독, 냠냠. 퐁퐁이는 하루 종일 과자만 먹어요.",
+   "part": [
+    1,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is sitting on the rug with front paws raised and a happy grin",
+   "emotions": [
+    "happy"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting on the rug with front paws raised and a happy grin, eyes wide with delight, looking at the candy bowl on the table. Its ears are perked up and its tail is gently swaying in rhythm with the excitement.",
+   "motion_prompt": "The fluffball slowly raises one front paw, then the other, keeping both paws slightly above the rug in a playful, delighted gesture. Its ears wiggle gently, and its tail continues to move in a soft, rhythmic motion. The fluffball’s head tilts slightly to the side with a warm, happy expression, and its body remains relaxed and still in place.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 3,
+   "start": 9.463,
+   "end": 12.21,
+   "lyrics": "오독오독, 냠냠. 퐁퐁이는 하루 종일 과자만 먹어요.",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is sitting with its ears flopped and a gleeful expression",
+   "emotions": [
+    "excited"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting with both front paws slightly raised, eyes wide with joy, and a playful grin on its face. Its ears are gently flopped down, and its tail sways softly behind it.",
+   "motion_prompt": "The fluffball slowly lifts one front paw, then the other, keeping both slightly above the rug in a playful gesture. Its ears wiggle gently, and its head tilts slightly to the side with a warm, happy expression. Its body remains relaxed and still in place, with a subtle, rhythmic movement in its tail and slight wiggle in its ears throughout the scene.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 4,
+   "start": 12.21,
+   "end": 16.693,
+   "lyrics": "하지만 퐁퐁이가 세상에서 제일 싫어하는 게 딱 하나 있었어요.",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball looks away with a frown and a slouched posture",
+   "emotions": [
+    "worried"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "A cozy living room with soft pastel colors, a colorful rug, and a small snack table. In the center of the scene, the fluffball sits with its head slightly lowered, ears drooping, and a frown on its face. Its posture is slouched, and its body language shows hesitation and worry.",
+   "motion_prompt": "The fluffball slowly lowers its head, ears droop gently, and its posture becomes more slouched as it looks away, showing a quiet sense of worry and reluctance.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 5,
+   "start": 16.693,
+   "end": 22.041,
+   "lyrics": "하지만 퐁퐁이가 세상에서 제일 싫어하는 게 딱 하나 있었어요.",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is looking away with a sad face and a slouched posture",
+   "emotions": [
+    "worried"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball sits on the rug with its head slightly lowered, ears drooping gently, and a slouched posture, looking away with a quiet sense of worry and reluctance.",
+   "motion_prompt": "The fluffball slowly lowers its head further, its ears droop slightly more, and it slouches a little more, still looking away. Its body remains still in place, but its posture and expression show a quiet, gentle sense of sadness throughout the scene.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 6,
+   "start": 22.041,
+   "end": 25.202,
+   "lyrics": "그건 바로 치카치카 양치질 시간!",
+   "part": [
+    1,
+    1
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is looking at the bathroom door with a worried face",
+   "emotions": [
+    "worried"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting on the rug, looking toward the bathroom door with a worried face, its ears slightly drooped and its posture slouched. Its front paws are gently resting on its chest, and its eyes are wide with concern.",
+   "motion_prompt": "The fluffball slowly tilts its head slightly to the side, showing a small, cautious look. Its ears droop a little more, and its body language becomes more tense and hesitant, as if listening for something. Its eyes remain wide and worried throughout the scene, and its posture remains still but slightly more slouched.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 7,
+   "start": 25.202,
+   "end": 29.55,
+   "lyrics": "엄마가 양치를 하자고 칫솔을 들고 오면,",
+   "part": [
+    1,
+    1
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1,
+    2
+   ],
+   "description": "the bunny is holding a toothbrush and the fluffball is looking away with a frown",
+   "emotions": [
+    "worried",
+    "calm"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "left",
+    "right"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "From left to right: the fluffball on the left side, the bunny on the right side.",
+   "bg": 12,
+   "keyframe_prompt": "A cozy living room with a colorful rug and a small snack table. On the table, there is a small candy bowl and a plush toy on the rug. Soft warm light comes from a window, casting gentle shadows. The fluffball is sitting on the left side of the frame, looking away with a frown, ears slightly drooped. The bunny is on the right, holding a toothbrush in its front paws, standing calmly with a gentle expression. Both characters are facing the same direction, with the fluffball’s body slightly turned away from the bunny.",
+   "motion_prompt": "The fluffball’s ears slowly droop downward as it looks away, while the bunny gently holds the toothbrush in its front paws. The fluffball’s posture remains slightly slouched throughout, and its body remains still. The bunny’s ears wiggle slightly in a relaxed manner as it stands in place, holding the toothbrush with a calm and steady grip.",
+   "pace": "동화",
+   "keyframe_cast": [
+    "The fluffball is sitting with its body slightly turned away, ears drooped and eyes looking downward.",
+    "The bunny is standing calmly, holding a toothbrush in its front paws with a gentle, peaceful expression."
+   ],
+   "spots": [
+    0.2,
+    0.8
+   ],
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 8,
+   "start": 29.55,
+   "end": 32.766,
+   "lyrics": "퐁퐁이는 싫다며 요리조리 쏙쏙 숨어버리고 쌩~ 도망가기 바빴답니다.",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is crouched behind the couch with its head peeking out",
+   "emotions": [
+    "worried"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "A cozy living room with a colorful rug and a small snack table. The fluffball is crouched behind the couch, peeking out with its head slightly tilted forward, eyes wide with a nervous look. The fluffball's ears are partially tucked in, and its body is slightly hunched, showing fear and hesitation.",
+   "motion_prompt": "The fluffball slowly tilts its head forward, eyes wide with a nervous expression. Its ears remain partially tucked, and its body stays slightly hunched throughout the scene. The fluffball’s posture shows fear and hesitation, with a slight trembling in the body as if holding back from moving further.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 9,
+   "start": 32.766,
+   "end": 35.982,
+   "lyrics": "퐁퐁이는 싫다며 요리조리 쏙쏙 숨어버리고 쌩~ 도망가기 바빴답니다.",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is hiding under the table with its ears tucked in",
+   "emotions": [
+    "worried"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is crouched low under the table with its ears tucked in and its body slightly hunched, its front paws resting on the floor and its eyes wide with fear, looking up at the space above the table.",
+   "motion_prompt": "The fluffball slowly tucks its ears further inward and its body trembles slightly as if holding back from moving. Its eyes remain wide and fearful throughout the scene, with a slight twitch in the nose and a subtle lift of one front paw as if trying to find a way to escape.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 10,
+   "start": 35.982,
+   "end": 38.561,
+   "lyrics": "그러던 어느 날이었어요!",
+   "part": [
+    1,
+    1
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is sitting on the rug with a surprised look",
+   "emotions": [
+    "surprised"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting on the rug with both front paws gently covering its eyes, head slightly lowered, and ears slightly drooped, still in the same position as the previous scene but with a subtle shift in posture.",
+   "motion_prompt": "The fluffball slowly lifts one front paw slightly, as if trying to peek through its paws, while its ears tremble gently and its body remains still in the same spot, with a soft, subtle movement continuing throughout the scene.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 11,
+   "start": 38.561,
+   "end": 41.88,
+   "lyrics": "오늘도 달콤한 과자를 한입 앙~ 베어 무는데, 갑자기 퐁퐁이의 이빨이 찌릿찌릿!",
+   "part": [
+    1,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is holding its mouth with both front paws and looking at the candy",
+   "emotions": [
+    "surprised"
+   ],
+   "camera": "close-up, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting on the rug with both front paws gently covering its mouth, eyes wide with surprise, and head slightly lowered. The plush toy and candy bowl are visible on the table in the background.",
+   "motion_prompt": "The fluffball slowly lifts one front paw slightly, as if trying to peek through its paws, while its ears tremble gently and its body remains still in the same spot, with a soft, subtle movement continuing throughout the scene.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 12,
+   "start": 41.88,
+   "end": 45.198,
+   "lyrics": "오늘도 달콤한 과자를 한입 앙~ 베어 무는데, 갑자기 퐁퐁이의 이빨이 찌릿찌릿!",
+   "part": [
+    2,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is holding its mouth with both front paws and looking at the candy",
+   "emotions": [
+    "surprised"
+   ],
+   "camera": "close-up, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "A close-up view of the fluffball sitting on a colorful rug in a cozy living room. The fluffball is holding its mouth with both front paws, looking down at a small candy bowl on the snack table. The fluffball’s ears are slightly drooped, and its body is slightly tense, showing a moment of surprise.",
+   "motion_prompt": "The fluffball slowly lifts both front paws and gently places them over its mouth, looking down at the candy bowl with a slight tilt of the head. The ears remain slightly drooped throughout, and the body remains still, with a subtle shift in posture showing the surprise.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 13,
+   "start": 45.198,
+   "end": 47.636,
+   "lyrics": "너무너무 아팠어요.",
+   "part": [
+    1,
+    1
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is holding its mouth with both front paws and looking at the candy",
+   "emotions": [
+    "worried"
+   ],
+   "camera": "close-up, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting on the colorful rug with both front paws gently covering its mouth, looking down at the candy bowl with a slight tilt of the head. Its ears are slightly drooped, and its posture shows a subtle shift in tension.",
+   "motion_prompt": "The fluffball slowly lifts one front paw and places it over its mouth, then gently brings the second paw up to join it. The head tilts slightly toward the candy bowl, and the ears remain slightly drooped throughout. The body remains still, but the posture shows a small shift in movement as if adjusting to the pain.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 14,
+   "start": 47.636,
+   "end": 51.122,
+   "lyrics": "퐁퐁이는 눈물이 찔끔 났지요.",
+   "part": [
+    1,
+    1
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is holding its eyes with both front paws and looking down",
+   "emotions": [
+    "sad"
+   ],
+   "camera": "close-up, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting on the rug with both front paws gently covering its eyes, its head slightly lowered, and its ears drooping slightly. The posture is soft and subdued, showing a quiet moment of sadness.",
+   "motion_prompt": "The fluffball slowly lowers its head further, and its front paws remain gently covering its eyes as if trying to hide from something. The ears continue to droop slightly, and the body remains still but shows a subtle shift in posture, as if breathing in softly.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 15,
+   "start": 51.122,
+   "end": 54.252,
+   "lyrics": "그건 바로 퐁퐁이의 입속에 무시무시한 '충치 괴물'이 나타났기 때문이에요!",
+   "part": [
+    1,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is looking into the mirror with a worried expression",
+   "emotions": [
+    "worried"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting with its front paws gently covering its eyes, its head slightly lowered, and its ears drooping slightly. It is positioned in the center of the frame, in a cozy living room with soft pastel colors and a small candy bowl on the table.",
+   "motion_prompt": "The fluffball slowly lifts one front paw slightly, as if peeking through its paws, while its head remains slightly lowered. Its ears continue to droop gently, and its posture remains still but with a subtle, soft movement as if it is breathing in slowly and cautiously.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 16,
+   "start": 54.252,
+   "end": 57.383,
+   "lyrics": "그건 바로 퐁퐁이의 입속에 무시무시한 '충치 괴물'이 나타났기 때문이에요!",
+   "part": [
+    2,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is looking into the mirror with a worried expression",
+   "emotions": [
+    "worried"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "A cozy living room with soft pastel colors, a colorful rug, and a small snack table. The fluffball stands in the center of the scene, looking directly into the mirror with a worried expression. Its ears are slightly drooped, and its body is slightly tense, showing concern.",
+   "motion_prompt": "The fluffball slowly tilts its head slightly to the side, showing a subtle sign of worry. Its ears remain slightly drooped throughout, and its body language remains tense but calm, with a slight inward shift of the body as if listening closely to something unseen in the mirror.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 17,
+   "start": 57.383,
+   "end": 61.194,
+   "lyrics": "충치 괴물들은 뾰족한 포크를 들고 퐁퐁이의 하얀 이빨을 쿵쾅쿵쾅 부수고 있었어요.",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1,
+    4
+   ],
+   "description": "the cavity devil is holding a fork and poking at the fluffball's teeth with a sly grin",
+   "emotions": [
+    "worried",
+    "excited"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center",
+    "right"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "From left to right: the fluffball in the middle, the cavity devil on the right side.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting in the center of the cozy living room, slightly hunched with wide eyes, looking nervously toward the cavity devil. The cavity devil stands on the right side, holding a fork in one claw and tilting its head with a sly grin, poking the fluffball's teeth with playful intent. The scene is softly lit with warm pastel tones, and the plush toy on the rug is slightly out of focus in the background.",
+   "motion_prompt": "The fluffball’s ears slowly droop and its body slightly tenses as it looks away with a worried expression. The cavity devil wiggles its horns and slowly lifts the fork, poking the fluffball’s teeth with a small, playful motion, keeping the same sly grin throughout the scene.",
+   "pace": "동화",
+   "keyframe_cast": [
+    "The fluffball is sitting with its back slightly hunched and wide eyes fixed nervously toward the right side.",
+    "The cavity devil stands with one claw holding a fork and tilting its head with a sly grin, poking toward the left side's teeth."
+   ],
+   "spots": [
+    0.5,
+    0.8
+   ],
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 18,
+   "start": 61.194,
+   "end": 65.004,
+   "lyrics": "충치 괴물들은 뾰족한 포크를 들고 퐁퐁이의 하얀 이빨을 쿵쾅쿵쾅 부수고 있었어요.",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1,
+    4
+   ],
+   "description": "the cavity devil is holding a fork and poking at the fluffball's teeth with a sly grin",
+   "emotions": [
+    "worried",
+    "excited"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center",
+    "right"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "From left to right: the fluffball in the middle, the cavity devil on the right side.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting with its head slightly lowered, eyes wide and worried, and one front paw raised slightly. The cavity devil stands to the right, holding a fork with a sly grin, its horns wiggling playfully.",
+   "motion_prompt": "The fluffball’s ears slowly droop further and its body slightly tenses as it continues to look away with a worried expression. The cavity devil gently wiggles its horns and slowly moves the fork, poking at the fluffball’s teeth with a small, playful motion, keeping the same sly grin throughout the scene. The fluffball’s tail flicks slightly, and its ears twitch in reaction, but it remains still otherwise.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 19,
+   "start": 65.004,
+   "end": 67.961,
+   "lyrics": "엄마는 퐁퐁이에게 지금 당장 '칫솔 용사'가 출동해야 한다고 알려주었어요.",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1,
+    2
+   ],
+   "description": "the bunny is looking at the fluffball with a concerned expression",
+   "emotions": [
+    "worried",
+    "calm"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center",
+    "right"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "From left to right: the fluffball in the middle, the bunny on the right side.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting in the center of the living room, slightly hunched with wide eyes and a worried look, while the bunny stands to the right, looking at the fluffball with a calm and concerned expression. The fluffball's ears are slightly drooped, and its paws are curled tightly by its sides. The bunny's ears are perked up and its head is slightly tilted toward the fluffball, showing gentle concern.",
+   "motion_prompt": "The fluffball’s ears slowly droop further and its body slightly slouches as it looks down with concern. The bunny gently tilts its head toward the fluffball, its ears slightly wiggling with a soft, comforting presence. The movements are slow and subtle, with the fluffball’s paws remaining still and the bunny’s body remaining in place throughout the 3 seconds.",
+   "pace": "동화",
+   "keyframe_cast": [
+    "The fluffball sits in the center of the frame, slightly hunched with wide eyes and a worried look, paws curled tightly by its sides.",
+    "The bunny stands to the right, looking at the left side with a calm and concerned expression, head slightly tilted toward the left side."
+   ],
+   "spots": [
+    0.5,
+    0.8
+   ],
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 20,
+   "start": 67.961,
+   "end": 70.918,
+   "lyrics": "엄마는 퐁퐁이에게 지금 당장 '칫솔 용사'가 출동해야 한다고 알려주었어요.",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1,
+    2
+   ],
+   "description": "the bunny is looking at the fluffball with a concerned expression",
+   "emotions": [
+    "worried",
+    "calm"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center",
+    "right"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "From left to right: the fluffball in the middle, the bunny on the right side.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting with its front paws gently covering its eyes, its head slightly lowered, and its ears drooping slightly. The bunny is sitting to the right, looking at the fluffball with a calm and comforting expression, its ears slightly wiggling.",
+   "motion_prompt": "The fluffball slowly lifts one front paw and places it near its face, as if trying to look up but still feeling worried. Its ears droop slightly more at the end of the scene. The bunny remains in place, its ears gently wiggling throughout, showing a soft and reassuring presence.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 21,
+   "start": 70.918,
+   "end": 75.66,
+   "lyrics": "멋진 칫솔 용사는 뽀글뽀글 하얀 거품이 나는 강력한 치약 공격으로 충치 괴물을 단숨에 물리칠 수 있거든요!",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    3
+   ],
+   "description": "the toothbrush hero is holding a toothpaste tube and standing proudly",
+   "emotions": [
+    "calm"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The toothbrush hero in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "The toothbrush hero stands proudly in the center of the cozy living room, holding the toothpaste tube with one paw raised slightly as if about to use it. The bristles are gently swaying, and the hero's posture is confident but calm. The soft pastel lighting highlights the hero's position on the colorful rug, with the candy bowl and plush toy visible in the background.",
+   "motion_prompt": "The toothbrush hero slowly sways the bristles forward with a small, steady movement, keeping the body still and centered. The head tilts slightly to the side, and the tail sways gently from side to side as if breathing, continuing softly throughout the scene.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 22,
+   "start": 75.66,
+   "end": 80.401,
+   "lyrics": "멋진 칫솔 용사는 뽀글뽀글 하얀 거품이 나는 강력한 치약 공격으로 충치 괴물을 단숨에 물리칠 수 있거든요!",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    3
+   ],
+   "description": "the toothbrush hero is holding a toothpaste tube and standing proudly",
+   "emotions": [
+    "calm"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The toothbrush hero in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "The toothbrush hero stands in the center of the cozy living room, holding the toothpaste tube with both front paws raised proudly, head slightly tilted to one side, and the tail gently swaying from side to side, as if breathing calmly.",
+   "motion_prompt": "The toothbrush hero slowly sways the bristles forward with a small, steady movement, keeping the body still and centered. The head tilts slightly to the side, and the tail sways gently from side to side as if breathing, continuing softly throughout the scene.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 23,
+   "start": 80.401,
+   "end": 84.525,
+   "lyrics": "게다가 칫솔 용사가 지금 당장 충치 괴물을 쫓아내 주지 않으면, 퐁퐁이는 앞으로 이빨이 다 망가져서",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1,
+    2
+   ],
+   "description": "the fluffball is looking at the bunny with a worried expression",
+   "emotions": [
+    "worried",
+    "calm"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center",
+    "right"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "From left to right: the fluffball in the middle, the bunny on the right side.",
+   "bg": 12,
+   "keyframe_prompt": "A 2D cartoon scene showing the fluffball sitting in the center of a cozy living room, looking directly at the bunny with a worried expression. The fluffball's ears are slightly drooped, and its body is slightly hunched forward, showing concern. The bunny is sitting to the right, looking calmly at the fluffball with a gentle, reassuring expression. The background is warm and soft, with a colorful rug, a small snack table, and a candy bowl on the table. The lighting is soft and inviting, with pastel yellow, pink, and blue colors creating a cheerful yet comforting atmosphere.",
+   "motion_prompt": "The fluffball slowly tilts its head slightly downward, showing increasing concern, while its ears gently droop. The bunny remains still, with a calm and peaceful expression, watching the fluffball with gentle eyes. The movement is slow and subtle, as if the fluffball is gradually becoming more anxious, while the bunny remains steady and comforting throughout the 4 seconds.",
+   "pace": "동화",
+   "keyframe_cast": [
+    "The fluffball sits in the center of the room, ears drooped and body hunched forward with a worried expression.",
+    "The bunny sits to the right, looking calmly at the left side with a gentle, reassuring expression."
+   ],
+   "spots": [
+    0.5,
+    0.7
+   ],
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 24,
+   "start": 84.525,
+   "end": 88.65,
+   "lyrics": "게다가 칫솔 용사가 지금 당장 충치 괴물을 쫓아내 주지 않으면, 퐁퐁이는 앞으로 이빨이 다 망가져서",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1,
+    2
+   ],
+   "description": "the fluffball is looking at the bunny with a worried expression",
+   "emotions": [
+    "worried",
+    "calm"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center",
+    "right"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "From left to right: the fluffball in the middle, the bunny on the right side.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting on the rug, with both front paws gently covering its eyes, its head slightly lowered, and its ears gently drooping. The bunny is sitting to the right, watching the fluffball with a calm and peaceful expression.",
+   "motion_prompt": "The fluffball slowly lifts one front paw and places it near its face, as if trying to comfort itself. Its ears gradually droop further, and its body subtly shifts in place, showing increasing worry. The bunny remains still, watching with gentle eyes, as if offering silent support throughout the 4 seconds.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 25,
+   "start": 88.65,
+   "end": 91.457,
+   "lyrics": "평생~ 좋아하는 과자를 절대 먹을 수 없게 될지도 모른대요!",
+   "part": [
+    1,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1,
+    2
+   ],
+   "description": "the fluffball is looking at the bunny with a very worried expression",
+   "emotions": [
+    "worried",
+    "calm"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center",
+    "right"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "From left to right: the fluffball in the middle, the bunny on the right side.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball sits with both front paws gently covering its face, its head slightly lowered, and one front paw resting near its cheek, showing a quiet moment of concern. The bunny is seated to the right, watching with calm and gentle eyes.",
+   "motion_prompt": "The fluffball slowly lifts one front paw and places it near its face, as if trying to comfort itself. Its ears gradually droop further, and its body subtly shifts in place, showing increasing worry. The bunny remains still, watching with gentle eyes, as if offering silent support throughout the 2.8 seconds.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 26,
+   "start": 91.457,
+   "end": 94.263,
+   "lyrics": "평생~ 좋아하는 과자를 절대 먹을 수 없게 될지도 모른대요!",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1,
+    2
+   ],
+   "description": "the fluffball is looking at the bunny with a very worried expression",
+   "emotions": [
+    "worried",
+    "calm"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center",
+    "right"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "From left to right: the fluffball in the middle, the bunny on the right side.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting with its front paws slightly raised near its face, its head gently lowered, and one front paw lifted slightly as if trying to comfort itself. The bunny is seated nearby, watching with calm and gentle eyes.",
+   "motion_prompt": "The fluffball slowly lowers its head further, and its ears gradually droop as it continues to lift one front paw slightly. The bunny remains still, watching with gentle eyes throughout the scene. The fluffball's body subtly shifts in place, showing increasing worry, while the bunny stays in the same position, offering silent support.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 27,
+   "start": 94.263,
+   "end": 99.182,
+   "lyrics": "과자를 영영 못 먹게 된다는 엄청난 사실에 깜짝 놀란 퐁퐁이!",
+   "part": [
+    1,
+    1
+   ],
+   "shot": true,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is sitting with wide eyes and a shocked expression",
+   "emotions": [
+    "surprised"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "A cozy living room with a colorful rug and a small snack table. In the center of the scene, the fluffball is sitting with wide eyes and a shocked expression, frozen in place. The fluffball's ears are slightly pulled back, and its body is slightly tensed, showing surprise. The background is softly lit with pastel yellow and pink tones and soft blue accents.",
+   "motion_prompt": "The fluffball's eyes remain wide and shocked throughout the scene. Its ears slowly droop slightly, and its body subtly trembles as if holding back a gasp. The fluffball stays still, with only small, subtle movements in the ears and body to show the emotion of surprise.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "flash"
+  },
+  {
+   "id": 28,
+   "start": 99.182,
+   "end": 102.431,
+   "lyrics": "퐁퐁이는 충치 괴물을 물리치기 위해 우다다다 화장실로 쏜살같이 달려갔어요.",
+   "part": [
+    1,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is running toward the bathroom with determination",
+   "emotions": [
+    "determined"
+   ],
+   "camera": "wide shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting with both front paws covering its face and slightly lowering its head, looking down with wide eyes. Its ears are slightly drooped, showing a moment of worry and hesitation.",
+   "motion_prompt": "The fluffball slowly lifts one front paw, revealing its face with a determined look. Its ears gradually perk up, and its body subtly straightens as it prepares to move forward with determination.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 29,
+   "start": 102.431,
+   "end": 105.681,
+   "lyrics": "퐁퐁이는 충치 괴물을 물리치기 위해 우다다다 화장실로 쏜살같이 달려갔어요.",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 1,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is running toward the bathroom with determination",
+   "emotions": [
+    "determined"
+   ],
+   "camera": "wide shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 12,
+   "keyframe_prompt": "The fluffball is sitting with both front paws gently covering its face, its head slightly lowered, one front paw slightly raised, and ears slightly drooped, looking determined in the cozy living room.",
+   "motion_prompt": "The fluffball slowly lifts its head, its ears gradually perk up, and its body subtly straightens as it prepares to move forward with determination, its front paws still slightly raised, and its tail gently sways from side to side as it shows resolve.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 30,
+   "start": 105.681,
+   "end": 109.581,
+   "lyrics": "그리고는 칫솔 용사를 입에 물고, 위로 아래로 치카치카, 오른쪽 왼쪽 푸카푸카! 용감하게 양치질을 시작했답니다.",
+   "part": [
+    1,
+    3
+   ],
+   "shot": true,
+   "location": 2,
+   "cast": [
+    1,
+    3
+   ],
+   "description": "the fluffball is holding the toothbrush hero in its mouth and moving its head up and down",
+   "emotions": [
+    "determined",
+    "calm"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center",
+    "right"
+   ],
+   "background": "a bright bathroom with a white tile floor and a small sink, with a toothbrush on the counter and a small mirror on the wall, soft, even lighting from overhead lights, white and light blue with a soft pastel green accent",
+   "layout": "From left to right: the fluffball in the middle, the toothbrush hero on the right side.",
+   "bg": 13,
+   "keyframe_prompt": "A bright bathroom with soft pastel colors. The fluffball is standing in the center, holding the toothbrush hero in its mouth. Its ears are slightly wiggling with excitement, and its body is gently swaying from side to side. The toothbrush hero is in a relaxed stance, with its bristles slightly swaying as if smiling. The scene is calm and cheerful, with the fluffball showing determination and the toothbrush hero looking calm and proud.",
+   "motion_prompt": "The fluffball gently sways its body from side to side, showing excitement and determination. Its ears wiggle slightly as it holds the toothbrush hero in its mouth. The toothbrush hero’s bristles sway gently, as if moving with the motion of the brushing. The movement is slow and smooth, with no sudden or large motions. The scene remains still and focused on the gentle, confident action of brushing.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut",
+   "keyframe_cast": [
+    "The fluffball is standing with its ears slightly wiggling and its body gently swaying from side to side.",
+    "The toothbrush hero is standing in a relaxed stance with its bristles slightly swaying as if smiling."
+   ],
+   "spots": [
+    0.5,
+    0.5
+   ]
+  },
+  {
+   "id": 31,
+   "start": 109.581,
+   "end": 113.481,
+   "lyrics": "그리고는 칫솔 용사를 입에 물고, 위로 아래로 치카치카, 오른쪽 왼쪽 푸카푸카! 용감하게 양치질을 시작했답니다.",
+   "part": [
+    2,
+    3
+   ],
+   "shot": false,
+   "location": 2,
+   "cast": [
+    1,
+    3
+   ],
+   "description": "the fluffball is holding the toothbrush hero in its mouth and moving its head up and down",
+   "emotions": [
+    "determined",
+    "calm"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center",
+    "right"
+   ],
+   "background": "a bright bathroom with a white tile floor and a small sink, with a toothbrush on the counter and a small mirror on the wall, soft, even lighting from overhead lights, white and light blue with a soft pastel green accent",
+   "layout": "From left to right: the fluffball in the middle, the toothbrush hero on the right side.",
+   "bg": 13,
+   "keyframe_prompt": "The fluffball stands in the center of the bright bathroom, gently holding the toothbrush hero in its mouth. Its front paws are slightly raised, showing determination. Its ears are perked up, and its body is slightly tilted forward with a focused look.",
+   "motion_prompt": "The fluffball slowly moves its head up and down in a gentle, steady motion, as if carefully brushing its teeth. The toothbrush hero’s bristles sway smoothly with the motion. The fluffball’s ears wiggle slightly with each movement, and its body remains calm and centered. The action continues smoothly for the full duration of the scene, with a soft, confident rhythm.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 32,
+   "start": 113.481,
+   "end": 117.381,
+   "lyrics": "그리고는 칫솔 용사를 입에 물고, 위로 아래로 치카치카, 오른쪽 왼쪽 푸카푸카! 용감하게 양치질을 시작했답니다.",
+   "part": [
+    3,
+    3
+   ],
+   "shot": false,
+   "location": 2,
+   "cast": [
+    1,
+    3
+   ],
+   "description": "the fluffball is holding the toothbrush hero in its mouth and moving its head up and down",
+   "emotions": [
+    "determined",
+    "calm"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center",
+    "right"
+   ],
+   "background": "a bright bathroom with a white tile floor and a small sink, with a toothbrush on the counter and a small mirror on the wall, soft, even lighting from overhead lights, white and light blue with a soft pastel green accent",
+   "layout": "From left to right: the fluffball in the middle, the toothbrush hero on the right side.",
+   "bg": 13,
+   "keyframe_prompt": "The fluffball stands in the center of the bright bathroom, holding the toothbrush hero in its mouth. Its head is slightly lowered, and one front paw is gently raised toward the toothbrush hero, showing determination and focus.",
+   "motion_prompt": "The fluffball slowly lifts its head upward, then gently lowers it again, repeating the motion in a smooth and steady rhythm. The toothbrush hero's bristles sway gently with each movement. The fluffball's ears wiggle slightly with each motion, and its body remains calm and centered throughout the scene.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 33,
+   "start": 117.381,
+   "end": 120.749,
+   "lyrics": "칫솔 용사의 강력한 치약 거품 공격에 충치 괴물들은 \"아이고 무서워~\" 하며 입 밖으로 몽땅 도망쳐 버렸어요!",
+   "part": [
+    1,
+    3
+   ],
+   "shot": true,
+   "location": 2,
+   "cast": [
+    1,
+    3,
+    4
+   ],
+   "description": "the cavity devil is running away from the fluffball and the toothbrush hero with a scared look",
+   "emotions": [
+    "relieved",
+    "calm",
+    "worried"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "left",
+    "center",
+    "right"
+   ],
+   "background": "a bright bathroom with a white tile floor and a small sink, with a toothbrush on the counter and a small mirror on the wall, soft, even lighting from overhead lights, white and light blue with a soft pastel green accent",
+   "layout": "From left to right: the fluffball on the left side, the toothbrush hero in the middle, the cavity devil on the right side.",
+   "bg": 13,
+   "keyframe_prompt": "In a bright, colorful bathroom, the fluffball stands on the left, looking determined with its ears slightly perked and eyes focused forward. The toothbrush hero stands in the center, holding the toothpaste tube with a calm and confident posture. On the right, the cavity devil is crouched slightly, looking nervous with its horns twitching and its tail swishing back and forth, as if preparing to run away.",
+   "motion_prompt": "The cavity devil’s tail swishes gently from side to side, and its horns wiggle nervously. The fluffball’s ears flick slightly forward with a calm, focused expression, and the toothbrush hero’s bristles sway gently with a relaxed and proud stance.",
+   "pace": "동화",
+   "keyframe_cast": [
+    "The fluffball stands with its ears slightly perked and eyes focused forward, showing a determined expression.",
+    "The toothbrush hero holds the toothpaste tube with a calm and confident posture, standing in the center.",
+    "The cavity devil is crouched slightly, looking nervous with its horns twitching and tail swishing back and forth."
+   ],
+   "spots": [
+    0.08,
+    0.5,
+    0.92
+   ],
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 34,
+   "start": 120.749,
+   "end": 124.118,
+   "lyrics": "칫솔 용사의 강력한 치약 거품 공격에 충치 괴물들은 \"아이고 무서워~\" 하며 입 밖으로 몽땅 도망쳐 버렸어요!",
+   "part": [
+    2,
+    3
+   ],
+   "shot": false,
+   "location": 2,
+   "cast": [
+    1,
+    3,
+    4
+   ],
+   "description": "the cavity devil is running away from the fluffball and the toothbrush hero with a scared look",
+   "emotions": [
+    "relieved",
+    "calm",
+    "worried"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "left",
+    "center",
+    "right"
+   ],
+   "background": "a bright bathroom with a white tile floor and a small sink, with a toothbrush on the counter and a small mirror on the wall, soft, even lighting from overhead lights, white and light blue with a soft pastel green accent",
+   "layout": "From left to right: the fluffball on the left side, the toothbrush hero in the middle, the cavity devil on the right side.",
+   "bg": 13,
+   "keyframe_prompt": "The fluffball is sitting with its ears slightly forward and a calm, focused expression, the toothbrush hero stands with a relaxed and proud stance, and the cavity devil has its tail swishing gently and horns wiggling nervously.",
+   "motion_prompt": "The cavity devil’s tail swishes gently from side to side, and its horns wiggle nervously. The fluffball’s ears flick slightly forward with a calm, focused expression, and the toothbrush hero’s bristles sway gently with a relaxed and proud stance.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 35,
+   "start": 124.118,
+   "end": 127.486,
+   "lyrics": "칫솔 용사의 강력한 치약 거품 공격에 충치 괴물들은 \"아이고 무서워~\" 하며 입 밖으로 몽땅 도망쳐 버렸어요!",
+   "part": [
+    3,
+    3
+   ],
+   "shot": false,
+   "location": 2,
+   "cast": [
+    1,
+    3,
+    4
+   ],
+   "description": "the cavity devil is running away from the fluffball and the toothbrush hero with a scared look",
+   "emotions": [
+    "relieved",
+    "calm",
+    "worried"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "left",
+    "center",
+    "right"
+   ],
+   "background": "a bright bathroom with a white tile floor and a small sink, with a toothbrush on the counter and a small mirror on the wall, soft, even lighting from overhead lights, white and light blue with a soft pastel green accent",
+   "layout": "From left to right: the fluffball on the left side, the toothbrush hero in the middle, the cavity devil on the right side.",
+   "bg": 13,
+   "keyframe_prompt": "The fluffball is sitting with its ears slightly forward and a calm, focused expression, the toothbrush hero stands relaxed with bristles swaying gently, and the cavity devil stands with its tail swishing nervously and horns wiggling in fear.",
+   "motion_prompt": "The cavity devil’s tail swishes gently from side to side and its horns wiggle nervously. The fluffball’s ears flick slightly forward with a calm, focused expression. The toothbrush hero’s bristles sway gently with a relaxed and proud stance. The cavity devil takes a few small, hesitant steps backward, still looking scared.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 36,
+   "start": 127.486,
+   "end": 130.405,
+   "lyrics": "충치 괴물을 무찌르고 반짝반짝 튼튼한 이빨을 되찾은 퐁퐁이!",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 2,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is standing with a proud smile and bright eyes",
+   "emotions": [
+    "proud"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a bright bathroom with a white tile floor and a small sink, with a toothbrush on the counter and a small mirror on the wall, soft, even lighting from overhead lights, white and light blue with a soft pastel green accent",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 13,
+   "keyframe_prompt": "The fluffball stands in the center of the bright bathroom, facing the mirror with a proud and satisfied expression. Its ears are slightly raised and wagging with excitement, and its front paws are gently lifted as if in a small victory pose. The fluffball's eyes are wide and glowing with happiness, reflecting the soft pastel green accents in the room.",
+   "motion_prompt": "The fluffball's ears wag gently from side to side, and its front paws slowly raise and lower in a small, proud motion. Its body remains still, but its eyes continue to sparkle slightly as if still feeling the joy of the moment.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 37,
+   "start": 130.405,
+   "end": 133.325,
+   "lyrics": "충치 괴물을 무찌르고 반짝반짝 튼튼한 이빨을 되찾은 퐁퐁이!",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 2,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is standing with a proud smile and bright eyes",
+   "emotions": [
+    "proud"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a bright bathroom with a white tile floor and a small sink, with a toothbrush on the counter and a small mirror on the wall, soft, even lighting from overhead lights, white and light blue with a soft pastel green accent",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 13,
+   "keyframe_prompt": "The fluffball stands in the center of the bright bathroom, with its head slightly lowered and both front paws gently clasped in front of its chest, looking proud and content.",
+   "motion_prompt": "The fluffball slowly lifts its head, eyes sparkling, and its front paws move upward in a small, proud motion. Its ears wag gently from side to side, and its body subtly sways as if feeling the joy of the moment, all while remaining in the same spot.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 38,
+   "start": 133.325,
+   "end": 136.265,
+   "lyrics": "이제 퐁퐁이는 다시 맛있는 과자를 마음껏 먹을 수 있게 되었어요.",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 3,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is sitting at the table with a wide-eyed grin and a happy face",
+   "emotions": [
+    "happy"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a softly lit kitchen with a wooden floor and a small dining table, with a plate on the table and a glass of water, gentle golden light from the window, pastel beige and light green with soft yellow accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 14,
+   "keyframe_prompt": "A softly lit kitchen with a wooden floor and a small dining table. The fluffball is sitting at the table, facing the camera with a wide-eyed grin. Its front paws are raised in delight, and its ears are wagging excitedly. A plate and a glass of water are on the table, with gentle golden light coming through the window. The scene is in a 2D cartoon style with flat colors and clean outlines, suitable for children's animation.",
+   "motion_prompt": "The fluffball's front paws slowly rise and lower in a gentle, joyful motion. Its ears wag subtly from side to side, and its body slightly shakes with excitement. The fluffball remains seated at the table, with no movement of the body beyond small, expressive motions of the paws and ears throughout the 2.9-second scene.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 39,
+   "start": 136.265,
+   "end": 139.206,
+   "lyrics": "이제 퐁퐁이는 다시 맛있는 과자를 마음껏 먹을 수 있게 되었어요.",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 3,
+   "cast": [
+    1
+   ],
+   "description": "the fluffball is sitting at the table with a wide-eyed grin and a happy face",
+   "emotions": [
+    "happy"
+   ],
+   "camera": "medium shot, eye level",
+   "positions": [
+    "center"
+   ],
+   "background": "a softly lit kitchen with a wooden floor and a small dining table, with a plate on the table and a glass of water, gentle golden light from the window, pastel beige and light green with soft yellow accents",
+   "layout": "The fluffball in the middle of the picture.",
+   "bg": 14,
+   "keyframe_prompt": "The fluffball is sitting at the table with its front paws gently raised and its head slightly lowered, eyes wide with joy and a soft, happy expression on its face.",
+   "motion_prompt": "The fluffball's front paws slowly rise and lower in a gentle, joyful motion. Its ears wag subtly from side to side, and its body slightly shakes with excitement. The fluffball remains seated at the table, with no movement of the body beyond small, expressive motions of the paws and ears throughout the 2.9-second scene.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 40,
+   "start": 139.206,
+   "end": 143.964,
+   "lyrics": "물론, 과자를 다 먹고 난 후에는 칫솔 용사와 함께 깨끗하게 양치질하는 것도 절대 잊지 않았답니다!",
+   "part": [
+    1,
+    2
+   ],
+   "shot": true,
+   "location": 2,
+   "cast": [
+    1,
+    3
+   ],
+   "description": "the fluffball is holding the toothbrush hero in its mouth and moving its head up and down",
+   "emotions": [
+    "happy",
+    "calm"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center",
+    "right"
+   ],
+   "background": "a bright bathroom with a white tile floor and a small sink, with a toothbrush on the counter and a small mirror on the wall, soft, even lighting from overhead lights, white and light blue with a soft pastel green accent",
+   "layout": "From left to right: the fluffball in the middle, the toothbrush hero on the right side.",
+   "bg": 13,
+   "keyframe_prompt": "A bright bathroom with a white tile floor and a small sink. The fluffball is standing in the center, holding the toothbrush hero in its mouth, with a joyful expression on its face. The toothbrush hero is standing to the right, looking calm and confident. The scene is in a 2D cartoon style with flat colors and clean outlines, in a children's animation style.",
+   "motion_prompt": "The fluffball gently wags its ears excitedly and tilts its head with a grin. The toothbrush hero sways its bristles with a calm and confident look. The fluffball's front paws are raised slightly in delight, and its body moves gently from side to side as it holds the toothbrush hero in its mouth. The movement is slow and smooth, with a sense of joy and comfort throughout the scene.",
+   "pace": "동화",
+   "keyframe_cast": [
+    "The fluffball is standing upright with its paws slightly apart and its head tilted back in a joyful expression.",
+    "The toothbrush hero is standing slightly bent forward with arms relaxed at the sides and a calm, confident look on its face."
+   ],
+   "spots": [
+    0.5,
+    0.75
+   ],
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  },
+  {
+   "id": 41,
+   "start": 143.964,
+   "end": 148.722,
+   "lyrics": "물론, 과자를 다 먹고 난 후에는 칫솔 용사와 함께 깨끗하게 양치질하는 것도 절대 잊지 않았답니다!",
+   "part": [
+    2,
+    2
+   ],
+   "shot": false,
+   "location": 2,
+   "cast": [
+    1,
+    3
+   ],
+   "description": "the fluffball is holding the toothbrush hero in its mouth and moving its head up and down",
+   "emotions": [
+    "happy",
+    "calm"
+   ],
+   "camera": "full shot, eye level",
+   "positions": [
+    "center",
+    "right"
+   ],
+   "background": "a bright bathroom with a white tile floor and a small sink, with a toothbrush on the counter and a small mirror on the wall, soft, even lighting from overhead lights, white and light blue with a soft pastel green accent",
+   "layout": "From left to right: the fluffball in the middle, the toothbrush hero on the right side.",
+   "bg": 13,
+   "keyframe_prompt": "The fluffball is sitting with the toothbrush hero in its mouth, slightly tilting its head with a happy expression. Its front paws are gently raised, and its ears are slightly wiggling with excitement.",
+   "motion_prompt": "The fluffball gently moves its head from side to side while holding the toothbrush hero in its mouth. Its front paws slowly lift and lower with a joyful rhythm, and its ears wiggle softly as it continues to smile.",
+   "pace": "동화",
+   "overlay_text": "",
+   "effect": "none",
+   "transition": "cut"
+  }
+ ],
+ "mode": "tale",
+ "memos": {
+  "19f8e66e": {
+   "a": 2,
+   "b": 2,
+   "mode": "edit",
+   "text": "“퐁퐁이”의 왼쪽에 과자와 아이스크림들이 쌓여있고, “퐁퐁이”는 과자를 먹습니다.\n목도리에 달려있는 무지개색 별을 먹지 않습니다",
+   "start": null,
+   "end": null,
+   "state": "applied",
+   "saved": "2026-11-16 06:02",
+   "reasons": [
+    "broken",
+    "scene"
+   ],
+   "keep_bg": true,
+   "base": "edits/memo_19f8e66e_base.png"
+  },
+  "0eb9bb2f": {
+   "a": 3,
+   "b": 3,
+   "mode": "edit",
+   "text": "씬3와 이어지도록 합니다.\n입모양과 “퐁퐁이”의 형태가 깨지지 않도록 합니다.\n\n“퐁퐁이”의 오른쪽에 과자와 아이스크림이 쌓여있고 “퐁퐁이”는 과자들을 먹습니다.\n\n“퐁퐁이”의 목도리에 있는 무지개색 별을 먹지 않습니다",
+   "start": null,
+   "end": null,
+   "state": "applied",
+   "saved": "2026-11-16 06:04",
+   "reasons": [
+    "broken",
+    "scene"
+   ],
+   "keep_bg": true,
+   "base": "edits/memo_0eb9bb2f_base.png"
+  }
+ },
+ "lyric_times": {
+  "1": [
+   7.614,
+   11.51
+  ]
+ },
+ "story": {
+  "characters": [
+   "the fluffball",
+   "the bunny",
+   "the toothbrush hero",
+   "the cavity devil"
+  ],
+  "locations": [
+   "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "a bright bathroom with a white tile floor and a small sink, with a toothbrush on the counter and a small mirror on the wall, soft, even lighting from overhead lights, white and light blue with a soft pastel green accent",
+   "a softly lit kitchen with a wooden floor and a small dining table, with a plate on the table and a glass of water, gentle golden light from the window, pastel beige and light green with soft yellow accents"
+  ],
+  "moves": [
+   [
+    "wag ears excitedly",
+    "tilt head with a grin",
+    "raise front paws in delight",
+    "shake body from side to side"
+   ],
+   [
+    "wiggle ears playfully",
+    "nod happily",
+    "raise front paws in surprise",
+    "shake body from side to side"
+   ],
+   [
+    "sway bristles with a smile",
+    "point bristles forward",
+    "move arms in a brushing motion",
+    "step with a brave look",
+    "hold toothpaste tube proudly"
+   ],
+   [
+    "wiggle horns playfully",
+    "tilt head with a sly grin",
+    "wave fork in the air",
+    "twitch tail excitedly",
+    "duck and dodge"
+   ]
+  ],
+  "chorus_dance": ""
+ }
+}

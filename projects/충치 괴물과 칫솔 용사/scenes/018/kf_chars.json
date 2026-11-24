@@ -1,0 +1,23 @@
+{
+ "kf0_0.png": {
+  "sims": {
+   "the fluffball": 0.911,
+   "the cavity devil": 0.845
+  },
+  "problems": []
+ },
+ "kf0_1.png": {
+  "sims": {
+   "the fluffball": 0.916,
+   "the cavity devil": 0.855
+  },
+  "problems": []
+ },
+ "kf0_2.png": {
+  "sims": {
+   "the fluffball": 0.901,
+   "the cavity devil": 0.88
+  },
+  "problems": []
+ }
+}

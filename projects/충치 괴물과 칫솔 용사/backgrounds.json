@@ -1,0 +1,75 @@
+{
+ "list": [
+  {
+   "id": 1,
+   "prompt": "알록달록한 주방이 화면 전체를 채운다. 왼쪽에는 사탕 병이 놓인 식탁과 의자가 있고 창문으로 부드러운 금빛 햇살이 들어온다. 주방 오른쪽 바닥, 조리대 앞에 사탕·과자·아이스크림이 캐릭터 키보다 높게 수북이 쌓여 있다. 과자 더미도 주방 안에 놓여 같은 햇살을 받는다. 따뜻한 파스텔 색과 밝은 사탕 색.",
+   "en": "A colorful kitchen fills the entire screen. On the left, there is a table with a candy bottle and a chair, and soft golden sunlight comes in through the window. On the right side of the kitchen floor, in front of the countertop, candies, sweets, and ice cream are piled up higher than the character's height. The candy pile is also placed inside the kitchen and is illuminated by the same sunlight. Warm pastel colors and bright candy colors."
+  },
+  {
+   "id": 2,
+   "prompt": "A cheerful, light blue background filled with scattered, translucent white tooth icons and bubble-like shapes, creating a playful and clean dental-themed pattern. The scene is evenly lit with soft, bright illumination, emphasizing the gentle pastel tones and whimsical design.",
+   "en": "A cheerful, light blue background filled with scattered, translucent white tooth icons and bubble-like shapes, creating a playful and clean dental-themed pattern. The scene is evenly lit with soft, bright illumination, emphasizing the gentle pastel tones and whimsical design.",
+   "upload": true
+  },
+  {
+   "id": 3,
+   "prompt": "서재에 큰 테이블이 있습니다.",
+   "en": "There is a large table in the study."
+  },
+  {
+   "id": 4,
+   "prompt": "화면 왼쪽에 거대한 치아 한개가 존재합니다.",
+   "en": "There is one giant tooth on the left side of the screen."
+  },
+  {
+   "id": 5,
+   "prompt": "a bright bathroom with a sink and mirror, with toothbrush, toothpaste, mirror, sink and cushion, soft white light from above, clean white and light blue",
+   "en": "a bright bathroom with a sink and mirror, with toothbrush, toothpaste, mirror, sink and cushion, soft white light from above, clean white and light blue"
+  },
+  {
+   "id": 6,
+   "prompt": "화면 왼쪽에 충치가 생긴 큰 치아 한개가 위치합니다.",
+   "en": "A single large tooth with a cavity is located on the left side of the screen."
+  },
+  {
+   "id": 7,
+   "prompt": "화면 한 가운데에 다양한 과자들과 아이스크림이 존재합니다.\n그리고 그 과자들을 금지한다는 듯 화면 전페를 덮는 X포시가 빨갛게 존재합니다",
+   "en": "A variety of candies and ice creams are located in the center of the screen. A large red X sign covers the entire screen, as if prohibiting the sweets."
+  },
+  {
+   "id": 8,
+   "prompt": "하늘색 배경",
+   "en": "sky blue background"
+  },
+  {
+   "id": 9,
+   "prompt": "아늑한 집 주방. 나무 식탁과 의자 두 개, 식탁 위에 사탕 병 하나와 과자를 담은 작은 그릇 하나. 연한 크림색 벽과 연분홍 찬장, 물건은 적고 단순하게. 부드럽고 은은한 빛.",
+   "en": "Cozy kitchen in a house. A wooden table with two chairs, one candy bottle and a small bowl with candy on the table. Light cream-colored walls and a soft pink cabinet. The space is simple and minimal, with gentle and soft lighting."
+  },
+  {
+   "id": 10,
+   "prompt": "연한 하늘색 배경. 화면 왼쪽에 크고 둥근 하얀 이빨 하나가 서 있다. 그 밖의 물건은 없고 단순하게. 부드럽고 은은한 빛.",
+   "en": "A soft pastel blue background. On the left side of the screen, a large, round white tooth stands alone. Nothing else is present, and the scene is simple. The lighting is soft and subtle."
+  },
+  {
+   "id": 11,
+   "prompt": "단순하고 밝은 욕실. 세면대와 둥근 거울, 걸려 있는 수건 한 장. 연한 하늘색과 흰색 타일, 물건은 적고 단순하게. 부드럽고 은은한 빛.",
+   "en": "A simple and bright bathroom. A sink and a round mirror, one towel hanging on the wall. Light sky blue and white tiles, few and simple objects. Soft and subtle lighting."
+  },
+  {
+   "id": 12,
+   "prompt": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents",
+   "en": "a cozy living room with a colorful rug and a small snack table, with a small candy bowl on the table and a plush toy on the rug, soft warm light coming from a window with gentle shadows, pastel yellow and pink with soft blue accents"
+  },
+  {
+   "id": 13,
+   "prompt": "a bright bathroom with a white tile floor and a small sink, with a toothbrush on the counter and a small mirror on the wall, soft, even lighting from overhead lights, white and light blue with a soft pastel green accent",
+   "en": "a bright bathroom with a white tile floor and a small sink, with a toothbrush on the counter and a small mirror on the wall, soft, even lighting from overhead lights, white and light blue with a soft pastel green accent"
+  },
+  {
+   "id": 14,
+   "prompt": "a softly lit kitchen with a wooden floor and a small dining table, with a plate on the table and a glass of water, gentle golden light from the window, pastel beige and light green with soft yellow accents",
+   "en": "a softly lit kitchen with a wooden floor and a small dining table, with a plate on the table and a glass of water, gentle golden light from the window, pastel beige and light green with soft yellow accents"
+  }
+ ]
+}

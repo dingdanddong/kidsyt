@@ -1,0 +1,12 @@
+{
+ "attempt": 0,
+ "vlm": {
+  "c0_0.mp4": {
+   "ok": true,
+   "reason": "프레임 2~6에서 캐릭터의 옷·소품·특징이 원본과 일치하며, 몸 비율·색·무늬도 원본과 동일합니다. 원본에 없는 인물·동물, 글자·말풍선도 없으며, 미달 항목에 해당하는 이상한 표정이나 형태 변화도 없습니다. 다만, 프레임 7에서 캐릭터가 눈을 감고 팔을 가슴에 모으는 자세로 바뀌었지만, 이는 클립의 연기 방식에 따라 의도된 변화이므로 미달 항목에 해당하지 않습니다.",
+   "action": true,
+   "action_reason": "프레임 2~6에서 캐릭터가 눈을 반짝이며, 팔을 올리고 내리는 동작을 하고 있습니다. 이는 'The fluffball's ears wag gently from side to side, and its front paws slowly raise and lower in a small, proud motion'와 일치합니다."
+  }
+ },
+ "selected": "c0_0.mp4"
+}

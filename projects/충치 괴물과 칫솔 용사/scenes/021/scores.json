@@ -1,0 +1,25 @@
+{
+ "c0_0.mp4": {
+  "dino": 0.57,
+  "flicker": 10.31,
+  "chars": {
+   "the toothbrush hero": 0.79
+  },
+  "problems": [
+   "the toothbrush hero: 몸이 여러 조각으로 나뉨",
+   "움직임 적음 (변화량 0.79 < 1.0)"
+  ],
+  "motion": 0.79
+ },
+ "c1_0.mp4": {
+  "dino": 0.601,
+  "flicker": 4.88,
+  "chars": {
+   "the toothbrush hero": 0.793
+  },
+  "problems": [
+   "the toothbrush hero: 몸이 여러 조각으로 나뉨"
+  ],
+  "motion": 1.68
+ }
+}

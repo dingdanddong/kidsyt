@@ -1,0 +1,90 @@
+{
+ "01": {
+  "name": "정면",
+  "from": "01_a0.png",
+  "sim": 0.968,
+  "ok": true,
+  "style": "3d"
+ },
+ "02": {
+  "name": "옆 (왼쪽 보기)",
+  "from": "02_a0.png",
+  "sim": 0.841,
+  "ok": true,
+  "style": "3d"
+ },
+ "03": {
+  "name": "옆 (오른쪽 보기)",
+  "uploaded": true,
+  "style": "3d"
+ },
+ "04": {
+  "name": "뒤",
+  "from": "04_a1.png",
+  "sim": 0.822,
+  "ok": true,
+  "style": "3d"
+ },
+ "05": {
+  "name": "얼굴 클로즈업",
+  "uploaded": true,
+  "style": "3d"
+ },
+ "06": {
+  "name": "웃음",
+  "uploaded": true,
+  "style": "3d"
+ },
+ "07": {
+  "name": "놀람",
+  "from": "07_a1.png",
+  "sim": 0.968,
+  "ok": true,
+  "style": "3d"
+ },
+ "08": {
+  "name": "슬픔",
+  "uploaded": true,
+  "style": "3d"
+ },
+ "09": {
+  "name": "화남",
+  "from": "09_a0.png",
+  "sim": 0.968,
+  "ok": true,
+  "style": "3d"
+ },
+ "10": {
+  "name": "점프",
+  "from": "10_a0.png",
+  "sim": 0.871,
+  "ok": true,
+  "style": "3d"
+ },
+ "11": {
+  "name": "걷기",
+  "from": "11_a0.png",
+  "sim": 0.86,
+  "ok": true,
+  "style": "3d"
+ },
+ "12": {
+  "name": "달리기",
+  "from": "12_a0.png",
+  "sim": 0.858,
+  "ok": true,
+  "style": "3d"
+ },
+ "13": {
+  "name": "앉기",
+  "from": "13_a0.png",
+  "sim": 0.959,
+  "ok": true,
+  "style": "3d"
+ },
+ "14": {
+  "name": "인사",
+  "uploaded": true,
+  "style": "3d"
+ }
+}

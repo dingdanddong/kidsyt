@@ -1,0 +1,21 @@
+{
+ "sims": {
+  "the fluffball": 0.836,
+  "the toothbrush hero": 0.853
+ },
+ "boxes": {
+  "the fluffball": [
+   285,
+   275,
+   685,
+   665
+  ],
+  "the toothbrush hero": [
+   760,
+   278,
+   972,
+   662
+  ]
+ },
+ "problems": []
+}

@@ -1,0 +1,21 @@
+{
+ "sims": {
+  "the fluffball": 0.888,
+  "the cavity devil": 0.77
+ },
+ "boxes": {
+  "the fluffball": [
+   435,
+   280,
+   762,
+   672
+  ],
+  "the cavity devil": [
+   750,
+   235,
+   1150,
+   665
+  ]
+ },
+ "problems": []
+}
