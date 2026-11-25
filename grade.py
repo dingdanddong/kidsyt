@@ -1,8 +1,8 @@
-"""생성 영상 후보정: 키프레임에 맞춘다.
+"""생성 영상 후보정: 키프레임에 맞춘다. 합성할 영상이면 1080p로 키운다(--up, Real-ESRGAN).
 
-영상 모델(Wan 2.2 5B + FastWan 3스텝)은 첫 프레임만 키프레임과 같고, 1초 안에 어두워지고(밝기 −8~−12) 대비·채도가 올라 점토
-인형처럼 진해진다. 같은 시드로 가속(3스텝)만 빼고 정식 20스텝으로 만들면 색이 키프레임과 비슷하게 남아서(씬 1), 진한 색은
-가속 탓으로 본다. 정식 단계는 클립당 14분(5~6배)이고 움직임이 큰 씬은 오히려 뭉개져서, 색은 합성 때 여기서 되돌린다.
+영상 모델(Wan 2.2 5B + FastWan 가속)은 첫 프레임만 키프레임과 같고, 1초 안에 어두워지고 대비·채도가 올라 점토 인형처럼 진해진다.
+주원인은 가속 LoRA 세기다 (1.0에서 대비 ×1.85, 0.8 + 4단계에서 ×1.71 · ×1.51, docs/keyframe-video-gap.md). 정식 20스텝은 색은
+남지만 4.4배 걸리고 움직임이 줄어, 남은 색은 합성 때 여기서 되돌린다.
 예전에는 참고 영상(Veo로 만든 퐁퐁이)의 값으로 고정해서(조명 ×0.92, 번짐 25%) 키프레임보다 더 어둡고(−16) 흐렸다.
 
 순서 (Lab: L 0~100, a·b 색):
@@ -12,22 +12,35 @@
  3. 밝기: 평균을 목표 쪽으로 옮기고(최대 L_shift) 밝고 어두운 폭을 목표 비율로(L_gain 범위), strength만큼
  4. 색: a·b 평균을 목표 쪽으로 옮기고(최대 ab_shift) 색 퍼짐(채도)을 목표 비율로(ab_gain 범위), strength만큼
  5. 하이라이트 어깨: shoulder[0]을 넘는 밝기는 shoulder[1]에 점점 가까워진다 (흰색으로 날아가지 않게 = 눈부심)
+ 6. 어두운 쪽: 영상의 가장 어두운 2% 밝기를 키프레임 값으로 옮기고, 그보다 DARK_KNEE 위까지 이어 붙인다. 영상은 키프레임의
+    부드러운 갈색 선(밝기 35 안팎)을 거의 검정(8)으로 짙게 만드는데, 3의 대비만 줄이면 진짜 검정 선이 회색으로 뜬다
 첫 프레임은 키프레임과 같아 거의 그대로고, 화면 전체의 통계만 맞추므로 캐릭터 하나만 바뀐 색(검은 충치괴물이 남색으로)은 못 고친다.
+--up: 후보정한 프레임을 Real-ESRGAN realesr-animevideov3(BSD-3, 4배)로 키운 뒤 높이 UP_H로 줄인다. lanczos + cas보다 선이 단단하다
+(키프레임보다 날카롭다는 것을 알고 고름). 4:4:4로 써서 색 경계를 지킨다 (최종은 어차피 4:2:0이지만 경계 오차 −11%).
 
-실행: python grade.py <원본 영상> <결과 영상> [시작 그림] [끝 그림]  (pipeline.grade_clips가 씬마다 따로 띄운다)
+실행: python grade.py <원본 영상> <결과 영상> [시작 그림] [끝 그림] [--up]  (pipeline.grade_clips가 씬마다 따로 띄운다)
 """
 
+import hashlib
 import re
 import subprocess
 import sys
+import urllib.request
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter1d
 
-GRADE = {"strength": 1.0, "L_gain": (0.7, 1.4), "L_shift": 15.0, "ab_gain": (0.6, 1.3), "ab_shift": 8.0, "smooth": 3.0,
+GRADE = {"strength": 1.0, "L_gain": (0.5, 1.4), "L_shift": 15.0, "ab_gain": (0.6, 1.3), "ab_shift": 8.0, "smooth": 3.0,
          "shoulder": (92.0, 100.0)}
-VERSION = 2  # 계산이 바뀌면 올린다 (예전 후보정 파일을 다시 만든다). 2: 참고 영상 값 고정 → 키프레임에 맞추기
+# 3: 대비 한도 0.7 → 0.5 (씬 12개 중 10개가 0.7에 걸려 대비 +13%가 남았다) + 어두운 쪽 맞추기 + 4:4:4
+VERSION = 3  # 계산이 바뀌면 올린다 (예전 후보정 파일을 다시 만든다). 2: 참고 영상 값 고정 → 키프레임에 맞추기
+DARK_KNEE = 20.0  # 어두운 쪽 맞추기를 이어 붙이는 폭 (키프레임 어두운 밝기 + 이만큼, 최대 60)
+UP_H = 1080  # --up: 키운 뒤 높이 (1280×704 → 1964×1080, 합성이 양옆을 잘라 1920×1080)
+ESRGAN = ("https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-animevideov3.pth",
+          "b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d")
+ESRGAN_PATH = Path.home() / ".cache/kidsyt/realesr-animevideov3.pth"
 BATCH = 16  # 통계를 잴 때 한 번에 계산하는 프레임 수 (메모리)
 STEP = 4  # 통계는 가로세로 4px마다 잰다
 
@@ -58,8 +71,18 @@ def stats(lab):
     return lab.mean((-3, -2)), np.maximum(lab.std((-3, -2)), 1e-3)
 
 
+def dark_level(L):
+    """가장 어두운 2% 밝기의 평균 (어두운 선·그림자가 얼마나 짙은지)."""
+    q = np.percentile(L, 2)
+    return float(L[L <= q].mean())
+
+
+def image_lab(path, w, h):
+    return to_lab(np.asarray(Image.open(path).convert("RGB").resize((w, h)))[::STEP, ::STEP])
+
+
 def image_stats(path, w, h):
-    return stats(to_lab(np.asarray(Image.open(path).convert("RGB").resize((w, h)))[::STEP, ::STEP]))
+    return stats(image_lab(path, w, h))
 
 
 def frame_stats(frames, smooth):
@@ -72,8 +95,9 @@ def shoulder(L, knee, white):
     return np.where(L > knee, knee + (white - knee) * (1 - np.exp(-np.maximum(L - knee, 0) / (white - knee))), L)
 
 
-def grade_frames(frames, start=None, end=None, g=GRADE):
-    """frames [N, H, W, 3] uint8 → 후보정한 프레임. start·end: 시작·끝 그림의 stats (start가 없으면 어깨만, end가 없으면 내내 start)."""
+def grade_frames(frames, start=None, end=None, g=GRADE, dark=None):
+    """frames [N, H, W, 3] uint8 → 후보정한 프레임. start·end: 시작·끝 그림의 stats (start가 없으면 어깨만, end가 없으면 내내 start).
+    dark: (시작, 끝) 그림의 dark_level. 있으면 영상의 어두운 쪽을 그 값으로 맞춘다 (6)."""
     n, k = len(frames), g["strength"]
     m, s = frame_stats(frames, g["smooth"])
     if start is None:
@@ -86,12 +110,62 @@ def grade_frames(frames, start=None, end=None, g=GRADE):
     ls = np.clip(mt[:, 0] - m[:, 0], -g["L_shift"], g["L_shift"]) * k
     cg = 1 + (np.clip(np.hypot(st[:, 1], st[:, 2]) / np.hypot(s[:, 1], s[:, 2]), *g["ab_gain"]) - 1) * k
     cs = np.clip(mt[:, 1:] - m[:, 1:], -g["ab_shift"], g["ab_shift"]) * k
+    if dark:  # 프레임마다 3을 거친 뒤의 어두운 쪽 밝기 (시간으로 부드럽게) → 목표(시작 → 끝 그림)
+        raw = np.array([dark_level(to_lab(f[::STEP, ::STEP])[..., 0]) for f in frames])
+        od = gaussian_filter1d((raw - m[:, 0]) * lg + m[:, 0] + ls, g["smooth"], mode="nearest")
+        kd = np.linspace(dark[0], dark[1], n)
     out = np.empty_like(frames)
     for i in range(n):
         lab = to_lab(frames[i])
-        lab[..., 0] = shoulder((lab[..., 0] - m[i, 0]) * lg[i] + m[i, 0] + ls[i], *g["shoulder"])
+        L = shoulder((lab[..., 0] - m[i, 0]) * lg[i] + m[i, 0] + ls[i], *g["shoulder"])
+        if dark and od[i] < (knee := min(kd[i] + DARK_KNEE, 60.0)) and kd[i] < knee:
+            L = np.where(L < od[i], L + kd[i] - od[i], np.where(L < knee, kd[i] + (L - od[i]) * (knee - kd[i]) / (knee - od[i]), L))
+        lab[..., 0] = L
         lab[..., 1:] = (lab[..., 1:] - m[i, 1:]) * cg[i] + m[i, 1:] + cs[i]
         out[i] = from_lab(lab)
+    return out
+
+
+def esrgan():
+    """Real-ESRGAN realesr-animevideov3 (SRVGGNetCompact: 합성곱 18개 + PReLU, 4배). 처음 쓸 때 받아 해시를 확인한다."""
+    import torch
+    from torch import nn
+
+    if not ESRGAN_PATH.exists():
+        ESRGAN_PATH.parent.mkdir(parents=True, exist_ok=True)
+        part = ESRGAN_PATH.with_suffix(".part")
+        urllib.request.urlretrieve(ESRGAN[0], part)
+        if hashlib.sha256(part.read_bytes()).hexdigest() != ESRGAN[1]:
+            part.unlink()
+            raise RuntimeError("확대 모델 파일의 해시가 맞지 않습니다")
+        part.rename(ESRGAN_PATH)
+    layers = [nn.Conv2d(3, 64, 3, 1, 1), nn.PReLU(64)]
+    for _ in range(16):
+        layers += [nn.Conv2d(64, 64, 3, 1, 1), nn.PReLU(64)]
+    body = nn.ModuleList(layers + [nn.Conv2d(64, 48, 3, 1, 1)])
+    body.load_state_dict({k.removeprefix("body."): v for k, v in
+                          torch.load(ESRGAN_PATH, map_location="cpu", weights_only=True)["params"].items()})
+    dev = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+    return body.eval().to(dev), dev
+
+
+def upscale(frames, out_h=UP_H):
+    """[N, H, W, 3] uint8 → 높이 out_h (폭은 비율대로 짝수). 4배로 키운 뒤 bicubic(안티에일리어싱)으로 줄인다. 프레임당 0.1초(M5 Max)."""
+    import torch
+    import torch.nn.functional as F
+
+    body, dev = esrgan()
+    h, w = frames.shape[1:3]
+    out_w = round(w * out_h / h / 2) * 2
+    out = np.empty((len(frames), out_h, out_w, 3), np.uint8)
+    with torch.no_grad():
+        for i, f in enumerate(frames):
+            x = y = torch.from_numpy(f.copy()).to(dev).permute(2, 0, 1)[None].float() / 255
+            for layer in body:
+                y = layer(y)
+            y = F.pixel_shuffle(y, 4) + F.interpolate(x, scale_factor=4, mode="nearest")
+            y = F.interpolate(y.clamp(0, 1), size=(out_h, out_w), mode="bicubic", antialias=True).clamp(0, 1)
+            out[i] = (y[0].permute(1, 2, 0).cpu().numpy() * 255 + 0.5).astype(np.uint8)
     return out
 
 
@@ -111,24 +185,35 @@ def read_frames(path, w, h):
 
 
 def write_frames(frames, path, fps):
+    """합성 전용 중간 파일. x264는 4:4:4 (VideoToolbox는 4:2:0만)."""
     h, w = frames.shape[1:3]
-    for enc in (["-c:v", "libx264", "-preset", "medium", "-crf", "12"], ["-c:v", "h264_videotoolbox", "-b:v", "20M"]):
+    for enc in (["-c:v", "libx264", "-preset", "medium", "-crf", "12", "-pix_fmt", "yuv444p"],
+                ["-c:v", "h264_videotoolbox", "-b:v", "20M", "-pix_fmt", "yuv420p"]):
         p = subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", fps,
-                            "-i", "-", *enc, "-pix_fmt", "yuv420p", "-f", "mp4", str(path)], input=frames.tobytes())
+                            "-i", "-", *enc, "-f", "mp4", str(path)], input=frames.tobytes())
         if p.returncode == 0:
             return
     raise RuntimeError(f"후보정 영상을 쓰지 못했습니다: {path}")
 
 
-def grade_clip(src, dst, start_image=None, end_image=None, g=GRADE):
+def grade_clip(src, dst, start_image=None, end_image=None, g=GRADE, up=False):
     w, h, fps = probe(src)
     frames = read_frames(src, w, h)
-    ref = [image_stats(x, w, h) if x else None for x in (start_image, end_image)]
-    write_frames(grade_frames(frames, *ref, g), dst, fps)
+    labs = [image_lab(x, w, h) if x else None for x in (start_image, end_image)]
+    ref = [stats(x) if x is not None else None for x in labs]
+    dark = (dark_level(labs[0][..., 0]), dark_level((labs[1] if labs[1] is not None else labs[0])[..., 0])) if labs[0] is not None else None
+    out = grade_frames(frames, *ref, g, dark=dark)
+    if up:
+        try:
+            out = upscale(out)
+        except (OSError, RuntimeError, ImportError) as e:  # 모델을 못 받거나 못 올려도 후보정한 영상은 쓴다 (합성이 lanczos로 키운다)
+            print(f"확대 모델을 쓰지 못해 후보정만 합니다 ({src}): {type(e).__name__} {e}", file=sys.stderr)
+    write_frames(out, dst, fps)
 
 
 if __name__ == "__main__":
     try:
-        grade_clip(*(sys.argv[1:3] + [x or None for x in sys.argv[3:5]]))
+        args = [x for x in sys.argv[1:] if x != "--up"]
+        grade_clip(*(args[:2] + [x or None for x in args[2:4]]), up="--up" in sys.argv)
     except (StopIteration, AttributeError, ValueError, subprocess.CalledProcessError, RuntimeError, OSError) as e:
         sys.exit(f"후보정 실패 ({sys.argv[1]}): {type(e).__name__} {e}")  # 읽을 수 없는 영상: pipeline이 원본을 쓴다

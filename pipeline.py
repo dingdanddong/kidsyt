@@ -82,7 +82,10 @@ SCENE_MIN, SCENE_MAX = 3.0, 5.0
 # 화풍은 2D 하나: 윤곽선 있는 단색 면이라 작은 영상 모델(5B)이 프레임마다 다시 그려도 덜 무너졌다 (충치 괴물 씬 30·36: 키프레임
 # 유사도 2D 0.81·0.92, 3D 0.72·0.73). 3D 화풍은 지웠다 (2026-11). 키프레임·Animate 프롬프트, 기획 지시, 캐릭터 기준 그림·학습
 # 이미지가 이 문장을 쓴다. 2D 학습은 library/<이름>/2d/에 둔다
-STYLE = "2D cartoon, flat colors, clean outlines, children's animation style."
+# 셀 음영·평평한 빛으로 (2026-11, 화풍 B): 키프레임·배경 판의 빛줄기와 잔결이 줄었다. 키프레임 → 영상 진해짐은 측정상 거의 같다
+STYLE = ("2D cartoon, flat solid colors, simple cel shading, clean uniform outlines, even soft lighting, minimal texture, "
+         "children's animation style.")
+OLD_2D = "2D cartoon, flat colors, clean outlines, children's animation style."  # 그 전 2D 화풍 문장 (restyle이 바꾼다)
 # 3D 화풍 시절 기획이 프롬프트에 써 넣은 화풍 문장 (restyle이 2D 문장으로 바꾼다)
 OLD_3D = ("3D animated movie style, soft rounded shapes, smooth detailed materials, soft cinematic lighting with gentle "
           "shadows, children's animation.")
@@ -116,12 +119,13 @@ CLIP_CFG = 1.0  # FastWan은 cfg 1로 증류됐다 (cfg 1이면 부정 프롬프
 WAN_NEGATIVE = ("色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，"
                 "残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，"
                 "背景人很多，倒着走")
-# 클립 하나 생성 시간 (M5 Max, 3스텝 가속, 1280×704 + 참조 패널). 81프레임(24fps) 실측 146~160초 (2D 12fps 41프레임은 83~91초였다).
-# 예상 시간 안내에 쓴다
-CLIP_SEC = 155
+# 클립 하나 생성 시간 (M5 Max, LoRA 0.8 + 4단계 가속, 1280×704, 패널 없음). 실측 77프레임 120초, 81프레임 134초, 97프레임 160초
+# (예전 3스텝 + 참조 패널 81프레임은 146~160초). 예상 시간 안내에 쓴다
+CLIP_SEC = 135
 # 참조 패널: 영상 화면 오른쪽에 캐릭터 원본을 PANEL_W px 붙여 모든 프레임에서 고정하고 끝나면 잘라낸다 (workflows/i2v_ref.json,
-# comfy_nodes). 학습 없는 in-context 방식이라 효과는 샘플 곡으로 확인한다. 캔버스가 넓어져 클립 생성이 느려진다
-REF_PANEL = True
+# comfy_nodes). 학습 없는 in-context 방식. 꺼 둔다 (2026-11): 같은 시드로 짧은 씬 3 + 긴(두 조각) 씬 3을 비교하니 끈 쪽이 6씬 모두
+# 24~66% 빠르고 깜빡임이 적고 밝기가 키프레임에 가까웠다. 캐릭터 유사도도 9번 중 8번 같거나 높았고, 켠 쪽은 두 캐릭터 겹침이 한 번 나왔다
+REF_PANEL = False
 PANEL_W = 320
 GUTTER_W = 32  # 화면과 참조 패널 사이 여백 (comfy_nodes의 gutter_width). 모델이 경계에 그리는 칸막이 선(정식 단계는 거의 매 프레임, 3스텝 가속도 가끔)을 여기로 보낸다
 # 특수 동작: 씬에 뼈대(막대기 인간 등) 영상을 올리면 그 씬만 Wan Animate 2로 뼈대의 움직임을 캐릭터에 입힌다 (workflows/animate.json)
@@ -2493,7 +2497,9 @@ SPEECH = re.compile(r",?\s*\b(?:say|says|saying|shout|shouts|shouting|sing|sings
 NO_TEXT = "No text, letters or speech bubbles anywhere in the image."
 # 조명: 키프레임부터 화면의 12~15%가 거의 흰색이라 눈부셨다 (참고 영상 1.4%). 같은 시드로 이 문장과 아래 바꾸기를 넣으니
 # 실내(욕실)는 2~4%로 줄었다. 야외는 하늘·크림색 털 자체가 밝아 거의 그대로라 합성 때 후보정(grade.py)이 마저 누른다
-SOFT_LIGHT = "Soft diffused lighting, low contrast, no harsh highlights, no glare and no bright sun rays."
+# 뒤 문장(화풍 B, 2026-11): 배경 판에 창문 빛줄기·빛 번짐이 그려져 키프레임이 그대로 따라 그렸다
+SOFT_LIGHT = ("Soft diffused lighting, low contrast, no harsh highlights, no glare and no bright sun rays."
+              " Even flat lighting, simple flat shadows, no light beams, no glow.")
 HARSH_LIGHT = [  # LLM이 쓴 센 빛 표현 → 부드러운 말 (밝은 색·눈은 그대로: 뒤 두 낱말 안에 빛 낱말이 있을 때만)
     (re.compile(r"\b(?:bright|brilliant|strong|harsh|direct|dazzling|glaring|intense|blazing)\s+(?=(?:[\w-]+\s+){0,2}"
                 r"(?:sun|sunlight|sunshine|light|lighting|daylight|glow|rays?)\b)", re.I), "soft "),
@@ -3713,15 +3719,17 @@ def _fx_file(fx_dir, name, spec, make):
     return out
 
 
-# 재생성(편집 화면 미리보기)은 휴대폰에서도 빨리 받아 보게 720p, 최종 생성은 1080p 고화질
-PREVIEW = {"size": (1280, 720), "bitrate": "4M", "file": "preview.mp4", "audio": "192k"}
+# 재생성(편집 화면 미리보기)은 휴대폰에서도 빨리 받아 보게 720p, 최종 생성은 1080p 고화질. 미리보기 8M: 4M보다 PSNR 40.0 → 42.5dB
+PREVIEW = {"size": (1280, 720), "bitrate": "8M", "file": "preview.mp4", "audio": "192k"}
 # 최종: Mac 하드웨어 인코더(고정 비트레이트)보다 x264 slow·CRF 16이 같은 크기에서 훨씬 깨끗하다 (유튜브가 다시 압축해도 차이가 남는다).
 # x264가 없는 ffmpeg면 하드웨어 인코더를 높은 비트레이트로
 FINAL = {"size": (OUT_W, OUT_H), "bitrate": "30M", "file": "final.mp4", "audio": "320k",
          "x264": ["-preset", "slow", "-crf", "16", "-profile:v", "high"]}
 LOUD = "I=-14:TP=-1.5:LRA=11"  # 유튜브 기준 음량 (EBU R128 loudnorm, 2패스)
-# 같은 배경 컷끼리 색·밝기 맞추기: 그 배경 컷들의 가운뎃값 쪽으로 STRENGTH만큼 (의도한 차이까지 지우지 않게 범위를 묶는다)
-COLOR_STRENGTH = 0.7
+# 같은 배경 컷끼리 색·밝기 맞추기: 그 배경 컷들의 가운뎃값 쪽으로 STRENGTH만큼 (의도한 차이까지 지우지 않게 범위를 묶는다).
+# 꺼 둔다 (2026-11): 후보정이 씬마다 키프레임에 맞춘 뒤라, 새 컷 경계의 색 차이는 키프레임끼리 화면 내용 차이였다 (상관 0.94,
+# 앞 장면에만 까만 충치괴물). 0.7이면 장면 전체 색을 옮겨 키프레임과의 차이가 2.7배가 되고 컷 안 씬끼리는 오히려 더 튀었다
+COLOR_STRENGTH = 0.0
 COLOR_GAIN = (0.85, 1.15)
 COLOR_SHIFT = 12  # 0~255 밝기에서 채널마다 최대 이동
 SFX_FOLLOW = (-12.0, 6.0)  # 효과음 크기를 노래 음량에 따라 옮기는 범위 (dB)
@@ -3729,6 +3737,7 @@ SFX_FOLLOW = (-12.0, 6.0)  # 효과음 크기를 노래 음량에 따라 옮기�
 # (키프레임) → 끝 그림(다음 씬 키프레임) 쪽으로 되돌린다. 원본 클립과 검수는 그대로 두고 합성할 때만 쓴다
 # (graded/<씬>_<해시>.mp4, 영상·시작·끝 그림이 바뀌면 다시 만든다)
 GRADE_ON = True
+UPSCALE = True  # 후보정하면서 Real-ESRGAN으로 1080p로 키운다 (grade.py --up). 끄면 합성이 lanczos로 키운다
 GRADE_JOBS = 4  # 동시에 후보정하는 클립 수 (클립당 메모리 약 1.5GB)
 GRADED = "graded"
 
@@ -3747,7 +3756,7 @@ def graded_path(proj, s, scenes=None):
     if not GRADE_ON or not clip.exists():
         return None
     key = [[f.stat().st_size, f.stat().st_mtime_ns] if f and f.exists() else None for f in (clip, *grade_refs(proj, s, scenes))]
-    key += [grade.GRADE, grade.VERSION]
+    key += [grade.GRADE, grade.VERSION] + ([grade.UP_H] if UPSCALE else [])
     return f"{GRADED}/{s['id']:03d}_{hashlib.sha1(json.dumps(key).encode()).hexdigest()[:12]}.mp4"
 
 
@@ -3790,7 +3799,8 @@ def grade_clips(proj, scenes):
             finish()
         part, refs = out[raw].replace(".mp4", ".part.mp4"), grade_refs(proj, scene_of[raw], scenes)
         running.append((raw, part, subprocess.Popen([sys.executable, str(Path(grade.__file__).resolve()), raw, part,
-                                                      *(str(f.resolve()) if f else "" for f in refs)], cwd=proj)))
+                                                      *(str(f.resolve()) if f else "" for f in refs), *(["--up"] if UPSCALE else [])],
+                                                     cwd=proj)))
     while running:
         finish()
     used = set(out.values())
@@ -3826,6 +3836,8 @@ def color_fixes(proj, scenes):
     """같은 배경 문장의 씬끼리 색·밝기를 맞추는 채널별 (곱, 더하기) {씬 번호: [(g, o)×3]}. 컷이 바뀔 때 같은 장소인데 색감이
     튀는 것을 줄인다. 그 배경 씬들 통계의 가운뎃값 쪽으로 COLOR_STRENGTH만큼만, 곱은 COLOR_GAIN, 이동은 COLOR_SHIFT 안으로.
     바꿔 넣은 영상, 배경 문장이 없는 씬, 그 배경에 혼자인 씬은 그대로 둔다."""
+    if not COLOR_STRENGTH:
+        return {}
     groups = {}
     for s in scenes:
         if s.get("source") or not s.get("background") or not (st := clip_color(proj, s)):
@@ -4045,8 +4057,10 @@ def compose(proj, quality=None):
     norm = (f"loudnorm={LOUD}:measured_I={got['input_i']}:measured_TP={got['input_tp']}:measured_LRA={got['input_lra']}:"
             f"measured_thresh={got['input_thresh']}:offset={got['target_offset']}:linear=true" if got else f"loudnorm={LOUD}")
     audio = f"{_audio(k, *range(k + 1, k + 1 + len(extra)))},{norm},aresample=48000[aout]"
-    graph = (";".join(parts) + f";{chain},ass=lyrics.ass:fontsdir={fonts},"
-             f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[out];{audio}")
+    # setparams: ffmpeg 7은 필터를 거친 프레임의 색 정보가 인코더 옵션(-color_primaries·-color_trc)보다 우선해서, 이게 없으면
+    # 원색·전달 특성이 '미지정'으로 남는다 (행렬만 BT.709)
+    graph = (";".join(parts) + f";{chain},ass=lyrics.ass:fontsdir={fonts},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
+             f"setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[out];{audio}")
     video = (["-c:v", "libx264", *q["x264"]] if q.get("x264") and _has_encoder("libx264")
              else ["-c:v", "h264_videotoolbox", "-b:v", q["bitrate"]])
     tmp = q["file"].replace(".mp4", ".tmp.mp4")
@@ -4220,8 +4234,8 @@ def clip_fps(video):
 
 
 def restyle(text):
-    """3D 화풍 시절 기획이 프롬프트에 써 넣은 화풍 문장·낱말('3D animated scene')을 2D로 바꾼다 (예전 프로젝트의 프롬프트)."""
-    return re.sub(r"\b3D\b", "2D", text.replace(OLD_3D, STYLE))
+    """예전 기획이 프롬프트에 써 넣은 화풍 문장(3D 시절, 그 전 2D)·낱말('3D animated scene')을 지금 화풍으로 바꾼다."""
+    return re.sub(r"\b3D\b", "2D", text.replace(OLD_3D, STYLE).replace(OLD_2D, STYLE))
 
 
 def set_setting(proj, key, value):

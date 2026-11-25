@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 import pipeline as p
+p.UPSCALE = False  # 작은 시험 클립이라 확대 모델(Real-ESRGAN)은 끈다 (확대는 test_quality.py)
 
 # ffmpeg는 .venv/bin에만 있다: PATH에 없는 데서 띄워도 찾는다 (앱 밖에서 띄운 실행이 첫 영상에서 멈췄다)
 import subprocess as _sp  # noqa: E402
@@ -422,8 +423,8 @@ for name in ("i2v.json", "i2v_ref.json"):
     wf = wf_of(name)
     kinds = {v["class_type"]: v["inputs"] for v in wf.values()}
     assert "KSampler" not in kinds and kinds["KSamplerSelect"]["sampler_name"] == "lcm", name
-    assert [float(x) for x in kinds["ManualSigmas"]["sigmas"].split(",")] == [1.0, 0.9397, 0.8452, 0.0]
-    assert "FastWan" in kinds["LoraLoaderModelOnly"]["lora_name"]
+    assert [float(x) for x in kinds["ManualSigmas"]["sigmas"].split(",")] == [1.0, 0.9397, 0.8452, 0.6, 0.0]
+    assert "FastWan" in kinds["LoraLoaderModelOnly"]["lora_name"] and kinds["LoraLoaderModelOnly"]["strength_model"] == 0.8
     assert kinds["CFGGuider"]["cfg"] == "{{CFG}}" and "{{NEGATIVE}}" in [v["inputs"].get("text") for v in wf.values()]
     assert kinds["ImageFromBatch"]["batch_index"] == "{{LAST}}" and "SaveImage" in kinds and links_ok(wf), name
 assert (p.CLIP_CFG, p.SEEDS, p.CLIP_TRIES) == (1.0, 1, 2) and "倒着走" in p.WAN_NEGATIVE
@@ -477,6 +478,8 @@ p.comfy = lambda workflow, images, out, files=None, also=(), **kw: calls.append(
 p._drive_clip = lambda src, out, frames: out.write_text("x")
 p.comfy_has = lambda node, *inputs: True
 out = d / "scenes/000/c0_0.mp4"
+assert p.REF_PANEL is False  # 기본은 꺼 둠 (2026-11 비교). 아래는 켰을 때 경로도 확인한다
+default_panel, p.REF_PANEL = p.REF_PANEL, True
 p._clip(d, s, out, None, ["the pup"], 1, 96)
 p._clip(d, s, out, d / "drive.mp4", ["the pup"], 1, 96)
 p._clip(d, s, out, None, ["the pup"], 1, 96, end=d / "scenes/000/keyframe.png")  # 끝 프레임 고정 (FLF)
@@ -495,6 +498,7 @@ assert all(a == [d / "scenes/000/c0_0_last.png"] and kw["last"] == 95 and kw["fr
 assert calls[0][3]["panel"] == p.PANEL_W and "the pup" in calls[1][3]["prompt"] and calls[1][3]["pose"] == "The pup hops."
 assert calls[3][3]["panel"] == 0
 assert p.panel_image(d, [1, 1]).size == (p.PANEL_W, p.H)
+p.REF_PANEL = default_panel
 # 긴 씬(5초, 120프레임): 한 번에 CLIP_FRAMES_MAX(101)까지만 (넘으면 메모리가 모자라 스왑), 그 마지막 프레임에서 나머지를 한 번 더
 # 만들어(끝 프레임 고정은 뒤 조각에) 이어 붙인다. 마지막 프레임 PNG는 완성 영상의 n-1번째 = 뒤 조각의 rest-1번째
 calls.clear()
@@ -510,7 +514,7 @@ def fake_comfy(workflow, images, out, files=None, also=(), **kw):
 
 p.comfy, p.comfy_has = fake_comfy, lambda node, *inputs: True
 p._clip(d, s, out, None, ["the pup"], 1, 120, end=d / "scenes/000/keyframe.png")
-assert p.CLIP_FRAMES_MAX == 101 and [(c[1], c[3]["frames"], c[3]["last"]) for c in calls] == [(["REF"], 101, 100), (["END", "REF"], 21, 19)]
+assert p.CLIP_FRAMES_MAX == 101 and [(c[1], c[3]["frames"], c[3]["last"]) for c in calls] == [([], 101, 100), (["END"], 21, 19)]  # 패널 끔(기본)
 assert calls[1][4].getpixel((0, 0)) == (0, 0, 255)  # 뒤 조각은 앞 조각의 마지막 프레임에서 시작
 assert len(p._frames(out)) == 101 + 21 - 1 and (d / "scenes/000/c0_0_last.png").exists()
 assert not list((d / "scenes/000").glob("part*"))  # 조각은 지운다
@@ -1030,7 +1034,7 @@ p.compose(d)
 a = args[0]
 graph = a[a.index("-filter_complex") + 1]
 assert "scale=1280:720:force_original_aspect_ratio=increase" in graph and "crop=1280:720" in graph and a[-1] == "preview.tmp.mp4"
-assert (d / "preview.mp4").exists() and (d / "final.mp4").exists() and a[a.index("-b:v") + 1] == "4M"
+assert (d / "preview.mp4").exists() and (d / "final.mp4").exists() and a[a.index("-b:v") + 1] == "8M"
 assert a[a.index("-c:v") + 1] == "h264_videotoolbox"
 assert f"overlay=x={round(p.LOGO_MARGIN * 720 / 1080)}" in graph and any(str(x).startswith("fx/720p/logo_") for x in a)
 # x264가 없는 ffmpeg면 최종도 하드웨어 인코더 (높은 비트레이트)
@@ -1160,6 +1164,7 @@ p.LIBRARY = real_lib
 # 예전 3D 화풍으로 기획한 프롬프트의 화풍 문장·낱말은 2D로
 assert p.restyle(sc[0]["keyframe_prompt"]) == f"A 2D animated scene showing the pup. {p.STYLE}"
 assert p.restyle("The pup hops.") == "The pup hops."
+assert p.restyle("A room. " + p.OLD_2D) == "A room. " + p.STYLE  # 그 전 2D 화풍 문장도 지금 문장으로
 # 초당 프레임이 다른 클립(예전 2D 12fps): 씬 길이를 영상 모델의 초당 프레임으로 센다 (3.3초 → 24fps 79, 12fps 40), 움직임은 초당 값이라 초당 프레임과 상관없이 같다
 assert p.scene_frames(sc[0]) == 79 and p.scene_frames(sc[0], 12) == 40
 moving24 = np.stack([blob(40 + 2 * t) for t in range(24)])

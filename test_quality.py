@@ -13,6 +13,8 @@ from PIL import Image
 
 import pipeline as p
 
+p.UPSCALE = False  # 작은 시험 클립이라 확대 모델(Real-ESRGAN)은 끈다 (확대는 test_quality.py)
+
 p.CALIB_LOG = Path(tempfile.mkdtemp()) / "calibration.jsonl"  # 보정 기록·기준값은 시험용 폴더에 (진짜 기록을 더럽히지 않게)
 p.THRESHOLDS = p.CALIB_LOG.with_name("thresholds.json")
 
@@ -113,6 +115,8 @@ sc = [{"id": 0, "background": "숲"}, {"id": 1, "background": "숲"}, {"id": 2, 
       {"id": 3, "background": "바다"},  # 그 배경에 혼자: 그대로
       {"id": 4, "background": "숲", "source": {"scene": 1}},  # 바꿔 넣은 영상: 그대로
       {"id": 5}]  # 배경 문장 없음: 그대로
+assert p.COLOR_STRENGTH == 0 and p.color_fixes(d, sc) == {}  # 기본은 꺼 둠 (컷 경계 색 차이는 키프레임끼리 내용 차이)
+real_strength, p.COLOR_STRENGTH = p.COLOR_STRENGTH, 0.7  # 켰을 때 계산은 그대로 확인한다
 fx = p.color_fixes(d, sc)
 assert set(fx) == {1}, fx  # 0·2는 가운뎃값 그대로
 (gr, orr), (gg, og), (gb, ob) = fx[1]
@@ -123,6 +127,7 @@ for g, o, m, s, med in ((gr, orr, 130, 30, 100), (gb, ob, 70, 10, 100)):
 lut = p._lut(fx[1])
 assert lut.startswith("lutrgb=r='clip(val*") and lut.endswith("',") and ":g='clip(val*" in lut and ",0,255)'" in lut
 p.clip_color = real_cc
+p.COLOR_STRENGTH = real_strength
 # 실제 영상의 색 통계: 작게 줄인 프레임 평균·표준편차, 영상이 바뀌지 않으면 color.json 값
 sd = p.scene_dir(d, 0)
 sd.mkdir(parents=True)
@@ -285,6 +290,18 @@ g2 = grade.grade_frames(np.repeat(kf[None], 24, 0), ref, grade.stats(kf2))
 assert abs(Lm(g2[0]) - Lm(kf)) < 2 and abs(Lm(g2[-1]) - (Lm(kf) - 10)) < 2, (Lm(g2[0]), Lm(g2[-1]), Lm(kf))
 # 시작 그림이 없으면 하이라이트 어깨만 (흰색이 없는 화면은 그대로)
 assert np.abs(grade.grade_frames(clip[:4]).astype(int) - clip[:4]).max() <= 1
+# 어두운 쪽 맞추기: 영상이 키프레임의 갈색 선(밝기 약 35)을 거의 검정으로 짙게 만들면 키프레임 값으로 되돌린다.
+# 대비만 줄이면(어두운 쪽 맞추기 없이) 한도 0.5에서 선이 키프레임보다 밝게 뜬다
+kfd = np.full((48, 64, 3), 235, np.uint8); kfd[::6] = (100, 70, 50)  # 밝은 면 + 갈색 선
+vid = np.repeat(np.where(kfd < 200, kfd // 6, 250).astype(np.uint8)[None], 12, 0)  # 선은 거의 검정, 면은 더 밝게
+dk = grade.dark_level(grade.to_lab(kfd)[..., 0])
+on = grade.dark_level(grade.to_lab(grade.grade_frames(vid, grade.stats(grade.to_lab(kfd)), dark=(dk, dk))[6])[..., 0])
+off = grade.dark_level(grade.to_lab(grade.grade_frames(vid, grade.stats(grade.to_lab(kfd)))[6])[..., 0])
+assert abs(on - dk) < 2 < abs(off - dk), (on, off, dk)
+# 확대 모델(받아 둔 경우만): 높이를 맞추고 폭은 비율대로 짝수. 단색 면은 조금 밝아진다 (빨강 200 → 204, 모델 자체 성질)
+if grade.ESRGAN_PATH.exists():
+    big = grade.upscale(np.full((2, 36, 64, 3), (200, 120, 60), np.uint8), 72)
+    assert big.shape == (2, 72, 128, 3) and np.abs(big.reshape(-1, 3).mean(0) - (200, 120, 60)).max() < 6
 # 흰 화면은 키프레임도 흰색이어도 눈부시게 날아가지 않는다
 white = np.full((4, 32, 32, 3), 255, np.uint8)
 assert grade.to_lab(grade.grade_frames(white, grade.stats(grade.to_lab(white[0]))))[..., 0].max() < 98

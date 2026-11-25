@@ -266,7 +266,9 @@
    ],
    "filename_prefix": "kidsyt/animate",
    "format": "auto",
-   "format.codec": "auto"
+   "format.codec": "h264",
+   "format.codec.encoding": "re-encode",
+   "format.codec.encoding.crf": 10.0
   }
  },
  "23": {

@@ -14,6 +14,8 @@ from PIL import Image
 import editor
 import pipeline as p
 
+p.UPSCALE = False  # 작은 시험 클립이라 확대 모델(Real-ESRGAN)은 끈다 (확대는 test_quality.py)
+
 p.CALIB_LOG = Path(tempfile.mkdtemp()) / "calibration.jsonl"  # 보정 기록·기준값은 시험용 폴더에 (진짜 기록을 더럽히지 않게)
 p.THRESHOLDS = p.CALIB_LOG.with_name("thresholds.json")
 

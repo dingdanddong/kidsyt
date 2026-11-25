@@ -128,7 +128,9 @@
    ],
    "filename_prefix": "kidsyt/clip",
    "format": "auto",
-   "format.codec": "auto"
+   "format.codec": "h264",
+   "format.codec.encoding": "re-encode",
+   "format.codec.encoding.crf": 10.0
   }
  },
  "13": {
@@ -139,7 +141,7 @@
     0
    ],
    "lora_name": "Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors",
-   "strength_model": 1.0
+   "strength_model": 0.8
   }
  },
  "14": {
@@ -175,7 +177,7 @@
  "17": {
   "class_type": "ManualSigmas",
   "inputs": {
-   "sigmas": "1.0, 0.9397, 0.8452, 0.0"
+   "sigmas": "1.0, 0.9397, 0.8452, 0.6, 0.0"
   }
  },
  "18": {
