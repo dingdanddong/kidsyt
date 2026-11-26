@@ -417,17 +417,17 @@ def wf_of(name):
     return json.loads((p.WORKFLOWS / name).read_text())
 
 
-# 영상 샘플러: FastWan 학습 궤적(lcm, 시그마 1.0→0.94→0.85, 3스텝, cfg 1). 기본 KSampler는 쓰지 않는다. 마지막 프레임은 PNG로도 저장.
-# cfg·부정 프롬프트는 pipeline이 채운다 (cfg 1이면 부정 프롬프트는 계산되지 않는다)
+# 영상 샘플러: FastWan 궤적을 약하게 (lcm, LoRA 0.6, 8단계, cfg 2). 기본 KSampler는 쓰지 않는다. 마지막 프레임은 PNG로도 저장.
+# cfg·부정 프롬프트는 pipeline이 채운다 (cfg 2라 젤리 낱말을 더한 부정 프롬프트가 걸린다)
 for name in ("i2v.json", "i2v_ref.json"):
     wf = wf_of(name)
     kinds = {v["class_type"]: v["inputs"] for v in wf.values()}
     assert "KSampler" not in kinds and kinds["KSamplerSelect"]["sampler_name"] == "lcm", name
-    assert [float(x) for x in kinds["ManualSigmas"]["sigmas"].split(",")] == [1.0, 0.9397, 0.8452, 0.6, 0.0]
-    assert "FastWan" in kinds["LoraLoaderModelOnly"]["lora_name"] and kinds["LoraLoaderModelOnly"]["strength_model"] == 0.8
+    assert [float(x) for x in kinds["ManualSigmas"]["sigmas"].split(",")] == [1.0, 0.9397, 0.8452, 0.75, 0.6, 0.45, 0.3, 0.15, 0.0]
+    assert "FastWan" in kinds["LoraLoaderModelOnly"]["lora_name"] and kinds["LoraLoaderModelOnly"]["strength_model"] == 0.6
     assert kinds["CFGGuider"]["cfg"] == "{{CFG}}" and "{{NEGATIVE}}" in [v["inputs"].get("text") for v in wf.values()]
     assert kinds["ImageFromBatch"]["batch_index"] == "{{LAST}}" and "SaveImage" in kinds and links_ok(wf), name
-assert (p.CLIP_CFG, p.SEEDS, p.CLIP_TRIES) == (1.0, 1, 2) and "倒着走" in p.WAN_NEGATIVE
+assert (p.CLIP_CFG, p.SEEDS, p.CLIP_TRIES) == (2.0, 1, 2) and "倒着走" in p.WAN_NEGATIVE and "jelly-like" in p.WAN_NEGATIVE
 assert wf_of("i2v_ref.json")["8"]["inputs"]["gutter_width"] == "{{GUTTER}}" and p.GUTTER_W % 16 == 0
 # 참조 패널: 패널 latent → 디코드 → 잘라낸 화면이 영상·마지막 프레임으로. 토큰별 시간값 노드가 LoRA와 샘플링 사이에
 wf = wf_of("i2v_ref.json")
@@ -680,7 +680,7 @@ kinds = {v["class_type"]: v["inputs"] for v in sent.values()}
 assert kinds["LoadImage"]["image"] in ("up1", "up2") and kinds["ImageFromBatch"]["batch_index"] == 7
 assert kinds["KidsytWanRefPanelLatent"]["panel_width"] == 32 and "{{" not in json.dumps(sent)
 assert kinds["KidsytWanRefPanelLatent"]["gutter_width"] == 32
-assert kinds["CFGGuider"]["cfg"] == 1.0 and p.WAN_NEGATIVE in [v["inputs"].get("text") for v in sent.values()]
+assert kinds["CFGGuider"]["cfg"] == 2.0 and p.WAN_NEGATIVE in [v["inputs"].get("text") for v in sent.values()]
 # 진행 상황 질문에 ComfyUI가 늦게 답해도(메모리 부족) 멈추지 않고 다시 묻는다
 late, real_get = [], FakeHttp.get
 FakeHttp.get = staticmethod(lambda url, params=None, **kw: (late.append(kw.get("timeout")), (_ for _ in ()).throw(FakeHttp.TimeoutException("늦음")))[1]
@@ -809,8 +809,8 @@ ks = {"keyframe_prompt": "It hops.", "background": "a farm", "camera": "close-up
 assert "It hops. Camera: close-up, low angle. The background" in p.keyframe_text(ks)
 assert "Camera" not in p.keyframe_text({"keyframe_prompt": "x", "background": "a farm"})  # 예전 기획
 
-# FLF: 컷 안 이어지는 씬은 자기 키프레임(앞 씬 키프레임을 고쳐 그림)에서 시작하고, 각 씬 영상은 다음 씬 키프레임에서 끝난다.
-# 뼈대 영상(Animate) 씬 다음은 끝을 고정할 수 없어 예전처럼 마지막 프레임에서 잇는다
+# FLF: 컷 안 이어지는 씬은 자기 키프레임(앞 씬 키프레임을 고쳐 그림)에서 시작하고, END_ANCHOR면 각 씬 영상은 다음 씬 키프레임에서
+# 끝난다 (기본은 끔). 뼈대 영상(Animate) 씬 다음은 끝을 고정할 수 없어 예전처럼 마지막 프레임에서 잇는다
 d = Path(tempfile.mkdtemp())
 (d / "characters").mkdir()
 Image.new("RGB", (8, 8), "white").save(d / "characters/1.png")
@@ -820,6 +820,8 @@ sc = [{"id": i, "start": i * 4.0, "end": i * 4.0 + 4, "shot": i in (0, 3), "cast
 p._save(d / "manifest.json", {"story": {"characters": ["the pup"]}, "scenes": sc})
 assert [p.anchored(d, s) for s in sc] == [False, True, True, False, True]
 assert [p.start_image(d, s).name for s in sc] == ["keyframe.png"] * 5
+assert p.END_ANCHOR is False and [p.end_image(d, s) for s in sc] == [None] * 5
+p.END_ANCHOR = True
 assert [p.end_image(d, s) and p.end_image(d, s).parent.name for s in sc] == ["001", "002", None, "004", None]
 p.set_drive_video(d, 1, b"v")  # 1번 씬을 뼈대 영상으로: 2번은 1번 마지막 프레임에서 잇고 1번은 끝을 고정하지 않는다
 assert [p.anchored(d, s) for s in sc] == [False, True, False, False, True] and p.end_image(d, sc[1]) is None
@@ -845,6 +847,12 @@ assert order == ["000", "001", "002", "003", "004"], order
 m1 = [m for m in made if m[0] == "001"]
 assert all(m[1] == (16, 9) for m in m1)  # 첫 참조 = 0번 씬 키프레임 (16×9로 그린 그림)
 assert m1[0][2].startswith("Edit the first reference image. pose 1") and "Keep the same place" in m1[0][2]
+# 구도 번갈아: 컷 첫 씬에서 홀수 번째(1·4번)는 카메라를 가까이, 짝수 번째(2번)는 구도 그대로
+prompt_of = {m[0]: m[2] for m in made}
+assert [p.closer(s, sc) for s in sc] == [False, True, False, False, True]
+for k, close in (("001", True), ("002", False), ("004", True)):
+    assert ("close-up shot" in prompt_of[k] and "the pup's head" in prompt_of[k]) == close, k
+    assert ("camera framing" in prompt_of[k]) != close, k
 assert all((d / f"scenes/{i:03d}/keyframe.png").exists() for i in range(5))
 p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
 # 영상: 키프레임이 모두 있으니 한 바퀴에 모든 씬을 만들고, 컷 안에서는 다음 씬 키프레임을 끝으로 준다
@@ -856,6 +864,7 @@ rounds = []
 p.judge = lambda proj, s: (rounds.append(s["id"]), (p.scene_dir(proj, s["id"]) / "clip.mp4").write_text("x"))
 p.clips(d)
 assert rounds == [0, 1, 2, 3, 4] and ends == {0: "001", 1: "002", 2: None, 3: "004", 4: None}
+p.END_ANCHOR = False
 # 시도를 다 쓴 씬(시도 횟수를 줄이기 전에 다시 만들기로 했던 씬)은 더 만들지 않고 바로 검수(구제·대체)로
 (d / "scenes/002/clip.mp4").unlink()
 p._save(d / "scenes/002/qa.json", {"attempt": p.CLIP_TRIES, "vlm": {}})
@@ -979,8 +988,10 @@ assert "\\k" not in ass and "Lyric,,0,0,0,,반짝 반짝" in ass and "Pretendard
 
 # 합성: 그래픽이 있는 씬만 그래픽 영상을 얹고, 타이틀·로고를 얹은 뒤 자막, 마지막에 BT.709 YUV로 한 번만 바꾼다
 (d / "song.wav").write_text("x")
+p.GRADE_ON = False  # 가짜 클립이라 후보정은 끈다
 for i in range(3):
     p.scene_dir(d, i).mkdir(parents=True, exist_ok=True)
+    (p.scene_dir(d, i) / "clip.mp4").write_text("x")
 logo = Image.new("RGBA", (200, 100), (0, 0, 255, 255))
 buf = __import__("io").BytesIO()
 logo.save(buf, "PNG")
@@ -1047,26 +1058,32 @@ p.drop_videos(d)
 assert not (d / "preview.mp4").exists() and not (d / "final.mp4").exists()
 
 # 겹치는 전환 (진짜 ffmpeg로 합성): 길이는 씬 길이 합 그대로. 밀어내기 한가운데(컷 순간)는 왼쪽이 앞 컷·오른쪽이 뒤 컷,
-# 겹쳐 바뀜은 컷 순간 두 색이 반씩. 뒤 씬 글자는 겹치는 동안이 아니라 씬 처음(앞에 붙인 프레임 뒤)부터 나온다
+# 겹쳐 바뀜은 컷 순간 두 색이 반씩. 뒤 씬 글자는 겹치는 동안이 아니라 씬 처음(앞에 붙인 프레임 뒤)부터 나온다.
+# 전환 없는 경계(씬 3)는 0.2초(SOFT_LAP) 겹친다. 영상이 없는 씬 3은 시작 그림 정지 컷(fill.mp4)으로 채운다 (clip.mp4는 비워 둔다)
 import subprocess  # noqa: E402
 
 p.GRADE_ON = False  # 단색 클립으로 전환 모양을 보는 시험이라 후보정(grade.py)은 끈다 (후보정은 test_quality.py)
 d = Path(tempfile.mkdtemp())
 xs = [{"id": i, "start": 2 * i, "end": 2 * i + 2, "shot": True, "overlay_text": "", "effect": "none", "transition": t}
-      for i, t in enumerate(("cut", "push_left", "fade"))]
-xs[1]["overlay_text"] = "짠"
+      for i, t in enumerate(("cut", "push_left", "fade", "cut"))]
+xs[1]["overlay_text"], xs[3]["shot"] = "짠", False
 p._save(d / "manifest.json", {"scenes": xs})
 p._save(d / "align.json", {"lines": []})
 for i, c in enumerate(("red", "blue", "lime")):
     p.scene_dir(d, i).mkdir(parents=True)
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={c}:s=1280x704:r=24:d=2", "-pix_fmt", "yuv420p",
                     str(p.scene_dir(d, i) / "clip.mp4")], check=True)
-subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=6", str(d / "song.wav")], check=True)
+p.scene_dir(d, 3).mkdir()
+Image.new("RGB", (1280, 704), "magenta").save(p.scene_dir(d, 3) / "start.png")
+subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=8", str(d / "song.wav")], check=True)
 p.compose(d, {"size": (320, 180), "file": "x.mp4", "audio": "64k", "x264": ["-preset", "ultrafast"]})
 raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(d / "x.mp4"), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                      capture_output=True, check=True).stdout
 v = np.frombuffer(raw, np.uint8).reshape(-1, 180, 320, 3).astype(int)
-assert len(v) == 6 * p.FPS, len(v)
+assert len(v) == 8 * p.FPS, len(v)
+assert (p.scene_dir(d, 3) / "fill.mp4").exists() and not (p.scene_dir(d, 3) / "clip.mp4").exists()
+c6 = 6 * p.FPS  # 초록 → 자홍: 0.2초 앞뒤는 한 색, 컷 순간은 두 색이 섞인다
+assert v[c6 - 3, 90, 160, 0] < 30 < 225 < v[c6 + 3, 90, 160, 0] and 40 < v[c6, 90, 160, 0] < 215, v[c6 - 3:c6 + 4, 90, 160]
 mid = v[2 * p.FPS].mean(0)  # 밀어내기 한가운데: 빨강이 왼쪽으로 반쯤 밀려나 있고 파랑이 오른쪽에서 반쯤 들어와 있다
 assert mid[:150, 0].min() > 200 > mid[:150, 2].max() and mid[170:, 2].min() > 200 > mid[170:, 0].max(), mid[::20]
 px = v[4 * p.FPS, 90, 160]  # 겹쳐 바뀜 한가운데: 파랑 반 + 초록(lime) 반
@@ -1320,7 +1337,7 @@ Image.new("RGB", (8, 8)).save(p.bg_image(d, 1))
 p.scene_dir(d, 1).mkdir(parents=True)
 Image.new("RGB", (8, 8)).save(p.scene_dir(d, 1) / "keyframe.png")
 bgs, real = [], (p._keyframe, p.comfy_free)
-p._keyframe = lambda proj, s, chars, names, bg, lock=None, prev=None: (bgs.append(bg and bg.parent.name),
+p._keyframe = lambda proj, s, chars, names, bg, lock=None, prev=None, close=False: (bgs.append(bg and bg.parent.name),
                                                                         Image.new("RGB", (8, 8)).save(p.start_image(proj, s)))
 p.comfy_free = lambda: None
 p.keyframes(d)
@@ -1830,7 +1847,7 @@ sc = [{"id": i, "start": i * 3.0, "end": i * 3.0 + 3, "shot": i == 0, "cast": [1
        "keyframe_prompt": f"pose {i}", "motion_prompt": f"move {i}"} for i in range(4)]
 p._save(d / "manifest.json", {"mode": "tale", "story": {"characters": ["the fluffball"]}, "scenes": sc})
 bases, real = [], (p._keyframe, p.comfy_free)
-p._keyframe = lambda proj, s, chars, names, bg, lock=None, prev=None: (bases.append(prev and prev.parent.name),
+p._keyframe = lambda proj, s, chars, names, bg, lock=None, prev=None, close=False: (bases.append(prev and prev.parent.name),
                                                                         Image.new("RGB", (8, 8)).save(p.start_image(proj, s)))
 p.comfy_free = lambda: None
 p.keyframes(d)
@@ -1949,8 +1966,10 @@ p._save(d / "manifest.json", {"scenes": [
 ]})
 q_ = p.PREVIEW if p._has_encoder("h264_videotoolbox") else p.PREVIEW | {"x264": ["-preset", "ultrafast", "-crf", "23"]}
 p.compose(d, q_)
-nb = subprocess.check_output(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
-                              "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(d / q_["file"])], text=True).strip()
+import re  # noqa: E402
+
+nb = re.findall(r"frame=\s*(\d+)", subprocess.run(["ffmpeg", "-i", str(d / q_["file"]), "-map", "0:v:0", "-c", "copy", "-f", "null", "-"],
+                                                   capture_output=True, text=True).stderr)[-1]  # 맥에는 ffprobe가 없다
 assert int(nb) == 120, nb
 
 # 학습 프롬프트(training/prompts.json): 유아 부적합 과장 표정·화난 표정 제외 확인

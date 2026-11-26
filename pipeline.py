@@ -89,10 +89,11 @@ OLD_2D = "2D cartoon, flat colors, clean outlines, children's animation style." 
 # 3D 화풍 시절 기획이 프롬프트에 써 넣은 화풍 문장 (restyle이 2D 문장으로 바꾼다)
 OLD_3D = ("3D animated movie style, soft rounded shapes, smooth detailed materials, soft cinematic lighting with gentle "
           "shadows, children's animation.")
-# 영상 모델이 만드는 초당 프레임. 2D도 24fps로 되돌렸다 (사용자 요청, 2026-11). 12fps(On Twos: 한 그림을 두 프레임씩, 합성 때
-# 24fps로 늘림)는 생성이 40~46% 빨랐지만 영상 모델이 프레임마다 비슷한 만큼 움직여 초당 움직임이 줄었다 (달리는 씬은 절반).
-# 8fps는 소품이 사라지고 손이 번진다. 예전에 12fps로 만든 클립도 합성은 된다 (clip_fps가 클립의 초당 프레임을 읽는다)
-GEN_FPS = 24
+# 영상 모델이 만드는 초당 프레임. 12fps(On Twos: 한 그림을 두 프레임씩, 합성 때 24fps로 늘림)로 만든다 (2026-11 2차 시험, 사용자 선택).
+# 24fps로 만들면 팔다리가 젤리처럼 흐느적거렸고, 12장은 생성 시간이 절반이다. 영상 모델은 fps를 모르고 장 사이를 비슷하게 움직여서
+# 초당 움직임은 조금 줄어든다 (달리는 씬은 예전 시험에서 절반). 8fps는 소품이 사라지고 손이 번진다.
+# 24fps로 만든 예전 클립도 합성은 된다 (clip_fps가 클립의 초당 프레임을 읽는다)
+GEN_FPS = 12
 # 씬당 후보 수와 시도 횟수: 후보 1개를 만들어 검수하고, 미달이면 시드를 바꿔 1개 더 (시도마다 후보 SEEDS개). 다 쓰고도 통과한
 # 후보가 없으면 움직임만 모자란 후보(구제), 그것도 없으면 대체 화면(줌·서서히 바뀜)으로 간다. 고칠 씬은 편집기 메모로.
 # 예전에는 후보 3개 × 1번 (셋 중 검수가 고름)
@@ -109,18 +110,23 @@ TALE_SHOT_MAX = 4
 # 뭉개진 프레임을 물려받아 컷 안에서 변형이 쌓였다. 끝을 고정하면 움직임이 그 사이를 채우게 돼 관절이 꺾이는 일도 줄 것으로 본다
 # (Wan 2.2 5B는 끝 프레임 조건으로 학습되지 않아 효과는 샘플 곡으로 확인한다). False면 예전처럼 마지막 프레임에서 잇는다
 ANCHORS = True
+# 끝 프레임 고정(FLF)은 끈다 (2026-11 2차 시험): 켜면 끝 몇 프레임이 다음 키프레임으로 겹쳐 미끄러졌다(끝 몰림 18~39%).
+# 대신 컷 안 이어지는 씬은 구도를 번갈아 바꿔 그리고(anchor_text) 합성 때 씬 경계를 0.2초 겹쳐(SOFT_LAP) 튐을 가린다
+END_ANCHOR = False
 # 영상 생성: Wan 2.2 5B + FastWan 3스텝 가속 (lcm, cfg 1, workflows/i2v*.json). 정식 단계(가속 없이 uni_pc 20스텝, cfg 5)도
 # 시험했다 (충치 괴물 씬 1·30·36, 2D·3D): 가만히 있는 씬은 색이 키프레임과 비슷하게 남아 더 좋았지만, 달리기·두 캐릭터 씬은
 # 프롬프트를 곧이곧대로 따라 뒤돌아 달려가거나('욕실 쪽으로') 띠 효과를 그리고('힘차게') 화면이 뿌옇거나 소품이 손에서 떨어졌다.
 # 가속은 프롬프트를 약하게 따라 첫 장면을 살짝 움직여 형태를 지켰다. 클립당 시간도 5~6배(약 14분)라 가속을 쓴다.
 # 가속이 진하게 바꾸는 색(1초 안에 어두워지고 채도·대비가 오름)은 합성 때 후보정(grade.py)이 키프레임에 맞춰 되돌린다
-CLIP_CFG = 1.0  # FastWan은 cfg 1로 증류됐다 (cfg 1이면 부정 프롬프트는 계산하지 않는다)
-# Wan 공식 부정 프롬프트 (워크플로의 {{NEGATIVE}}). cfg가 1보다 클 때만 걸린다
+# 가속을 약하게 (2026-11 2차 시험, 사용자 선택 B2): LoRA 0.6 + 8단계 + cfg 2 + 부정 프롬프트에 젤리 낱말. LoRA 0.8 + 4단계 + cfg 1보다
+# 깜빡임이 줄었다 (S30 1.4→0.8). 시간은 S19 1.8배, S30 4.5배
+CLIP_CFG = 2.0  # FastWan은 cfg 1로 증류됐지만 LoRA를 약하게 걸면 cfg 2가 부정 프롬프트를 살린다 (cfg 1이면 부정 프롬프트는 계산하지 않는다)
+# Wan 공식 부정 프롬프트 (워크플로의 {{NEGATIVE}}) + 젤리처럼 흐느적거리는 움직임 낱말. cfg가 1보다 클 때만 걸린다
 WAN_NEGATIVE = ("色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，"
                 "残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，"
-                "背景人很多，倒着走")
-# 클립 하나 생성 시간 (M5 Max, LoRA 0.8 + 4단계 가속, 1280×704, 패널 없음). 실측 77프레임 120초, 81프레임 134초, 97프레임 160초
-# (예전 3스텝 + 참조 패널 81프레임은 146~160초). 예상 시간 안내에 쓴다
+                "背景人很多，倒着走，rubbery, jelly-like, morphing, melting limbs, elastic stretching, fast motion")
+# 클립 하나 생성 시간 (M5 Max, LoRA 0.6 + 8단계 + cfg 2, 1280×704, 12fps, 패널 없음). 실측 37프레임 115초, 53프레임 162초,
+# 65프레임 464~489초(스왑). 예전 LoRA 0.8 + 4단계 + cfg 1(24fps)은 81프레임 134초. 예상 시간 안내에 쓴다
 CLIP_SEC = 135
 # 참조 패널: 영상 화면 오른쪽에 캐릭터 원본을 PANEL_W px 붙여 모든 프레임에서 고정하고 끝나면 잘라낸다 (workflows/i2v_ref.json,
 # comfy_nodes). 학습 없는 in-context 방식. 꺼 둔다 (2026-11): 같은 시드로 짧은 씬 3 + 긴(두 조각) 씬 3을 비교하니 끈 쪽이 6씬 모두
@@ -157,7 +163,8 @@ FLICKER_MAX = 4.0  # 프레임 간 변화량 최대치 / 중앙값 이하 (깜�
 MOTION_MIN = 2.0
 # 동화(그림책)는 표정·작은 몸짓이라 숨쉬듯 들썩(1.3) 정도도 통과시킨다. 정지(0)만 거른다. 2.0이면 차분한 후보를 버리고 더 움직이는
 # 후보를 골랐다 (충치 괴물 동화: 42씬 중 3씬이 '움직임 적음', 2씬은 줌으로 대체)
-TALE_MOTION_MIN = 1.0
+# 2026-11 2차 시험: 동화는 한 부위만 아주 작게 움직이게 해서(TALE_MOTION_FIELD) 움직임 기준을 끈다 (값은 scores에 기록만)
+TALE_MOTION_MIN = 0
 # 이보다 크면 유아가 보기에 너무 빠른 후보: 버리지는 않고 느린 후보를 먼저 고른다 (judge). 편집 화면 타임라인에 '빠름'으로 표시.
 # 응가송 실측(캐릭터별 상자): 폴짝 뛰고 한 바퀴 도는 씬 5.1~8.4, 심호흡·가리키기처럼 차분한 씬 3.0~3.8
 MOTION_MAX = 5.0
@@ -1030,7 +1037,7 @@ EMOTIONS = {
 PACE = {"조용": ("아주 천천히, 부드럽게", "Very slow, soft and gentle movement."),
         "보통": ("천천히, 또렷하게", "Slow, gentle and smooth movement."),
         "신남": ("박자에 맞춰 느긋하게 (두 박자에 한 번)", "Smooth, relaxed, rhythmic movement."),
-        "동화": ("자연스럽게, 또렷하게", "Smooth, natural and clearly visible movement.")}  # 동화 모드: 박자 없이 이야기 속도대로
+        "동화": ("아주 천천히, 작게", "Very slow, subtle, minimal movement with gentle pauses.")}  # 동화 모드: 박자 없이 이야기 속도대로
 CAMERA_STILL = "Static camera, the camera does not move."
 LYRIC_MIN = 0.4  # 씬에 이보다 짧게 걸친 가사 줄은 그 씬 가사로 보지 않는다 (정렬 오차로 앞뒤 씬에 살짝 걸친 줄)
 # 가사 낱말 힌트: 동요에 흔한 낱말 → 권하는 몸동작·표정. 콘티 프롬프트의 주 가사 옆에 붙인다 (lyric_hint, 위에서부터 처음 맞는 것).
@@ -1314,11 +1321,13 @@ TALE_KEYFRAME_FIELD = f"""- keyframe_prompt: 이 컷 첫 장면 이미지 프롬
   자세: 내레이션이 말하는 장면이 그림 한 장으로도 보이게 몸 방향, 팔다리·머리 위치, 닿아 있는 물건을 쓴다.
   캐릭터 얼굴이 화면 쪽으로 보이게 한다. {{face}} {{style}}"""
 TALE_MOTION_FIELD = """- motion_prompt: 이 씬 {dur:.0f}초 동안의 움직임 프롬프트, 영어 1~2문장. {start}
-  그림책을 넘기듯 차분하게: 위 '장면'의 작은 몸짓 하나를 씬 처음부터 끝까지 천천히, 작게 한다 (고개를 살짝 기울인다, 앞발을
-  천천히 든다, 두 앞발로 볼을 감싼다, 귀가 천천히 처진다). 몸은 제자리에 있고 자리를 옮기지 않는다. 동작을 여러 개 늘어놓지 않는다.
+  그림책을 넘기듯 차분하게: 위 '장면'에 맞는 작은 동작 하나를 캐릭터 한 명의 몸 한 부위로만 천천히 한다 (고개를 살짝 기울인다,
+  귀가 천천히 처진다, 앞발 하나를 천천히 든다). 나머지는 멈춰 있다고 함께 적는다: 그 캐릭터의 다른 부위는 keeping its body still,
+  다른 캐릭터는 stays still 또는 remain still in place.
+  예: The fluffball slowly perks up its ears, keeping its paws and body still.
+  몸은 제자리에 있고 자리를 옮기지 않는다. 동작을 여러 개 늘어놓지 않는다.
   걷기·달리기·뛰어오르기·넘어지기·춤처럼 몸 전체가 크게 움직이는 동작은 쓰지 않는다 (영상에서 캐릭터가 뭉개지고 아이에게 자극이
-  크다). 손에 든 물건은 크게 휘두르지 않는다. 굳은 그림처럼 끝나지 않게, 숨 쉬듯 몸이 살짝 들썩이거나 귀·꼬리가 살랑이는 정도는
-  씬이 끝날 때까지 이어 간다.
+  크다). 손에 든 물건은 크게 휘두르지 않는다.
   quickly, rapidly, fast, energetic 같은 빠른 말은 쓰지 않는다 (빠를수록 영상에서 캐릭터가 뭉개진다). 빙글 돌기·뒤돌기는 쓰지 않는다.
   표정·기분을 나타내는 말(smile, happy, joyful 등)과 카메라 움직임, 컷·장면 전환·새 인물 등장은 쓰지 않는다 (카메라는 고정이다)."""
 # 입을 움직이는 동작. 영상 모델이 납작한 만화 입을 움직이면 이빨·혀를 지어 그려 얼굴이 무섭게 바뀐다.
@@ -1368,14 +1377,15 @@ def unquote(text):
     return QUOTE.sub(r"\1", text)
 
 
-def prompt_problems(texts, motion="", lyric=None):
-    """기획 답의 금지 표현 → 다시 물을 때 알려 줄 문장 (없으면 ""). texts: 입 동작을 볼 글, motion: 정지 동작을 볼 글.
+def prompt_problems(texts, motion="", lyric=None, still_ok=False):
+    """기획 답의 금지 표현 → 다시 물을 때 알려 줄 문장 (없으면 ""). texts: 입 동작을 볼 글, motion: 정지 동작을 볼 글
+    (still_ok: 동화처럼 '나머지는 멈춤' 문장을 쓰라고 한 씬은 정지 동작을 보지 않는다).
     lyric(그 씬 가사·장면 설명)을 주면 빠른 동작·도는 동작도 본다: 자동 기획 씬만 (메모는 사람이 정한 빠르기를 따른다).
     같은 질문을 되풀이하면 LLM이 같은 답을 냈다 (응가송: 3번 모두 같아 그대로 쓴 씬 여럿). 무엇이 틀렸는지 알려 주며 다시 묻는다."""
     def words(rx, text):
         return sorted({w.lower() for w in rx.findall(text)})
 
-    found = [("입 동작", words(MOUTH, " ".join(texts))), ("정지 동작", words(STATIC, motion))]
+    found = [("입 동작", words(MOUTH, " ".join(texts))), ("정지 동작", [] if still_ok else words(STATIC, motion))]
     if lyric is not None:
         found += [("빠른 동작", words(FAST, motion)), ("도는 동작", [] if SPIN_OK.search(lyric) else words(SPIN, motion))]
     return ", ".join(f"{kind}({', '.join(ws)})" for kind, ws in found if ws)
@@ -1949,7 +1959,7 @@ def _plan_scene(s, m, scenario, views=None, style=STYLE):
         out = _ask(ask, schema, 8192)
         if "motion_prompt" in out:  # 카메라는 고정이라 LLM이 쓴 카메라 문장은 지운다 (지우고 남는 게 없으면 그대로 둔다)
             out["motion_prompt"] = CAMERA_SENT.sub("", out["motion_prompt"]).strip() or out["motion_prompt"]
-        if not (why := prompt_problems([out.get(k, "") for k in keys], out.get("motion_prompt", ""), lyric)):
+        if not (why := prompt_problems([out.get(k, "") for k in keys], out.get("motion_prompt", ""), lyric, tale_mode)):
             break
         print(f"씬 {s['id'] + 1} 프롬프트에 {why}이 있어 "
               + ("다시 요청합니다" if t + 1 < PLAN_TRIES else f"{PLAN_TRIES}번 모두 남아 그대로 씁니다. 확인하세요"), flush=True)
@@ -2662,9 +2672,11 @@ def start_image(proj, s, scenes=None):
 
 
 def end_image(proj, s, scenes=None):
-    """씬 영상의 끝 프레임 (FLF): 같은 컷의 다음 씬이 자기 키프레임에서 시작하면 그 키프레임, 아니면 None (끝은 자유)."""
+    """씬 영상의 끝 프레임 (FLF): 같은 컷의 다음 씬이 자기 키프레임에서 시작하면 그 키프레임(END_ANCHOR일 때), 아니면 None (끝은 자유)."""
     if s.get("end_override") and (proj / s["end_override"]).exists():  # 편집기 메모의 끝 그림
         return proj / s["end_override"]
+    if not END_ANCHOR:
+        return None
     scenes = scenes or _load(proj / "manifest.json")["scenes"]
     nxt = scenes[s["id"] + 1] if s["id"] + 1 < len(scenes) else None
     return start_image(proj, nxt, scenes) if nxt and anchored(proj, nxt, scenes) else None
@@ -2694,15 +2706,37 @@ def kf_lock(proj, scenes):
     return qa.get("recipes", {}).get(qa.get("selected"))
 
 
-def anchor_text(s, names=None, gaits=None):
+def closer(s, scenes):
+    """컷 안 이어지는 씬 중 컷 첫 씬에서 홀수 번째인지: 카메라를 가까이 그린다 (anchor_text). 끝 프레임을 고정하지 않아 이웃 씬 구도가
+    같으면 씬 경계에서 화면 전체가 튀었는데, 구도를 바꾸면 컷으로 보인다 (2026-11 2차 시험, 0.2초 겹침과 함께)."""
+    head = next(t for t in reversed(scenes[:s["id"] + 1]) if is_shot(t))
+    return (s["id"] - head["id"]) % 2 == 1
+
+
+def close_text(s, names):
+    """closer 씬의 카메라 문장 (컷 첫 키프레임보다 훨씬 가까이). 둘 이상이면 모두 가슴 위까지."""
+    who = [names[k - 1] for k in s["cast"]] if names and "cast" in s else names or []
+    near = "eye level. The camera is much closer than in the first reference image"
+    if len(who) == 1:
+        return f"Camera: close-up shot, {near}: {who[0]}'s head and upper body fill most of the frame."
+    if who:
+        return (f"Camera: medium close-up shot, {near}: {'both' if len(who) == 2 else 'all'} characters are seen from the chest up "
+                "and fill most of the frame.")
+    return f"Camera: close-up shot, {near}."
+
+
+def anchor_text(s, names=None, gaits=None, close=False):
     """이어지는 씬의 키프레임 프롬프트: 컷 첫 키프레임(첫 참조 이미지)을 고쳐 그린다. 장소·빛·색감·구도·화풍은 그대로,
     자세·표정(콘티의 emotions)·위치만 바꾼다. 캐릭터 생김새는 캐릭터 원본(나머지 참조)대로: 원본은 웃는 얼굴이라, 표정이 정해진 씬은
-    자세와 표정만은 원본을 따르지 말라고 적는다 (그러지 않으면 원본의 웃는 얼굴로 되돌아간다)."""
+    자세와 표정만은 원본을 따르지 말라고 적는다 (그러지 않으면 원본의 웃는 얼굴로 되돌아간다). close(closer)면 구도는 그대로 두지 않고
+    카메라를 가까이 한다."""
     bg = s.get("background", "").strip().rstrip(".")
     face = expression_text(s, names)
     return " ".join(x for x in (
         "Edit the first reference image.", _clean_kf(s["keyframe_prompt"], bg) if bg else s["keyframe_prompt"],
         gait_text(s, names, gaits, s["keyframe_prompt"]), face,
+        "Keep the same place, background, lighting, colors and art style as the first reference image. " + close_text(s, names)
+        if close else
         "Keep the same place, background, lighting, colors, camera framing and art style as the first reference image.",
         "Keep every character exactly as in its own reference image: same shape, colors, outfit and accessories"
         + (" (only the pose and the facial expression change)." if face else "."),
@@ -2749,16 +2783,16 @@ def keyframes(proj):
                 if memo.get("mode") == "edit" and memo.get("base") and (proj / memo["base"]).exists():
                     prev = proj / memo["base"]  # 지금 장면 고치기: 원래 시작 그림을 고쳐 그린다
                 bg = bg_image(proj, s["bg"]) if uses_plate(s) and s.get("bg") and bg_image(proj, s["bg"]).exists() else None
-                _keyframe(proj, s, chars, names, bg, kf_lock(proj, scenes), prev=prev)
+                _keyframe(proj, s, chars, names, bg, kf_lock(proj, scenes), prev=prev, close=not shot and closer(s, scenes))
     finally:
         comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
 
 
-def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
+def _keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
     """한 컷의 키프레임: 후보를 만들어 SAM2+DINOv2 1차 필터를 통과한 상위 VLM_TOP개를 VLM 3항목 가중 채점해 최고 점수 PASS 후보를 고른다.
     모두 미달이면 KF_ROUNDS번(3차)까지 다시 만들고, 그래도 미달이면 가장 근접한 후보와 보정 가이드(fix_guide_ko)를 기록한다.
     lock: 첫 컷에서 고른 조합과 시드 (kf_lock). 있으면 그 조합 하나로만 후보를 만든다.
-    prev: 컷 안 이어지는 씬이면 컷 첫 씬 키프레임. 그 그림을 첫 참조로 넣고 자세·표정만 고쳐 그린다.
+    prev: 컷 안 이어지는 씬이면 컷 첫 씬 키프레임. 그 그림을 첫 참조로 넣고 자세·표정만 고쳐 그린다. close: 카메라를 가까이 (closer).
     기록(kf_qa.json): 후보별 조합·시드(recipes)·VLM 판정, 고른 후보, 대체 여부."""
     d = scene_dir(proj, s["id"])
     qa = _load(d / "kf_qa.json") or {"round": 0, "variants": {}, "vlm": {}}
@@ -2795,7 +2829,7 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None):
             base_img = [Image.open(prev).convert("RGB")] if prev else []  # 이어지는 씬: 컷 첫 키프레임이 첫 참조
             refs = base_img + refs
             walk = gaits(proj)
-            prompt = restyle((memo_text(s) if s.get("memo") else anchor_text(s, names, walk) if prev else keyframe_text(s, names, walk))
+            prompt = restyle((memo_text(s) if s.get("memo") else anchor_text(s, names, walk, close) if prev else keyframe_text(s, names, walk))
                              + size_text(s, chars, names))
             if STYLE not in prompt:  # 기획 LLM이 화풍을 빠뜨리거나 사람이 고친 상황 프롬프트면 화풍이 없다
                 prompt += " " + STYLE
@@ -3562,7 +3596,7 @@ def _clip(proj, s, out, drive, names, n_chars, n, end=None):
 
 def clips(proj):
     """씬마다 시작 이미지(키프레임, 예전 방식이면 앞 씬 확정 클립의 마지막 프레임)에서 후보 생성 → ComfyUI 메모리 반환 → 검수.
-    씬마다 키프레임이 있으면(ANCHORS) 모든 씬을 한 바퀴에 만들고, 다음 씬 키프레임을 끝 프레임으로 고정한다.
+    씬마다 키프레임이 있으면(ANCHORS) 모든 씬을 한 바퀴에 만들고, END_ANCHOR면 다음 씬 키프레임을 끝 프레임으로 고정한다.
     예전 방식은 앞 씬이 확정돼야 다음 씬의 시작 프레임이 생기므로 한 바퀴에 컷마다 한 씬씩 돈다."""
     m = _load(proj / "manifest.json")
     scenes, names = m["scenes"], m.get("story", {}).get("characters")
@@ -3588,7 +3622,7 @@ def clips(proj):
                 d, start = scene_dir(proj, s["id"]), start_image(proj, s, scenes)
                 end = end_image(proj, s, scenes)
                 working(proj, s["id"], "정지 컷(STATIC) 만드는 중")
-                still_clip(start, d / "clip.mp4", gen_frames(scene_frames(s, GEN_FPS)), end)
+                still_clip(start, d / "clip.mp4", gen_frames(scene_frames(s)), end)  # still_clip은 FPS로 만든다
                 shutil.copy(end or start, d / "last.png")
                 _save(d / "qa.json", {"static": True, "selected": "static", "vlm": {}})
                 print(f"정지 컷 씬 {s['id'] + 1}/{len(scenes)}", flush=True)
@@ -3690,6 +3724,9 @@ def fx_area(proj, s, size=(OUT_W, OUT_H)):
     return None
 
 
+SOFT_LAP = (3, 2)  # 전환 없는 씬 경계도 0.2초(24fps 5장) 겹친다: 앞 씬 끝 3장 + 뒤 씬 처음 2장 (2026-11 2차 시험, 이음새 C)
+
+
 def xfade_in(s):
     """씬 s로 들어올 때 두 컷을 겹쳐 바꾸는 전환(overlays.XFADE)이면 그 이름, 아니면 None (새 컷의 첫 씬만, 1번 씬 제외)."""
     t = s.get("transition")
@@ -3738,7 +3775,7 @@ SFX_FOLLOW = (-12.0, 6.0)  # 효과음 크기를 노래 음량에 따라 옮기�
 # (graded/<씬>_<해시>.mp4, 영상·시작·끝 그림이 바뀌면 다시 만든다)
 GRADE_ON = True
 UPSCALE = True  # 후보정하면서 Real-ESRGAN으로 1080p로 키운다 (grade.py --up). 끄면 합성이 lanczos로 키운다
-GRADE_JOBS = 4  # 동시에 후보정하는 클립 수 (클립당 메모리 약 1.5GB)
+GRADE_JOBS = 4  # 동시에 후보정하는 클립 수 (확대하면 클립당 메모리 약 5GB: 4개 16.5GB, 36GB 맥에서 스왑 없음. 1·2개보다 빠르다)
 GRADED = "graded"
 
 
@@ -3787,7 +3824,10 @@ def grade_clips(proj, scenes):
 
     def finish():
         raw, part, proc = running.pop(0)
-        if proc.wait() == 0 and (proj / part).exists():
+        rc = proc.wait()
+        if rc == 3:  # 확대만 실패: 후보정한 파일을 다른 이름으로 이번에만 쓴다 (다음 실행에서 다시 만들고, 이 파일은 아래에서 지운다)
+            out[raw] = out[raw].replace(".mp4", ".noup.mp4")
+        if rc in (0, 3) and (proj / part).exists():
             (proj / part).rename(proj / out[raw])
         else:
             print(f"후보정 실패, 원본을 씁니다: {raw}", flush=True)
@@ -3953,7 +3993,8 @@ def compose(proj, quality=None):
     자리 길이에 맞춰(길면 자르고 짧으면 마지막 화면을 늘림) 넣는다. 비율이 다른 영상은 검은 여백을 붙인다.
     그래픽은 RGB에서 얹고 마지막에 한 번만 BT.709 YUV로 바꾼다 (YUV에 얹으면 그래픽 색이 BT.601로 바뀌어 조금 틀어진다).
     겹치는 전환(overlays.XFADE)은 컷 앞 씬을 TRANS_SEC/2만큼 늘리고(클립에 남은 프레임, 없으면 마지막 화면) 뒤 씬 앞에 그만큼
-    (첫 화면) 붙여 TRANS_SEC 동안 xfade로 겹친다. 컷 시각과 전체 길이는 그대로다."""
+    (첫 화면) 붙여 TRANS_SEC 동안 xfade로 겹친다. 그 밖의 씬 경계(덮는 전환 빼고)는 SOFT_LAP만큼 짧게 겹친다 (튀는 이음새 줄이기).
+    컷 시각과 전체 길이는 그대로다. 영상이 없는 씬은 시작 이미지로 정지 컷을 만들어 채우고 경고한다."""
     q = quality or PREVIEW
     ow, oh = q["size"]
     fx_dir = proj / "fx" / f"{oh}p"
@@ -3966,15 +4007,24 @@ def compose(proj, quality=None):
     fixes = color_fixes(proj, scenes)
     half = round(overlays.TRANS_SEC / 2 * FPS)  # 겹치는 전환에서 컷 앞뒤로 늘리는 프레임
     xf = [xfade_in(s) for s in scenes]
+    # 씬 i로 들어오는 경계의 (앞 씬 끝에 늘릴 프레임, 씬 i 앞에 붙일 프레임). 덮는 전환은 겹치지 않는다
+    lap = [(0, 0)] + [(half, half) if xf[i] else (0, 0) if is_shot(s) and s.get("transition") in overlays.COVER else SOFT_LAP
+                      for i, s in enumerate(scenes[1:], 1)]
     frames = []  # 씬마다 늘린 길이까지 (프레임)
     for i, s in enumerate(scenes):
         path, offset = clip_source(proj, s)
+        if "file" not in (s.get("source") or {}) and not (proj / path).exists():
+            t = scenes[int(path.split("/")[1])]
+            fill = scene_dir(proj, t["id"]) / "fill.mp4"  # clip.mp4는 비워 둬서 clips()가 다시 만든다
+            print(f"경고: {t['id']:03d}번 씬 영상이 없어 시작 이미지 정지 컷으로 채웁니다", flush=True)
+            still_clip(start_image(proj, t, scenes), fill, scene_frames(t))
+            path = str(fill.relative_to(proj))
         path = graded.get(path, path)
         if offset > 0 and (cdur := _clip_dur(proj / path)) is not None:
             offset = min(offset, max(cdur - 0.1, 0.0))  # 마지막 프레임 PTS 이후로 탐색(-ss)해 0프레임으로 잘리는 현상 방지
         inputs += (["-ss", f"{offset:.3f}"] if offset > 0 else []) + ["-i", path]
         n = scene_frames(s)
-        pre, post = half if xf[i] else 0, half if i + 1 < len(scenes) and xf[i + 1] else 0
+        pre, post = lap[i][1], lap[i + 1][0] if i + 1 < len(scenes) else 0
         frames.append(pre + n + post)
         # 모델이 프레임을 덜 만들었거나 바꿔 넣은 영상이 짧으면 마지막 프레임을 늘려서라도 길이를 맞춘다
         # 색 공간: 클립마다 붙은 표시(없으면 BT.601)대로 읽어 RGB로 바꾸고, 마지막에 HD 표준 BT.709로 바꿔 결과에도 BT.709라고 적는다.
@@ -3997,17 +4047,17 @@ def compose(proj, quality=None):
             used.add(f.name)
             inputs += ["-i", str(f.relative_to(proj))]
             g = f"[{k}:v]"
-            if xf[i]:  # 그래픽은 씬 처음부터: 앞에 붙인 프레임 동안은 투명하게 비운다
-                parts.append(f"{g}tpad=start={half}:color=black@0[g{i}]")
+            if lap[i][1]:  # 그래픽은 씬 처음부터: 앞에 붙인 프레임 동안은 투명하게 비운다
+                parts.append(f"{g}tpad=start={lap[i][1]}:color=black@0[g{i}]")
                 g = f"[g{i}]"
             parts.append(f"[b{i}]{g}overlay=format=gbrp:eof_action=pass[v{i}]")
             k += 1
         else:
             parts.append(f"[b{i}]null[v{i}]")
-    # 겹치는 전환이 없는 씬끼리 이어 붙인 덩어리를 xfade로 차례로 겹친다
+    # 겹치지 않는 씬끼리 이어 붙인 덩어리를 xfade로 차례로 겹친다
     runs = [[]]
     for i in range(len(scenes)):
-        if xf[i]:
+        if lap[i][1]:
             runs.append([])
         runs[-1].append(i)
     if len(runs) == 1:
@@ -4019,9 +4069,10 @@ def compose(proj, quality=None):
         for j, r in enumerate(runs[1:], 1):
             if j > 1:
                 chain += f"[x{j}];[x{j}]"
-            chain += (f"[r{j}]xfade=transition={overlays.XFADE[xf[r[0]]]}:duration={2 * half / FPS:.6f}:"
-                      f"offset={(length - 2 * half) / FPS:.6f}")
-            length += sum(frames[i] for i in r) - 2 * half
+            o = sum(lap[r[0]])
+            chain += (f"[r{j}]xfade=transition={overlays.XFADE.get(xf[r[0]], 'fade')}:duration={o / FPS:.6f}:"
+                      f"offset={(length - o) / FPS:.6f}")
+            length += sum(frames[i] for i in r) - o
     if title:
         n = round(title_end * FPS)
         spec = {"title": hashlib.sha1(title.read_bytes()).hexdigest(), "frames": n, "fps": FPS, "size": [ow, oh]}

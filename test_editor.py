@@ -213,7 +213,7 @@ assert p.memo_text(s[5]) == p.keyframe_text(s[5])
 calls, real = [], (p._keyframe, p.comfy_free)
 
 
-def fake_keyframe(proj, s, chars, names, bg, lock=None, prev=None):
+def fake_keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
     calls.append((s["id"], prev and prev.name, bg))
     Image.new("RGB", (8, 8)).save(p.start_image(proj, s))
 

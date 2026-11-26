@@ -706,7 +706,7 @@ for s in scenes:
                 walk = p.gaits(proj)
                 who = (", ".join(names[k - 1] for k in s["cast"]) or "없음") if "cast" in s and names else "전원"
                 kf_line = (f"키프레임: {p.keyframe_text(s, names, walk)}\n" if shot and "keyframe_prompt" in s
-                           else f"키프레임 (앞 씬 키프레임을 고쳐 그림): {p.anchor_text(s, names, walk)}\n" if anchor else "")
+                           else f"키프레임 (앞 씬 키프레임을 고쳐 그림): {p.anchor_text(s, names, walk, p.closer(s, scenes))}\n" if anchor else "")
                 spots = " · 자리: " + ", ".join(s["positions"]) if s.get("positions") else ""
                 st.text(f"등장: {who}{spots} · 카메라: {s.get('camera', '-')}\n"
                         f"배경 {s.get('bg', '-')}: {s.get('background', '-')}\n"

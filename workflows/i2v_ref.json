@@ -151,7 +151,7 @@
     0
    ],
    "lora_name": "Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors",
-   "strength_model": 0.8
+   "strength_model": 0.6
   }
  },
  "14": {
@@ -187,7 +187,7 @@
  "17": {
   "class_type": "ManualSigmas",
   "inputs": {
-   "sigmas": "1.0, 0.9397, 0.8452, 0.6, 0.0"
+   "sigmas": "1.0, 0.9397, 0.8452, 0.75, 0.6, 0.45, 0.3, 0.15, 0.0"
   }
  },
  "18": {

@@ -298,10 +298,26 @@ dk = grade.dark_level(grade.to_lab(kfd)[..., 0])
 on = grade.dark_level(grade.to_lab(grade.grade_frames(vid, grade.stats(grade.to_lab(kfd)), dark=(dk, dk))[6])[..., 0])
 off = grade.dark_level(grade.to_lab(grade.grade_frames(vid, grade.stats(grade.to_lab(kfd)))[6])[..., 0])
 assert abs(on - dk) < 2 < abs(off - dk), (on, off, dk)
-# 확대 모델(받아 둔 경우만): 높이를 맞추고 폭은 비율대로 짝수. 단색 면은 조금 밝아진다 (빨강 200 → 204, 모델 자체 성질)
+# 경계: 영상 어두운 쪽(od)이 knee에 붙음(위·아래) / 어두운 키프레임(kd 10) / 파스텔(kd 65). 회색 계단을 통과시켜
+# NaN 없음·단조·이웃 단계 점프 3 이하(절벽 없음)·기울기 0.4 이상(눌림 없음, 검정으로 잘린 곳 빼고)·knee를 넘어도 튀지 않음
+gl = grade.to_lab(np.repeat(np.arange(256, dtype=np.uint8)[:, None], 3, 1)[None])[0, :, 0]  # 회색 단계마다 밝기
+curves = {}
+for name, l0, kd_of in (("붙음 아래", 54.5, lambda od: od + 0.1 - grade.DARK_KNEE), ("붙음 위", 54.5, lambda od: od - 0.1 - grade.DARK_KNEE),
+                        ("어두운 키프레임", 29.0, lambda od: 10.0), ("파스텔", 40.0, lambda od: 65.0)):
+    ramp = np.repeat(np.repeat(np.arange(256, dtype=np.uint8)[None, :], 8, 0)[..., None], 3, 2)
+    f = np.concatenate([ramp, np.full((400, 256, 3), np.abs(gl - l0).argmin(), np.uint8)])  # 어두운 2%가 l0에 걸리게
+    od = grade.dark_level(grade.to_lab(f[::grade.STEP, ::grade.STEP])[..., 0])
+    out = grade.to_lab(grade.grade_frames(np.stack([f] * 4), dark=(kd_of(od),) * 2)[2][:8])[..., 0].mean(0)
+    band = (gl[1:] > 2) & (gl[1:] < 90)
+    slope6 = (out[6:] - out[:-6]) / (gl[6:] - gl[:-6])
+    assert not np.isnan(out).any() and (np.diff(out)[band] >= -0.05).all() and np.diff(out)[band].max() <= 3, name
+    assert slope6[(gl[6:] > 2) & (gl[6:] < 90) & (out[:-6] > 1)].min() >= 0.4, name
+    curves[name] = out
+assert np.abs(curves["붙음 아래"] - curves["붙음 위"]).max() < 1.5  # 예전엔 knee를 넘는 순간 보정이 통째로 꺼져 20 넘게 튀었다
+# 확대 모델(받아 둔 경우만): 높이를 맞추고 폭은 비율대로 짝수. 단색 면 색은 그대로 (모델은 +4쯤 밝게 미는데 확대 전 색에 다시 맞춘다)
 if grade.ESRGAN_PATH.exists():
     big = grade.upscale(np.full((2, 36, 64, 3), (200, 120, 60), np.uint8), 72)
-    assert big.shape == (2, 72, 128, 3) and np.abs(big.reshape(-1, 3).mean(0) - (200, 120, 60)).max() < 6
+    assert big.shape == (2, 72, 128, 3) and np.abs(big.reshape(-1, 3).mean(0) - (200, 120, 60)).max() < 1
 # 흰 화면은 키프레임도 흰색이어도 눈부시게 날아가지 않는다
 white = np.full((4, 32, 32, 3), 255, np.uint8)
 assert grade.to_lab(grade.grade_frames(white, grade.stats(grade.to_lab(white[0]))))[..., 0].max() < 98
@@ -433,9 +449,12 @@ p.set_setting(d, "mode", "tale")
 # 합성: 배경음악 트랙을 노래(내레이션) 밑에 더한다 (효과음을 끄면 내레이션 + 배경음악)
 p._save(d / "manifest.json", {"scenes": [{"id": 0, "start": 0, "end": 9.0, "shot": True}], "mode": "tale"})
 p.set_setting(d, "sfx", "off")
-args, real_ff = [], p._ffmpeg
-p._ffmpeg = lambda *a, **kw: (args.append(a), (d / a[-1]).write_text("x"))
+p.scene_dir(d, 0).mkdir(parents=True, exist_ok=True)
+(p.scene_dir(d, 0) / "clip.mp4").write_text("x")
+args, real_ff, real_grade = [], p._ffmpeg, p.GRADE_ON
+p._ffmpeg, p.GRADE_ON = lambda *a, **kw: (args.append(a), (d / a[-1]).write_text("x")), False  # 가짜 클립이라 후보정은 끈다
 p.compose(d)
+p.GRADE_ON = real_grade
 a = args[0]
 graph = a[a.index("-filter_complex") + 1]
 assert any(str(x).startswith("fx/720p/bgm_") for x in a) and "[1:a]aformat=channel_layouts=stereo[song];[song][2:a]amix=inputs=2" in graph

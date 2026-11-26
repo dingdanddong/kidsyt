@@ -15,7 +15,7 @@
 | 같은 배경 색 맞추기 | `COLOR_STRENGTH` = 0 (끄기) | `pipeline.py`, `test_quality.py`(0이면 지금 검사가 실패) | 새 컷 경계의 색 튐은 키프레임끼리 화면 내용 차이다 (상관 0.94). 0.7이면 키프레임과 차이가 2.7배, 컷 안 튐도 커진다. 음수는 둘 다 나빠진다 |
 | ComfyUI 영상 저장 | H.264 다시 인코딩 CRF 10 (`"format.codec": "h264"`, `"format.codec.encoding": "re-encode"`, `"format.codec.encoding.crf": 10.0`) | `workflows/i2v.json`·`i2v_ref.json`·`animate.json`의 SaveVideo | 최종 영상 PSNR 36.6 → 38.0dB, 클립 파일 3배. CRF 0이어도 4:2:0 색 해상도 손실은 남는다 |
 | 참조 패널 | 끄기 (`REF_PANEL = False`) | `pipeline.py` | 짧은 씬 3 + 긴 씬 3에서 끈 쪽이 모두 24~66% 빠르고, 깜빡임이 적고, 밝기가 키프레임에 가깝다. 캐릭터 유사도는 9번 중 8번 같거나 끈 쪽이 높다. 켠 씬 040은 두 캐릭터 겹침 판정 |
-| 가속 | FastWan LoRA 세기 0.8 + 4단계 (시그마 `1.0, 0.9397, 0.8452, 0.6, 0.0`, lcm) | `i2v.json`·`i2v_ref.json` 노드 13·17 | LoRA 세기가 '점토 인형처럼 진해짐'의 주원인. 0.8이면 대비 배율 1.85 → 1.43, 깨짐 판정이 없어지고 움직임은 약 −18~22%. 단계만 늘리면 더 진해진다 (6단계 대비 ×2.38) |
+| 가속 | FastWan LoRA 세기 0.8 + 4단계 (시그마 `1.0, 0.9397, 0.8452, 0.6, 0.0`, lcm) | `i2v.json`·`i2v_ref.json` 노드 13·17 | LoRA 세기가 '점토 인형처럼 진해짐'의 주원인. 0.8이면 대비 배율 1.85 → 1.43, 깨짐 판정이 없어지고 움직임은 약 −18~22%. 단계만 늘리면 더 진해진다 (6단계 대비 ×2.38). **2026-11-26 2차 시험 뒤 LoRA 0.6 + 8단계 + cfg 2 + 젤리 부정 낱말로 바꿨다** (깜빡임 감소, 시간 1.8~4.5배, docs/pipeline-overview.md 4-1) |
 | 정식 20스텝 | 쓰지 않음 | – | 77프레임 씬은 키프레임과 거의 같지만 4.4배 걸리고 움직임 기준 미달. 81프레임 씬은 스왑(최대 24GB)으로 1시간을 넘겨 실패 |
 | 화풍 | B: `STYLE` = "2D cartoon, flat solid colors, simple cel shading, clean uniform outlines, even soft lighting, minimal texture, children's animation style.", `SOFT_LIGHT` 뒤에 "Even flat lighting, simple flat shadows, no light beams, no glow." | `pipeline.py` `STYLE`·`SOFT_LIGHT`·`restyle`(이미 기획된 프롬프트의 예전 2D 문장을 새 문장으로 바꿔 끼우기) | 키프레임과 배경 판의 빛줄기가 줄었다. 키프레임 → 영상 진해짐 정도는 측정상 거의 같다 |
 | 최종·미리보기 색 표시 | 합성 필터 끝에 `setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv` | `pipeline.py` `compose` | ffmpeg 7.1은 필터를 거친 프레임의 색 정보가 인코더 옵션보다 우선해서 지금은 원색·전달 특성이 '미지정'으로 남는다 |
@@ -28,8 +28,10 @@
 
 새로 찾은 문제 (따로 처리):
 - 줌 방식 정지 화면(대체 줌, 정지 컷 STATIC)이 만들 때부터 키프레임보다 35~40% 흐리다. `still_clip`의 zoompan 처리로 보인다.
+  → 2차 시험: 후보정·확대 뒤에는 키프레임과 같아져 조치 없음 (35~40%는 예전 경로 값).
 - '충치 괴물' 프로젝트에 씬 004 `clip.mp4`가 없어 지금 최종 합성이 실패한다. 합성은 클립이 하나라도 없으면 전체가 멈춘다.
-- `test_pipeline.py` 1947줄이 맥에 없는 `ffprobe`를 불러 실패한다 (`d960f19`에서 추가).
+  → 고침: 빠진 씬은 시작 그림 정지 컷(`fill.mp4`)으로 채우고 경고한다.
+- `test_pipeline.py` 1947줄이 맥에 없는 `ffprobe`를 불러 실패한다 (`d960f19`에서 추가). → 고침: ffmpeg로 프레임을 센다.
 
 아래는 처음 분석(2026-11-20)이다. 보완 목록의 2번(`cas`)과 일부 판단은 위 결정으로 바뀌었다.
 

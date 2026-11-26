@@ -22,6 +22,7 @@
 """
 
 import hashlib
+import os
 import re
 import subprocess
 import sys
@@ -35,8 +36,11 @@ from scipy.ndimage import gaussian_filter1d
 GRADE = {"strength": 1.0, "L_gain": (0.5, 1.4), "L_shift": 15.0, "ab_gain": (0.6, 1.3), "ab_shift": 8.0, "smooth": 3.0,
          "shoulder": (92.0, 100.0)}
 # 3: 대비 한도 0.7 → 0.5 (씬 12개 중 10개가 0.7에 걸려 대비 +13%가 남았다) + 어두운 쪽 맞추기 + 4:4:4
-VERSION = 3  # 계산이 바뀌면 올린다 (예전 후보정 파일을 다시 만든다). 2: 참고 영상 값 고정 → 키프레임에 맞추기
+# 4: 확대 뒤 넓은 면의 색을 확대 전으로 (모델이 평균 +3, 밝은 면은 최대 +8 밝고 초록 쪽으로 밀었다)
+# 5: 어두운 쪽 맞추기 경계 (최소 폭 10, 기울기 0.5~3, 켜짐/꺼짐 없음)
+VERSION = 5  # 계산이 바뀌면 올린다 (예전 후보정 파일을 다시 만든다). 2: 참고 영상 값 고정 → 키프레임에 맞추기
 DARK_KNEE = 20.0  # 어두운 쪽 맞추기를 이어 붙이는 폭 (키프레임 어두운 밝기 + 이만큼, 최대 60)
+DARK_BAND = 10.0  # od(영상 어두운 쪽)에서 이어 붙이는 끝까지 최소 폭. 예전엔 od가 knee에 붙으면 절벽, 넘으면 통째로 꺼졌다 (한 프레임 튐)
 UP_H = 1080  # --up: 키운 뒤 높이 (1280×704 → 1964×1080, 합성이 양옆을 잘라 1920×1080)
 ESRGAN = ("https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-animevideov3.pth",
           "b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d")
@@ -118,8 +122,11 @@ def grade_frames(frames, start=None, end=None, g=GRADE, dark=None):
     for i in range(n):
         lab = to_lab(frames[i])
         L = shoulder((lab[..., 0] - m[i, 0]) * lg[i] + m[i, 0] + ls[i], *g["shoulder"])
-        if dark and od[i] < (knee := min(kd[i] + DARK_KNEE, 60.0)) and kd[i] < knee:
-            L = np.where(L < od[i], L + kd[i] - od[i], np.where(L < knee, kd[i] + (L - od[i]) * (knee - kd[i]) / (knee - od[i]), L))
+        if dark:  # od 아래는 통째로 옮기고, od~top은 직선으로 이어 붙인다 (top 위는 그대로)
+            top = max(min(kd[i] + DARK_KNEE, 60.0), od[i] + DARK_BAND)  # 폭이 좁으면 절벽 (od가 knee에 붙으면 기울기 수십 배)
+            w = top - od[i]
+            shift = float(np.clip(kd[i] - od[i], -2 * w, w / 2))  # 기울기 0.5~3: 밝게 많이 옮기면 중간 밝기가 눌린다
+            L = np.where(L < od[i], L + shift, np.where(L < top, L + shift * (top - L) / w, L))
         lab[..., 0] = L
         lab[..., 1:] = (lab[..., 1:] - m[i, 1:]) * cg[i] + m[i, 1:] + cs[i]
         out[i] = from_lab(lab)
@@ -133,12 +140,12 @@ def esrgan():
 
     if not ESRGAN_PATH.exists():
         ESRGAN_PATH.parent.mkdir(parents=True, exist_ok=True)
-        part = ESRGAN_PATH.with_suffix(".part")
+        part = ESRGAN_PATH.with_suffix(f".{os.getpid()}.part")  # 프로세스마다 따로 받는다 (후보정을 동시에 띄운 첫 실행)
         urllib.request.urlretrieve(ESRGAN[0], part)
         if hashlib.sha256(part.read_bytes()).hexdigest() != ESRGAN[1]:
             part.unlink()
             raise RuntimeError("확대 모델 파일의 해시가 맞지 않습니다")
-        part.rename(ESRGAN_PATH)
+        part.replace(ESRGAN_PATH)
     layers = [nn.Conv2d(3, 64, 3, 1, 1), nn.PReLU(64)]
     for _ in range(16):
         layers += [nn.Conv2d(64, 64, 3, 1, 1), nn.PReLU(64)]
@@ -150,7 +157,8 @@ def esrgan():
 
 
 def upscale(frames, out_h=UP_H):
-    """[N, H, W, 3] uint8 → 높이 out_h (폭은 비율대로 짝수). 4배로 키운 뒤 bicubic(안티에일리어싱)으로 줄인다. 프레임당 0.1초(M5 Max)."""
+    """[N, H, W, 3] uint8 → 높이 out_h (폭은 비율대로 짝수). 4배로 키운 뒤 bicubic(안티에일리어싱)으로 줄인다. 프레임당 0.1초(M5 Max).
+    선·디테일만 모델 것을 쓰고, 넓은 면의 색(가우스 σ=6로 흐린 성분)은 확대 전 그림을 그냥 키운 것에 맞춘다."""
     import torch
     import torch.nn.functional as F
 
@@ -158,6 +166,13 @@ def upscale(frames, out_h=UP_H):
     h, w = frames.shape[1:3]
     out_w = round(w * out_h / h / 2) * 2
     out = np.empty((len(frames), out_h, out_w, 3), np.uint8)
+    k = torch.exp(-torch.arange(-18, 19, dtype=torch.float32) ** 2 / 72).to(dev)  # 가우스 σ=6
+    k /= k.sum()
+    kx, ky = k.view(1, 1, 1, -1).repeat(3, 1, 1, 1), k.view(1, 1, -1, 1).repeat(3, 1, 1, 1)
+
+    def blur(t):
+        return F.conv2d(F.conv2d(F.pad(t, (18, 18, 18, 18), mode="replicate"), kx, groups=3), ky, groups=3)
+
     with torch.no_grad():
         for i, f in enumerate(frames):
             x = y = torch.from_numpy(f.copy()).to(dev).permute(2, 0, 1)[None].float() / 255
@@ -165,6 +180,7 @@ def upscale(frames, out_h=UP_H):
                 y = layer(y)
             y = F.pixel_shuffle(y, 4) + F.interpolate(x, scale_factor=4, mode="nearest")
             y = F.interpolate(y.clamp(0, 1), size=(out_h, out_w), mode="bicubic", antialias=True).clamp(0, 1)
+            y = (y + blur(F.interpolate(x, size=(out_h, out_w), mode="bicubic", antialias=True) - y)).clamp(0, 1)
             out[i] = (y[0].permute(1, 2, 0).cpu().numpy() * 255 + 0.5).astype(np.uint8)
     return out
 
@@ -202,18 +218,21 @@ def grade_clip(src, dst, start_image=None, end_image=None, g=GRADE, up=False):
     labs = [image_lab(x, w, h) if x else None for x in (start_image, end_image)]
     ref = [stats(x) if x is not None else None for x in labs]
     dark = (dark_level(labs[0][..., 0]), dark_level((labs[1] if labs[1] is not None else labs[0])[..., 0])) if labs[0] is not None else None
-    out = grade_frames(frames, *ref, g, dark=dark)
+    out, ok = grade_frames(frames, *ref, g, dark=dark), True
     if up:
         try:
             out = upscale(out)
         except (OSError, RuntimeError, ImportError) as e:  # 모델을 못 받거나 못 올려도 후보정한 영상은 쓴다 (합성이 lanczos로 키운다)
             print(f"확대 모델을 쓰지 못해 후보정만 합니다 ({src}): {type(e).__name__} {e}", file=sys.stderr)
+            ok = False
     write_frames(out, dst, fps)
+    return ok
 
 
 if __name__ == "__main__":
     try:
         args = [x for x in sys.argv[1:] if x != "--up"]
-        grade_clip(*(args[:2] + [x or None for x in args[2:4]]), up="--up" in sys.argv)
+        if not grade_clip(*(args[:2] + [x or None for x in args[2:4]]), up="--up" in sys.argv):
+            sys.exit(3)  # 확대만 실패: pipeline이 이번에만 쓰고 다음 실행에서 다시 만든다
     except (StopIteration, AttributeError, ValueError, subprocess.CalledProcessError, RuntimeError, OSError) as e:
         sys.exit(f"후보정 실패 ({sys.argv[1]}): {type(e).__name__} {e}")  # 읽을 수 없는 영상: pipeline이 원본을 쓴다
