@@ -59,9 +59,9 @@ RUNPOD_API = "https://api.runpod.io/v2"
 RUNPOD_KEY = Path.home() / ".runpod/api_key"  # console.runpod.io → Settings → API Keys에서 만든 키
 RUNPOD_SSH = Path.home() / ".runpod/kidsyt_ed25519"  # Pod 접속용 SSH 키 (처음 쓸 때 만든다)
 RUNPOD_IMAGE = "runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04"  # 공식 PyTorch 템플릿 (SSH 포함). 학습 도구는 노트북이 따로 설치
-# 메모리 24GB 이상, 앞쪽부터 빌린다 (v2는 GPU 종류를 하나만 받아서 하나씩 시도한다). Blackwell(RTX 5090 등)은 노트북이 설치하는
-# CUDA 12.6 torch가 못 쓴다
-RUNPOD_GPUS = ["NVIDIA GeForce RTX 4090", "NVIDIA L40S", "NVIDIA RTX A6000", "NVIDIA A40"]  # A40: 4090·L40S가 다 빌려졌을 때 (2026-11)
+# 48GB GPU 우선(1024 멀티 해상도·비양자화 bf16), 모두 매진이면 24GB(RTX 4090)로 폴백. Blackwell(RTX 5090 등)은 노트북이 설치하는
+# CUDA 12.6 torch가 못 쓴다 (v2는 GPU 종류를 하나만 받아서 앞쪽부터 하나씩 시도한다)
+RUNPOD_GPUS = ["NVIDIA L40S", "NVIDIA RTX A6000", "NVIDIA A40", "NVIDIA GeForce RTX 4090"]
 RUNPOD_HOURS = 8  # 요금 상한: 노트북이 이 안에 다음 중간 저장까지 못 갈 것 같으면 멈추고, 1시간이 더 지나면 학습을 강제로 끝낸다
 RUNPOD_GRACE_SEC = 3600  # 학습이 끝났는데 결과를 받아 가지 않으면(앱이 꺼짐 등) 이만큼 기다렸다가 Pod가 스스로 지운다
 RUNPOD_DIR = "/workspace"
@@ -302,7 +302,8 @@ def make_images(name, score=None):
             for a in range(1 + RETRIES):
                 out = d / f"{no}_a{a}.png"
                 if not out.exists():
-                    p.comfy("keyframe.json", ref, out, prompt=f"{sp['common']} {it['prompt']}",
+                    common = sp["common_bg"] if it.get("bg") and "common_bg" in sp else sp["common"]
+                    p.comfy("keyframe.json", ref, out, prompt=f"{common} {it['prompt']}",
                             seed=random.randrange(2**31), width=TRAIN_W, height=TRAIN_H)
                 if out.name not in scores:
                     scores[out.name] = score(out)
@@ -374,9 +375,10 @@ def kaggle_api():
 
 def notebook(name):
     """학습 노트북에 이 캐릭터의 설정(이름·트리거 단어)과 현재 프롬프트의 설명 글을 넣는다."""
-    nb = json.loads(NOTEBOOK.read_text())
+    nb, sp = json.loads(NOTEBOOK.read_text()), spec()
+    rows = ([("00", sp["base_caption"])] if sp.get("base_caption") else []) + [(it["no"], it["caption"]) for it in sp["items"]]
     caps = "CAPTIONS = {  # training/prompts.json의 번호별 설명 글\n" + "".join(
-        f'    "{it["no"]}": "{it["caption"]}",\n' for it in spec()["items"]) + "}\n"
+        f'    "{no}": "{cap}",\n' for no, cap in rows) + "}\n"
     for c in nb["cells"]:
         src = "".join(c["source"])
         src = re.sub(r'^NAME = "[^"]*"', f'NAME = "{train_id(name)}"', src, flags=re.M)
@@ -412,16 +414,22 @@ def _publish(api, ds, data, title, notes):
         raise RuntimeError(f"Kaggle 데이터셋 올리기 실패: {resp.error}")
 
 
+def _stage_images(name, dst):
+    """학습 이미지(00.png + 지금 목록의 이미지)와 옆의 개별 .txt 설명 글(있으면)을 dst로 복사한다."""
+    dst.mkdir(parents=True, exist_ok=True)
+    for img in [train_dir(name) / "00.png", *(it["path"] for it in images(name))]:
+        shutil.copy(img, dst / img.name)
+        if (txt := img.with_suffix(".txt")).exists():
+            shutil.copy(txt, dst / txt.name)
+
+
 def _upload(api, name, user, work, sleep=time.sleep):
     """학습 이미지를 비공개 데이터셋으로 올리고(있으면 새 버전) 준비될 때까지 기다린다."""
     c = train_id(name)
     ds = f"{user}/kidsyt-{c}"
     data = work / "data"
     shutil.rmtree(data, ignore_errors=True)
-    data.mkdir(parents=True)
-    shutil.copy(train_dir(name) / "00.png", data / "00.png")
-    for it in images(name):  # 지금 목록의 이미지만 (예전 목록에서 남은 번호 파일은 올리지 않는다)
-        shutil.copy(it["path"], data / it["path"].name)
+    _stage_images(name, data)
     _publish(api, ds, data, f"kidsyt {c}", "학습 이미지 갱신")
     return _wait_ready(api, ds, sleep)
 
@@ -645,10 +653,19 @@ def _sh(args):
 
 
 def runpod_script(name):
-    """학습 노트북의 코드 칸을 이어 붙인 스크립트. 경로를 Pod에 맞추고, Kaggle 12시간 제한 대신 RunPod 요금 상한까지 돈다."""
+    """학습 노트북의 코드 칸을 이어 붙인 스크립트. 경로를 Pod에 맞추고, Kaggle 12시간·T4 설정을 RunPod(22장·48GB 우선·VRAM 자동 분기)에 맞춘다."""
     code = "\n\n".join("".join(c["source"]) for c in notebook(name)["cells"] if c["cell_type"] == "code")
     code = code.replace("/kaggle/input", f"{RUNPOD_DIR}/input").replace("/kaggle/working", f"{RUNPOD_DIR}/working")
-    return re.sub(r"^TIME_LIMIT_H = [\d.]+", f"TIME_LIMIT_H = {float(RUNPOD_HOURS)}", code, flags=re.M)
+    for pat, repl in (
+        (r"^TIME_LIMIT_H = [\d.]+", f"TIME_LIMIT_H = {float(RUNPOD_HOURS)}"),
+        (r"^STEPS = \d+", "STEPS = 4000"),
+        (r"^ALPHA = \d+", "ALPHA = 16"),
+        (r"^SAVE_EVERY = \d+", "SAVE_EVERY = 500"),
+        (r"^MAX_SAVES = \d+", "MAX_SAVES = 8"),
+        (r"^AUTO_VRAM = (?:True|False)", "AUTO_VRAM = True"),
+    ):
+        code = re.sub(pat, repl, code, flags=re.M)
+    return code
 
 
 def train_runpod(name, rp=None, sh=None, sleep=time.sleep):
@@ -731,10 +748,7 @@ def train_runpod(name, rp=None, sh=None, sleep=time.sleep):
                     sleep(10)
             stage = work / "upload"
             shutil.rmtree(stage, ignore_errors=True)
-            (stage / "data").mkdir(parents=True)
-            shutil.copy(train_dir(name) / "00.png", stage / "data/00.png")
-            for it in images(name):
-                shutil.copy(it["path"], stage / "data" / it["path"].name)
+            _stage_images(name, stage / "data")
             (stage / "train.py").write_text(runpod_script(name))
             (stage / "cleanup.py").write_text(RUNPOD_CLEANUP)
             print("학습 이미지" + (f"와 {ck[0]}스텝 중간본" if ck else "") + "을 올립니다", flush=True)
@@ -776,6 +790,10 @@ def train_runpod(name, rp=None, sh=None, sleep=time.sleep):
         try:
             down(f"{D}/working/output/{cid}/samples", out / "output" / cid)
         except RuntimeError:  # 확인용 그림은 없어도 된다
+            pass
+        try:  # 과적합 전 최적 스텝을 고를 수 있게 Pod를 지우기 전 중간본도 함께 내려받는다
+            down(f"{D}/working/output/{cid}/{cid}_*.safetensors", out / "output" / cid)
+        except RuntimeError:
             pass
         if (prog := _progress(out, cid)) and not prog.get("done"):
             info["partial"] = f"{prog['step']}/{prog['steps']}스텝"

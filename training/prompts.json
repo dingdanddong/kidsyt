@@ -1,5 +1,7 @@
 {
- "common": "Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, patterns, materials and 2D cartoon look (flat colors, clean outlines, simple shading). Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Plain pure white background, no floor and no shadow on the ground.",
+ "common": "Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, patterns, materials and 2D cartoon look (flat solid colors, simple cel shading, clean uniform outlines, even soft lighting, minimal texture, children's animation style). Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Plain pure white background, no floor and no shadow on the ground.",
+ "common_bg": "Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, patterns, materials and 2D cartoon look (flat solid colors, simple cel shading, clean uniform outlines, even soft lighting, minimal texture, children's animation style). Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Even soft lighting, simple flat shadows, no light beams, no glow, no text.",
+ "base_caption": "front view, standing, neutral expression, full body, white background",
  "items": [
   {
    "no": "01",
@@ -98,6 +100,58 @@
    "name": "인사",
    "prompt": "Saying hello with a cheerful gesture using only body parts it already has, front view, full body, plain white background.",
    "caption": "greeting, cheerful, front view, full body, white background"
+  },
+  {
+   "no": "15",
+   "group": "동작",
+   "name": "볼 감싸기",
+   "prompt": "Front view, standing naturally, raising both front paws gently up to cover its cheeks near its mouth, surprised and slightly worried expression with bright open eyes, full body, plain white background.",
+   "caption": "covering cheeks with both paws, front view, surprised expression, full body, white background"
+  },
+  {
+   "no": "16",
+   "group": "동작",
+   "name": "가리키기",
+   "prompt": "Three-quarter view facing right, standing, extending one front paw gently forward in a pointing or offering gesture while the other paw rests naturally at its side, warm calm smile with bright open eyes, full body, plain white background.",
+   "caption": "extending one paw forward, gesturing, three-quarter view facing right, standing, full body, white background"
+  },
+  {
+   "no": "17",
+   "group": "동작",
+   "name": "앞으로 뻗기",
+   "prompt": "Three-quarter view facing left, standing, reaching both empty front paws gently forward as if about to hold something or give a hug, gentle happy smile with bright open eyes, full body, plain white background.",
+   "caption": "reaching forward with both paws, three-quarter view facing left, standing, full body, white background"
+  },
+  {
+   "no": "18",
+   "group": "동작",
+   "name": "숙여 보기",
+   "prompt": "Three-quarter view facing left, leaning slightly forward while looking gently downward with bright open eyes, relaxed paws, full body, plain white background.",
+   "caption": "leaning forward slightly, looking down gently, three-quarter view facing left, full body, white background"
+  },
+  {
+   "no": "19",
+   "group": "배경",
+   "name": "실내 러그",
+   "bg": true,
+   "prompt": "Sitting comfortably on a simple soft pastel floor rug inside a bright cozy room with plain light cream walls and no clutter or props, three-quarter view, gentle happy smile with bright open eyes, full body, simple minimal flat 2D storybook background.",
+   "caption": "sitting on a rug, three-quarter view, full body, simple cozy indoor room background"
+  },
+  {
+   "no": "20",
+   "group": "배경",
+   "name": "야외 잔디",
+   "bg": true,
+   "prompt": "Standing on a simple flat soft pastel green grassy meadow under a clear light blue sky with two small simple clouds, front three-quarter view, cheerful gentle smile with bright open eyes, full body, simple minimal flat 2D storybook background.",
+   "caption": "standing in a grassy meadow, three-quarter view, full body, simple outdoor sky background"
+  },
+  {
+   "no": "21",
+   "group": "배경",
+   "name": "실내 미디엄",
+   "bg": true,
+   "prompt": "Medium shot cropped from the waist up, gentle slight three-quarter view facing right, head tilted slightly with a curious gentle expression and bright open eyes, plain simple soft pastel blue-gray indoor wall background with no props, simple minimal flat 2D storybook background.",
+   "caption": "medium shot, three-quarter view facing right, curious expression, simple pastel blue-gray indoor wall background"
   }
  ]
 }

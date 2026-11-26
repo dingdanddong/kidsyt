@@ -49,11 +49,12 @@ assert lib.best_attempt({"02_a0.png": 0.6, "02_a1.png": 0.99, "02_a2.png": 0.75}
 
 # 학습 이미지: 기준 통과하면 그 번호는 멈추고, 미달이면 RETRIES번까지 다시 만들어 가장 나은 것을 남긴다
 plan = {"01": [0.9], "02": [0.5, 0.6, 0.99, 0.7, 0.75, 0.65]}  # 나머지 번호는 0.85
-calls = []
+calls, prompts_used = [], {}
 
 
 def fake_comfy(workflow, image, out, **values):
     calls.append(out.name)
+    prompts_used[out.name] = values.get("prompt", "")
     Image.new("RGB", (8, 8)).save(out)
 
 
@@ -91,8 +92,11 @@ assert Image.open(p.char_flat(proj3, 1)).getpixel((0, 0))[:3] == (0, 0, 255) and
 
 lib.make_images("뽀삐", score=fake_score)
 n = len(lib.spec()["items"])
-assert n == 14 and len(calls) == 1 + 6 + (n - 2), calls
+assert n == 21 and len(calls) == 1 + 6 + (n - 2), calls
 assert calls[:3] == ["01_a0.png", "02_a0.png", "02_a1.png"]
+# 배경 컷(19~21)은 흰 배경 문장 없는 common_bg를 쓴다
+assert "Plain pure white background" in prompts_used["01_a0.png"]
+assert "Plain pure white background" not in prompts_used["19_a0.png"] and "Even soft lighting" in prompts_used["19_a0.png"]
 imgs = {i["no"]: i for i in lib.images("뽀삐")}
 assert imgs["01"]["state"] == "ok" and imgs["02"]["state"] == "low" and imgs["02"]["sim"] == 0.75
 # 00.png는 2D 기준 그림 (원본은 넣지 않는다)
@@ -106,7 +110,7 @@ picked = p._load(d / "picked.json")
 picked["03"]["name"] = "3/4 오른쪽"  # 예전 목록의 03번
 p._save(d / "picked.json", picked)
 (d / "03_a1.png").write_text("old")
-(d / "15.png").write_text("old")  # 예전 목록에만 있던 번호
+(d / "99.png").write_text("old")  # 예전 목록에만 있던 번호
 assert {i["no"]: i for i in lib.images("뽀삐")}["03"]["state"] == "missing"
 calls.clear()
 lib.make_images("뽀삐", score=fake_score)
@@ -117,10 +121,10 @@ assert {i["no"]: i for i in lib.images("뽀삐")}["03"]["state"] == "ok"
 lib.reupload("뽀삐", "02", tmp / "pup.png")
 assert {i["no"]: i for i in lib.images("뽀삐")}["02"]["state"] == "uploaded" and lib.low_count("뽀삐") == 0
 
-# 노트북: 이 캐릭터의 이름·트리거 단어와 현재 프롬프트의 설명 글 14개
+# 노트북: 이 캐릭터의 이름·트리거 단어와 현재 프롬프트의 설명 글 (00 + 01~21)
 src = "".join("".join(c["source"]) for c in lib.notebook("뽀삐")["cells"])
 assert f'NAME = "{cid}"' in src and f'TRIGGER = "{lib.trigger("뽀삐")}"' in src
-assert '"14": "greeting' in src and '"15":' not in src
+assert '"00": "front view' in src and '"21": "medium shot' in src and '"99":' not in src
 
 # 학습 설정 파일: id가 '45e86782'처럼 소수로 읽힐 수 있는 글자여도 글자 그대로 들어가야 한다 (학습 도구가 YAML을 그렇게 읽는다)
 code = ["".join(c["source"]) for c in lib.notebook("뽀삐")["cells"] if c["cell_type"] == "code"]
@@ -188,9 +192,10 @@ class FakeApi:
         self.log.append(("output", file_pattern))
 
 
+(d / "18.txt").write_text("crouching low, looking up")  # 개별 설명 글이 있으면 이미지와 함께 올린다
 api = FakeApi([Status.QUEUED, Status.RUNNING, Status.COMPLETE])
 lib.train("뽀삐", api=api, sleep=lambda s: None)
-assert api.log[0] == ("new", ["00.png", *[f"{i:02d}.png" for i in range(1, 15)], "dataset-metadata.json"], False)
+assert api.log[0] == ("new", sorted(["00.png", *[f"{i:02d}.png" for i in range(1, 22)], "18.txt", "dataset-metadata.json"]), False)
 assert api.log[1] == ("push", f"me/kidsyt-train-{cid}", [f"me/kidsyt-{cid}"], True, True, "NvidiaTeslaT4")
 info = lib.lora("뽀삐")
 assert info["state"] == "done" and info["file"] == lib.lora_file("뽀삐") and info["url"] == "https://kaggle.com/x"
@@ -414,8 +419,10 @@ class FakeRunPod:
             if f == "samples":
                 (dst / "samples").mkdir(parents=True)
                 (dst / "samples/s.jpg").write_text("x")
+            elif "*" in f:
+                (dst / f"{cid}_000003500.safetensors").write_text("mid-lora")
             elif f.endswith("_progress.json"):
-                (dst / f).write_text(json.dumps({"step": 3000 if self.done else 2750, "steps": 3000, "done": self.done}))
+                (dst / f).write_text(json.dumps({"step": 4000 if self.done else 3500, "steps": 4000, "done": self.done}))
             else:
                 (dst / f).write_text("rp-lora")
         else:  # 올리기: scp -r <옵션> -P <포트> <파일들> root@<ip>:<경로>
@@ -424,9 +431,11 @@ class FakeRunPod:
 
 
 lib.RUNPOD_SSH = tmp / "runpod/key"
+# 48GB GPU가 RTX 4090(24GB)보다 앞선다
+assert lib.RUNPOD_GPUS[:3] == ["NVIDIA L40S", "NVIDIA RTX A6000", "NVIDIA A40"] and lib.RUNPOD_GPUS[-1] == "NVIDIA GeForce RTX 4090"
 # 끊긴 학습(Kaggle 노트북을 지운 경우 포함): 로컬 사본의 마지막 중간본부터
 p._save(tmp / "library/뽀삐/2d/lora.json", {"state": "error", "run": 1, "resumed_from": 2500, "message": "x"})
-rp = FakeRunPod(full=1)  # 첫 종류(RTX 4090)가 다 빌려졌으면 다음 종류로
+rp = FakeRunPod(full=1)  # 첫 종류(L40S)가 다 빌려졌으면 다음 종류로
 with contextlib.redirect_stdout(io.StringIO()) as printed:
     lib.train_runpod("뽀삐", rp=rp.api, sh=rp.sh, sleep=lambda s: None)
 assert lib.RUNPOD_API == "https://api.runpod.io/v2"  # v1(rest.runpod.io)은 2026-11-15에 없어졌다
@@ -434,10 +443,11 @@ assert rp.body["image"] == lib.RUNPOD_IMAGE and rp.body["gpu"] == {"id": lib.RUN
 assert [c for c in rp.calls if c[0] == "POST"] == [("POST", "/pods")] * 2 and "gpuTypeIds" not in rp.body
 assert rp.body["env"] == {"PUBLIC_KEY": "ssh-ed25519 AAA kidsyt"}
 (data, to_data), (resume, to_resume), (script, to_script) = rp.ups
-assert to_data == "/workspace/input/" and {"00.png", *(i["path"].name for i in lib.images("뽀삐"))} == {f.name for f in data[0].iterdir()}
+assert to_data == "/workspace/input/" and {"00.png", "18.txt", *(i["path"].name for i in lib.images("뽀삐"))} == {f.name for f in data[0].iterdir()}
 assert [f.name for f in resume] == [f"{cid}_000002500.safetensors", "optimizer.pt"] and to_resume == "/workspace/input/resume/"
 code = script[0].read_text()
 assert "/kaggle/" not in code and '"/workspace/input"' in code and "TIME_LIMIT_H = 8.0" in code and f'NAME = "{cid}"' in code
+assert all(s in code for s in ("STEPS = 4000", "ALPHA = 16", "SAVE_EVERY = 500", "MAX_SAVES = 8", "AUTO_VRAM = True"))
 start = next(c for c in rp.cmds if "nohup" in c)  # 학습이 끝나면 결과를 받아 갈 시간을 두고 Pod가 스스로 지운다
 assert "timeout 9h python -u train.py" in start and "sleep 3600; python cleanup.py" in start
 # 백그라운드는 nohup 하나만 ('cd … && nohup … &'이면 & 가 줄 전체에 걸려 SSH가 학습이 끝날 때까지 안 돌아온다: 실제 Pod에서 겪음)
@@ -447,6 +457,7 @@ compile(script[1].read_text(), "cleanup.py", "exec")
 info = lib.lora("뽀삐")
 assert info["state"] == "done" and info["run"] == 2 and info["resumed_from"] == 2500 and "pod" not in info and "partial" not in info, info
 assert (p.COMFY_LORAS / lib.lora_file("뽀삐")).read_text() == "rp-lora" and (tmp / "library/뽀삐/2d/samples/s.jpg").exists()
+assert (tmp / f"library/뽀삐/2d/runpod/output/output/{cid}/{cid}_000003500.safetensors").read_text() == "mid-lora"
 assert rp.calls.count(("DELETE", "/pods/pod1")) == 1 and "모델 받는 중" in printed.getvalue()
 
 # 다 끝난 캐릭터는 처음부터. Pod 안에서 학습이 실패하면 실행 기록 끝을 알리고 Pod를 지운다
@@ -478,7 +489,7 @@ p._save(tmp / "library/뽀삐/2d/lora.json", {"state": "done"})
 rp = FakeRunPod(done=False)
 with contextlib.redirect_stdout(io.StringIO()):
     lib.train_runpod("뽀삐", rp=rp.api, sh=rp.sh, sleep=lambda s: None)
-assert lib.lora("뽀삐")["partial"] == "2750/3000스텝" and lib.lora("뽀삐")["state"] == "done"
+assert lib.lora("뽀삐")["partial"] == "3500/4000스텝" and lib.lora("뽀삐")["state"] == "done"
 
 # 예전 2D로 만든 학습 이미지(화풍 표시 없음)는 없는 것으로 보고 다시 만든다. 기준 그림을 바꾸면 학습 이미지를 지운다
 d = lib.train_dir("뽀삐")
