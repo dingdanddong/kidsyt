@@ -19,31 +19,23 @@
   "style": "2d"
  },
  "06": {
-  "name": "웃음",
-  "from": "06_a0.png",
-  "sim": 0.954,
-  "ok": true,
+  "name": "미소",
+  "uploaded": true,
   "style": "2d"
  },
  "07": {
   "name": "놀람",
-  "from": "07_a0.png",
-  "sim": 0.993,
-  "ok": false,
+  "uploaded": true,
   "style": "2d"
  },
  "08": {
   "name": "슬픔",
-  "from": "08_a0.png",
-  "sim": 0.985,
-  "ok": false,
+  "uploaded": true,
   "style": "2d"
  },
  "09": {
-  "name": "화남",
-  "from": "09_a0.png",
-  "sim": 0.98,
-  "ok": false,
+  "name": "호기심",
+  "uploaded": true,
   "style": "2d"
  },
  "10": {
@@ -74,9 +66,7 @@
  },
  "14": {
   "name": "인사",
-  "from": "14_a0.png",
-  "sim": 0.985,
-  "ok": false,
+  "uploaded": true,
   "style": "2d"
  },
  "03": {
@@ -86,9 +76,42 @@
  },
  "04": {
   "name": "뒤",
-  "from": "04_a0.png",
-  "sim": 0.868,
-  "ok": true,
+  "uploaded": true,
+  "style": "2d"
+ },
+ "15": {
+  "name": "볼 감싸기",
+  "uploaded": true,
+  "style": "2d"
+ },
+ "16": {
+  "name": "가리키기",
+  "uploaded": true,
+  "style": "2d"
+ },
+ "17": {
+  "name": "앞으로 뻗기",
+  "uploaded": true,
+  "style": "2d"
+ },
+ "18": {
+  "name": "숙여 보기",
+  "uploaded": true,
+  "style": "2d"
+ },
+ "19": {
+  "name": "실내 러그",
+  "uploaded": true,
+  "style": "2d"
+ },
+ "20": {
+  "name": "야외 잔디",
+  "uploaded": true,
+  "style": "2d"
+ },
+ "21": {
+  "name": "실내 미디엄",
+  "uploaded": true,
   "style": "2d"
  }
 }
