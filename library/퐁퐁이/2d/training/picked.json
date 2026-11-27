@@ -105,5 +105,25 @@
   "name": "실내 미디엄",
   "uploaded": true,
   "style": "2d"
+ },
+ "22": {
+  "name": "화남",
+  "uploaded": true,
+  "style": "2d"
+ },
+ "23": {
+  "name": "무표정",
+  "uploaded": true,
+  "style": "2d"
+ },
+ "24": {
+  "name": "눈 감음",
+  "uploaded": true,
+  "style": "2d"
+ },
+ "25": {
+  "name": "크게 웃음",
+  "uploaded": true,
+  "style": "2d"
  }
 }
