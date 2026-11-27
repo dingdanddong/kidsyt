@@ -152,6 +152,34 @@
    "bg": true,
    "prompt": "Medium shot cropped from the waist up, gentle slight three-quarter view facing right, head tilted slightly with a curious gentle expression and bright open eyes, plain simple soft pastel blue-gray indoor wall background with no props, simple minimal flat 2D storybook background.",
    "caption": "medium shot, three-quarter view facing right, curious expression, simple pastel blue-gray indoor wall background"
+  },
+  {
+   "no": "22",
+   "group": "표정",
+   "name": "화남",
+   "prompt": "Close-up of the face and upper body, front three-quarter view, cute grumpy angry expression with eyebrows furrowed inward, slightly puffed cheeks, and a small downturned pouting mouth, keeping a cute children's storybook look, plain white background.",
+   "caption": "close-up, three-quarter view, angry pouting expression, furrowed brows, puffed cheeks, white background"
+  },
+  {
+   "no": "23",
+   "group": "표정",
+   "name": "무표정",
+   "prompt": "Close-up of the face and upper body, front view, completely blank deadpan neutral expression with relaxed flat eyes and a small straight horizontal closed mouth, no smile at all, plain white background.",
+   "caption": "close-up, front view, blank neutral deadpan expression, straight closed mouth, white background"
+  },
+  {
+   "no": "24",
+   "group": "표정",
+   "name": "눈 감음",
+   "prompt": "Close-up of the face and upper body, front view, both eyes gently and completely closed in soft downward curved lines, peaceful sleepy calm expression with a tiny relaxed closed mouth, plain white background.",
+   "caption": "close-up, front view, eyes closed, peaceful calm expression, closed mouth, white background"
+  },
+  {
+   "no": "25",
+   "group": "표정",
+   "name": "크게 웃음",
+   "prompt": "Close-up of the face and upper body, front view, laughing joyfully with bright cheerful eyes and a wide open happy smiling mouth in simple cute 2D cartoon style with a small pink tongue and no realistic teeth, plain white background.",
+   "caption": "close-up, front view, laughing happily, wide open smiling mouth, white background"
   }
  ]
 }
