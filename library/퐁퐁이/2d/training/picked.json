@@ -1,9 +1,7 @@
 {
  "01": {
   "name": "정면",
-  "from": "01_a0.png",
-  "sim": 0.993,
-  "ok": false,
+  "uploaded": true,
   "style": "2d"
  },
  "02": {
