@@ -357,6 +357,28 @@ assert [imgs for _, _, imgs, _, _ in s3] == [1, 1, 1] and "only for the place" i
 p.reset_scene(d, 0)
 assert sorted(f.name for f in (d / "scenes/000").iterdir()) == \
     ["keyframe.png", "kf0_0.png", "kf0_1.png", "kf0_2.png", "kf_qa.json", "kf_scores.json"]
+# 첫 컷이 비학습 캐릭터여도, 뒤 컷 학습 캐릭터에서 LoRA가 영구 꺼지지 않고 KF_VARIANTS_LORA를 탐색해 이어 간다
+d2 = Path(tempfile.mkdtemp())
+(d2 / "characters").mkdir()
+for k in (1, 2):
+    Image.new("RGB", (8, 8)).save(d2 / f"characters/{k}.png")
+    (d2 / f"characters/{k}.txt").write_text(f"char {k}")
+p._save(d2 / "manifest.json", {"story": {"characters": ["the pup", "the cat"]}, "scenes": [
+    {"id": 0, "shot": True, "cast": [2], "keyframe_prompt": "cat sits", "background": "a room"},
+    {"id": 1, "shot": True, "cast": [1], "keyframe_prompt": "pup sits", "background": "a room"},
+    {"id": 2, "shot": True, "cast": [1], "keyframe_prompt": "pup waves", "background": "a room"},
+]})
+made.clear()
+sims.clear()
+vlm.clear()
+sims.update({(sc, f"kf0_{i}.png"): 0.8 for sc in ("000", "001", "002") for i in range(3)})
+vlm.update({("000", "kf0_0.png"): True, ("001", "kf0_0.png"): True, ("002", "kf0_0.png"): True})
+p.keyframes(d2)
+assert [m[3] for m in made if m[0] == "000"] == [[], [], []]
+assert [m[3] for m in made if m[0] == "001"] == [[("pup.safetensors", 0.6)], [("pup.safetensors", 0.8)], []]
+assert [m[3] for m in made if m[0] == "002"] == [[("pup.safetensors", 0.6)]] * 3
+assert p.kf_lock(d2, p._load(d2 / "manifest.json")["scenes"], want_lora=True)[:3] == ["klein", 0.6, True]
+assert p.kf_lock(d2, p._load(d2 / "manifest.json")["scenes"], want_lora=False)[:3] == ["klein", None, True]
 p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
 
 # VLM 판정: 답이 비거나 형식이 틀리면 다시 묻고, 마크다운 펜스는 벗겨 읽으며, 끝내 못 읽으면 미달로 본다
@@ -499,7 +521,7 @@ assert calls[0][3]["panel"] == p.PANEL_W and "the pup" in calls[1][3]["prompt"] 
 assert calls[3][3]["panel"] == 0
 assert p.panel_image(d, [1, 1]).size == (p.PANEL_W, p.H)
 p.REF_PANEL = default_panel
-# 긴 씬(5초, 120프레임): 한 번에 CLIP_FRAMES_MAX(101)까지만 (넘으면 메모리가 모자라 스왑), 그 마지막 프레임에서 나머지를 한 번 더
+# 긴 씬(5초, 12fps 60프레임): 한 번에 CLIP_FRAMES_MAX(53)까지만 (65프레임 스왑 방지), 그 마지막 프레임에서 나머지를 한 번 더
 # 만들어(끝 프레임 고정은 뒤 조각에) 이어 붙인다. 마지막 프레임 PNG는 완성 영상의 n-1번째 = 뒤 조각의 rest-1번째
 calls.clear()
 
@@ -513,14 +535,16 @@ def fake_comfy(workflow, images, out, files=None, also=(), **kw):
 
 
 p.comfy, p.comfy_has = fake_comfy, lambda node, *inputs: True
-p._clip(d, s, out, None, ["the pup"], 1, 120, end=d / "scenes/000/keyframe.png")
-assert p.CLIP_FRAMES_MAX == 101 and [(c[1], c[3]["frames"], c[3]["last"]) for c in calls] == [([], 101, 100), (["END"], 21, 19)]  # 패널 끔(기본)
+p._clip(d, s, out, None, ["the pup"], 1, 60, end=d / "scenes/000/keyframe.png")
+assert p.CLIP_FRAMES_MAX == 53 and [(c[1], c[3]["frames"], c[3]["last"]) for c in calls] == [([], 53, 52), (["END"], 9, 7)]  # 패널 끔(기본)
 assert calls[1][4].getpixel((0, 0)) == (0, 0, 255)  # 뒤 조각은 앞 조각의 마지막 프레임에서 시작
-assert len(p._frames(out)) == 101 + 21 - 1 and (d / "scenes/000/c0_0_last.png").exists()
+assert len(p._frames(out)) == 53 + 9 - 1 and (d / "scenes/000/c0_0_last.png").exists()
 assert not list((d / "scenes/000").glob("part*"))  # 조각은 지운다
 calls.clear()
-p._clip(d, s, out, None, ["the pup"], 1, 101)  # 한계 이하는 한 번에
-assert [(c[3]["frames"], c[3]["last"]) for c in calls] == [(101, 100)]
+p._clip(d, s, out, None, ["the pup"], 1, 53)  # 한계 이하는 한 번에
+assert [(c[3]["frames"], c[3]["last"]) for c in calls] == [(53, 52)]
+wf_kf = json.loads((p.WORKFLOWS / "keyframe.json").read_text())
+assert wf_kf["5"]["inputs"]["upscale_method"] == "area" and wf_kf["5"]["inputs"]["resolution_steps"] == 16
 p.comfy, p.comfy_has, p._drive_clip = real
 # 뼈대 영상: 넣으면 그 씬부터 컷 끝까지 다시, 가사가 바뀌면(씬 경계가 바뀌면) 지운다
 (d / "scenes/000/clip.mp4").write_text("x")
@@ -1376,6 +1400,7 @@ assert all(e is None or e in p.EMOTIONS for _, _, e in p.LYRIC_HINTS)
 # 표정: 콘티의 characters 순서 → 번호순. 못 받은 캐릭터는 같은 씬 다른 캐릭터 표정, 하나도 없으면 None (예전 콘티)
 assert p.fix_emotions([2, 1], ["excited", "effort"], [1, 2]) == ["effort", "excited"]
 assert p.fix_emotions([1, 2], ["effort", "angry"], [1, 2]) == ["effort", "effort"] and p.fix_emotions([1], [], [1]) is None
+assert {"grumpy", "neutral", "sleepy", "beaming"} <= set(p.EMOTIONS)
 assert not any(k in p.EMOTIONS for k in ("angry", "scared", "crying"))  # 무서운 표정은 고를 수 없다
 assert all(not p.MOUTH.search(v["face"].replace("mouth", "")) and "teeth" not in v["face"] for v in p.EMOTIONS.values())
 # 콘티: 장면 설명에 입 동작·정지·돌기가 있으면 어느 씬인지 알려 주며 다시 묻고, 끝내 남으면 가장 적은 답을 쓴다. 표정은 번호순으로
@@ -1474,16 +1499,17 @@ note = p.expression_note(d, es)
 assert "the pup: 눈을 꼭 감고 볼이 빨갛게 부푼 힘주는 얼굴" in note and "깨짐이 아니다" in note
 assert p.expression_note(d, {**es, "emotions": None}) == "" and p.expression_note(d, {**es, "camera": "extreme close-up"}) == ""
 
-# 동화 모드: 문장마다 씬 하나 (첫 씬은 0초부터, 마지막은 끝까지), SCENE_MAX보다 긴 문장은 같은 길이로 나누고 part로 표시
+# 동화 모드: 문장마다 씬 하나 (첫 씬은 0초부터, 마지막은 끝까지), TALE_SCENE_MAX(4.2초)보다 긴 문장은 같은 길이로 나누고 part로 표시
 d = Path(tempfile.mkdtemp())
 p._save(d / "align.json", {"duration": 16.0, "lines": [{"text": "가", "start": 0.8, "end": 3.5}, {"text": "나", "start": 4.2, "end": 10.0},
                                                        {"text": "다", "start": 11.0, "end": 14.8}]})
 p.split_tale(d)
 tm = p._load(d / "manifest.json")
-assert tm["mode"] == "tale" and [s["lyrics"] for s in tm["scenes"]] == ["가", "나", "나", "다"]
-assert [(s["start"], s["end"]) for s in tm["scenes"]] == [(0.0, 4.2), (4.2, 7.6), (7.6, 11.0), (11.0, 16.0)]
-assert [s["part"] for s in tm["scenes"]] == [[1, 1], [1, 2], [2, 2], [1, 1]]
-assert all(s["end"] - s["start"] <= p.SCENE_MAX for s in tm["scenes"])
+assert tm["mode"] == "tale" and [s["lyrics"] for s in tm["scenes"]] == ["가", "나", "나", "다", "다"]
+assert [(s["start"], s["end"]) for s in tm["scenes"]] == [(0.0, 4.2), (4.2, 7.6), (7.6, 11.0), (11.0, 13.5), (13.5, 16.0)]
+assert [s["part"] for s in tm["scenes"]] == [[1, 1], [1, 2], [2, 2], [1, 2], [2, 2]]
+assert all(s["end"] - s["start"] <= p.TALE_SCENE_MAX for s in tm["scenes"])
+assert all(p.gen_frames(p.scene_frames(s, p.GEN_FPS)) <= p.CLIP_FRAMES_MAX for s in tm["scenes"])
 assert not p.tale(d)
 p.set_setting(d, "mode", "tale")
 assert p.tale(d)

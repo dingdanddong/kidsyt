@@ -74,11 +74,12 @@ W, H = 1280, 704
 OUT_W, OUT_H = 1920, 1080  # 최종 영상
 FPS = 24
 FRAME_STEP = 4  # 영상 모델의 프레임 수 규칙: Wan 4n+1 (LTX로 바꾸면 8n+1)
-# 영상 모델에 한 번에 만들게 하는 최대 프레임 수 (4n+1). 1280×704 + 참조 패널 + 여백 + 끝 프레임 고정에서 101·105프레임은
-# 190~210초, 109프레임은 RAM 36GB를 넘겨 스왑으로 한 단계가 7분 넘게 걸렸다 (2026-11 실측, 예전 설정에서는 109까지 됐다).
-# 넘는 씬(2D도 24fps라 4.2초 넘는 씬)은 이만큼 만들고, 그 마지막 프레임에서 나머지를 한 번 더 만들어 이어 붙인다 (_clip)
-CLIP_FRAMES_MAX = 101
+# 영상 모델에 한 번에 만들게 하는 최대 프레임 수 (4n+1). 현재 설정(1280×704, 12fps, LoRA 0.6 + 8단계 + cfg 2)에서
+# 53프레임(4.4초)은 162초, 65프레임(5.4초)은 36GB RAM 스왑으로 464~489초가 걸린다 (아래 CLIP_SEC 실측).
+# 53프레임(4n+1)을 상한으로 두어 스왑을 막고, 넘는 씬은 마지막 프레임에서 나머지를 한 번 더 만들어 이어 붙인다 (_clip)
+CLIP_FRAMES_MAX = 53
 SCENE_MIN, SCENE_MAX = 3.0, 5.0
+TALE_SCENE_MAX = 4.2  # 동화 씬 상한(초): 12fps 기준 최대 51프레임(gen_frames=53)으로 모든 동화 씬을 스왑·분할 없이 한 번에 생성
 # 화풍은 2D 하나: 윤곽선 있는 단색 면이라 작은 영상 모델(5B)이 프레임마다 다시 그려도 덜 무너졌다 (충치 괴물 씬 30·36: 키프레임
 # 유사도 2D 0.81·0.92, 3D 0.72·0.73). 3D 화풍은 지웠다 (2026-11). 키프레임·Animate 프롬프트, 기획 지시, 캐릭터 기준 그림·학습
 # 이미지가 이 문장을 쓴다. 2D 학습은 library/<이름>/2d/에 둔다
@@ -764,13 +765,13 @@ def narration(proj):
 
 def tale_scenes(a):
     """동화 씬 목록: 내레이션 문장마다 씬 하나 (문장 시작부터 다음 문장 시작까지, 첫 씬은 0초부터, 마지막 씬은 끝까지).
-    SCENE_MAX보다 길면 같은 길이로 나눈다. 나뉜 씬은 part [몇 번째, 몇 개]로 표시해 기획이 행동과 반응·가까이 본 모습으로 나눈다."""
+    TALE_SCENE_MAX보다 길면 같은 길이로 나눈다. 나뉜 씬은 part [몇 번째, 몇 개]로 표시해 기획이 행동과 반응·가까이 본 모습으로 나눈다."""
     lines = a["lines"]
     bounds = [0.0] + [ln["start"] for ln in lines[1:]] + [a["duration"]]
     scenes = []
     for k, ln in enumerate(lines):
         st, en = bounds[k], bounds[k + 1]
-        n = math.ceil((en - st) / SCENE_MAX - 1e-9)
+        n = math.ceil((en - st) / TALE_SCENE_MAX - 1e-9)
         for j in range(n):
             scenes.append({"id": len(scenes), "start": round(st + (en - st) * j / n, 3),
                            "end": round(st + (en - st) * (j + 1) / n, 3), "lyrics": ln["text"], "part": [j + 1, n]})
@@ -1030,6 +1031,18 @@ EMOTIONS = {
     "sad": {"ko": "시무룩", "when": "가사가 슬픔·아쉬움을 말할 때만 (눈물은 없다)", "look": "눈과 눈썹이 처진 시무룩한 얼굴",
             "face": "a little sad look: droopy eyes, eyebrows slanted upward and a small downturned closed mouth, no tears",
             "mood": "looking a little sad"},
+    "grumpy": {"ko": "화남/뾰루퉁", "when": "투정·거부·단호함·뾰루퉁할 때 (무섭지 않고 귀엽게)", "look": "눈썹을 안쪽으로 모으고 볼을 살짝 부풀린 귀여운 뾰루퉁한 얼굴",
+               "face": "a cute grumpy angry pouting look: furrowed brows, slightly puffed cheeks and a small downturned pouting closed mouth",
+               "mood": "looking cute and grumpy with furrowed brows"},
+    "neutral": {"ko": "무표정/정색", "when": "정색·멍함·진지하게 듣거나 반응 없을 때 (웃지 않음)", "look": "눈꺼풀을 반쯤 내리고 입을 일자로 다문 무표정한 정색 얼굴",
+                "face": "a blank neutral deadpan look: relaxed half-lidded flat eyes and a small straight horizontal closed mouth, no smile",
+                "mood": "looking blank and deadpan"},
+    "sleepy": {"ko": "눈 감음/졸림", "when": "잠들거나 눈을 평온하게 감고 쉴 때", "look": "두 눈을 부드러운 곡선으로 꼭 감은 평온한 얼굴",
+               "face": "a peaceful calm sleepy look: both eyes gently and completely closed in soft downward curved lines and a tiny relaxed closed mouth",
+               "mood": "resting peacefully with its eyes gently closed"},
+    "beaming": {"ko": "크게 웃음", "when": "매우 기쁘게 활짝 웃거나 환호할 때", "look": "반짝이는 눈으로 입을 활짝 벌려 환하게 웃는 얼굴",
+                "face": "a joyful beaming look: bright sparkling eyes and a wide open happy smiling mouth",
+                "mood": "beaming happily with bright sparkling eyes"},
 }
 # 빠르기: 노래가 신나도 동작은 유아가 따라갈 만큼 느리게. 기획 LLM이 아니라 코드가 노래의 신나는 정도(ENERGY)로 정해 기획 프롬프트에
 # 알려 주고(앞), 영상 프롬프트 끝에 붙인다(뒤). 카메라는 고정: 화면이 같이 움직이면 유아가 캐릭터 동작을 따라가기 어렵고,
@@ -2700,10 +2713,24 @@ def kf_variant_label(strength, lora_ref):
     return "참조만" if strength is None else f"LoRA {strength}" + (" + 참조" if lora_ref else ", 참조 없음")
 
 
-def kf_lock(proj, scenes):
-    """첫 컷에서 고른 후보의 [모델, LoRA 세기, LoRA 캐릭터 참조 여부, 시드]. 첫 컷이 아직 없거나 이 기록 전에 만들었으면 None."""
-    qa = _load(scene_dir(proj, next(filter(is_shot, scenes))["id"]) / "kf_qa.json") or {}
-    return qa.get("recipes", {}).get(qa.get("selected"))
+def kf_lock(proj, scenes, want_lora=False):
+    """첫 컷에서 고른 후보의 [모델, LoRA 세기, LoRA 캐릭터 참조 여부, 시드].
+    want_lora면 LoRA를 실제 시험한 첫 컷의 조합을 우선 쓴다 (첫 컷이 비학습·캐릭터 없는 컷이어도 뒤 컷에서 LoRA가 꺼지지 않게)."""
+    first = None
+    for s in scenes:
+        if not is_shot(s):
+            continue
+        qa = _load(scene_dir(proj, s["id"]) / "kf_qa.json") or {}
+        rec = qa.get("recipes", {}).get(qa.get("selected"))
+        if not rec:
+            continue
+        if first is None:
+            first = rec
+        if not want_lora:
+            return rec
+        if rec[0] == "klein" and any(r[1] is not None for r in qa.get("recipes", {}).values()):
+            return rec
+    return None if want_lora else first
 
 
 def closer(s, scenes):
@@ -2783,7 +2810,10 @@ def keyframes(proj):
                 if memo.get("mode") == "edit" and memo.get("base") and (proj / memo["base"]).exists():
                     prev = proj / memo["base"]  # 지금 장면 고치기: 원래 시작 그림을 고쳐 그린다
                 bg = bg_image(proj, s["bg"]) if uses_plate(s) and s.get("bg") and bg_image(proj, s["bg"]).exists() else None
-                _keyframe(proj, s, chars, names, bg, kf_lock(proj, scenes), prev=prev, close=not shot and closer(s, scenes))
+                who = cast(s, len(chars))
+                want_lora = len(who) == 1 and bool(char_lora(proj, who[0]))
+                _keyframe(proj, s, chars, names, bg, kf_lock(proj, scenes, want_lora=want_lora),
+                          prev=prev, close=not shot and closer(s, scenes))
     finally:
         comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
 

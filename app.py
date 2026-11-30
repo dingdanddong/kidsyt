@@ -140,30 +140,48 @@ def save_slots(proj, slots):
     def load(path):  # 기존 사진은 폴더를 지우기 전에 메모리로 읽어 둔다. 휴대폰 사진은 회전 정보대로 세운다
         return ImageOps.exif_transpose(Image.open(path)).copy()
 
-    imgs, origs, walks = [], [], []
+    imgs, origs, walks, flats, fcands = [], [], [], [], []
     for c in slots:
-        # 걷는 방식·부르는 이름·키는 그대로 둔 캐릭터면 칸을 옮겨도 따라간다 (폴더를 다시 쓰기 전에 읽어 둔다). 바꾼 칸은 저장소 값
+        # 걷는 방식·부르는 이름·키·2D 기준 그림(후보 포함)은 그대로 둔 캐릭터면 칸을 옮겨도 따라간다 (폴더를 다시 쓰기 전에 읽어 둔다).
         walks.append({ext: f.read_text() for ext in (".gait", ".nick", ".height")
                       if c["old"] and (f := Path(c["old"]).with_suffix(ext)).exists()})
         if c["old"]:
+            old_k = Path(c["old"]).stem
             orig = Path(c["old"]).parent / "2d" / Path(c["old"]).name
+            flat_f = Path(c["old"]).parent / "flat" / f"{old_k}.png"
+            cands_dir = Path(c["old"]).parent / "flat_cands"
             imgs.append(load(c["old"]))
             origs.append(load(orig) if orig.exists() else None)
+            flats.append(load(flat_f) if flat_f.exists() else None)
+            fcands.append([(f.name.split("_", 1)[1], load(f)) for f in sorted(cands_dir.glob(f"{old_k}_*.png"))]
+                          if cands_dir.exists() else [])
         elif c["img"]:
             imgs.append(load(c["img"]))
             origs.append(None)
+            flats.append(None)
+            fcands.append([])
         else:
             imgs.append(load(lib.char_dir(c["lib"]) / "image.png"))
             origs.append(None)
+            flats.append(None)
+            fcands.append([])
     shutil.rmtree(proj / "characters", ignore_errors=True)
     (proj / "characters").mkdir(parents=True)
-    for k, (im, orig, c, walk) in enumerate(zip(imgs, origs, slots, walks), 1):
+    for k, (im, orig, c, walk, fl, cands) in enumerate(zip(imgs, origs, slots, walks, flats, fcands), 1):
         im.save(proj / "characters" / f"{k}.png")
         for ext, text in walk.items():
             (proj / "characters" / f"{k}{ext}").write_text(text)
         if orig is not None:
             (proj / "characters" / "2d").mkdir(exist_ok=True)
             orig.save(p.char_2d(proj, k))
+        if fl is not None:
+            p.char_flat(proj, k).parent.mkdir(exist_ok=True)
+            fl.save(p.char_flat(proj, k))
+        if cands:
+            cands_dir = proj / "characters" / "flat_cands"
+            cands_dir.mkdir(exist_ok=True)
+            for suffix, cim in cands:
+                cim.save(cands_dir / f"{k}_{suffix}")
         (proj / "characters" / f"{k}.txt").write_text(c["desc"])
         if c["lib"]:
             (proj / "characters" / f"{k}.name").write_text(c["lib"])

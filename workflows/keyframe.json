@@ -33,9 +33,9 @@
     "4",
     0
    ],
-   "upscale_method": "nearest-exact",
+   "upscale_method": "area",
    "megapixels": 1,
-   "resolution_steps": 1
+   "resolution_steps": 16
   }
  },
  "6": {
