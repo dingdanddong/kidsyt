@@ -140,11 +140,15 @@ def save_slots(proj, slots):
     def load(path):  # 기존 사진은 폴더를 지우기 전에 메모리로 읽어 둔다. 휴대폰 사진은 회전 정보대로 세운다
         return ImageOps.exif_transpose(Image.open(path)).copy()
 
-    imgs, origs, walks = [], [], []
+    imgs, origs, walks, flats = [], [], [], []
     for c in slots:
         # 걷는 방식·부르는 이름·키는 그대로 둔 캐릭터면 칸을 옮겨도 따라간다 (폴더를 다시 쓰기 전에 읽어 둔다). 바꾼 칸은 저장소 값
         walks.append({ext: f.read_text() for ext in (".gait", ".nick", ".height")
                       if c["old"] and (f := Path(c["old"]).with_suffix(ext)).exists()})
+        # 2D 기준 그림·후보도 따라간다 (가사만 고쳐 저장해도 지워져, 사진 캐릭터는 후보를 다시 만들고 다시 골라야 했다)
+        old = Path(c["old"]) if c["old"] else None
+        flats.append({f.relative_to(old.parent): f.read_bytes() for f in [old.parent / "flat" / old.name,
+                      *(old.parent / "flat_cands").glob(f"{old.stem}_*.png")] if f.exists()} if old else {})
         if c["old"]:
             orig = Path(c["old"]).parent / "2d" / Path(c["old"]).name
             imgs.append(load(c["old"]))
@@ -157,10 +161,14 @@ def save_slots(proj, slots):
             origs.append(None)
     shutil.rmtree(proj / "characters", ignore_errors=True)
     (proj / "characters").mkdir(parents=True)
-    for k, (im, orig, c, walk) in enumerate(zip(imgs, origs, slots, walks), 1):
+    for k, (im, orig, c, walk, flat) in enumerate(zip(imgs, origs, slots, walks, flats), 1):
         im.save(proj / "characters" / f"{k}.png")
         for ext, text in walk.items():
             (proj / "characters" / f"{k}{ext}").write_text(text)
+        for rel, data in flat.items():  # flat/<옛 번호>.png → flat/<k>.png, flat_cands/<옛 번호>_<n>.png → flat_cands/<k>_<n>.png
+            f = proj / "characters" / rel.parent / (f"{k}.png" if rel.parent.name == "flat" else f"{k}_{rel.name.split('_', 1)[1]}")
+            f.parent.mkdir(exist_ok=True)
+            f.write_bytes(data)
         if orig is not None:
             (proj / "characters" / "2d").mkdir(exist_ok=True)
             orig.save(p.char_2d(proj, k))

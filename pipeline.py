@@ -13,6 +13,7 @@ Ollama 모델은 LLM 구간이 어떻게 끝나든(정상·에러·중지) 내�
 
 import fcntl
 import hashlib
+import inspect
 import itertools
 import json
 import math
@@ -23,6 +24,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from io import BytesIO
@@ -45,15 +47,14 @@ FONTS = ROOT / "assets/fonts"  # Pretendard (OFL)
 WORKFLOWS = ROOT / "workflows"  # ComfyUI에서 API 형식으로 내보낸 keyframe.json, i2v.json
 LIBRARY = ROOT / "library"  # 캐릭터 저장소: 여러 프로젝트가 같이 쓰는 캐릭터·학습 이미지·LoRA (library.py)
 COMFY_LORAS = ROOT.parent / "ComfyUI/models/loras"  # setup.sh가 ComfyUI를 이 폴더 옆에 설치한다
-# 키프레임 후보: 컷마다 KF_VARIANTS대로 1장씩 만들어 검수하고, 모두 미달이면 KF_ROUNDS번까지 다시 만든다.
-# 학습을 마친 캐릭터가 있으면 후보마다 LoRA 세기·참조 사진 조합을 달리한다 (어느 조합이 잘 되는지 화면에 남는다).
-# (LoRA 세기 또는 None=LoRA 안 씀, LoRA 캐릭터의 원본 사진도 참조로 넣을지). LoRA는 한 컷에 한 캐릭터만 건다
-# (여러 개를 겹치면 캐릭터끼리 섞인다). LoRA는 Base 모델로 학습해 4스텝 모델에 거는 것이라 1.0은 너무 세다.
-KF_VARIANTS_LORA = [(0.6, True), (0.8, False), (None, True)]
-KF_VARIANTS = [(None, True)] * 3  # 학습한 캐릭터가 없는 컷: 시드만 다르게
+# 키프레임 후보: 컷마다 KF_N장(시드만 다르게) 만들어 검수하고, 모두 미달이면 KF_ROUNDS번까지 다시 만든다.
+# 학습을 마친 캐릭터는 LoRA(KF_LORA) + 원본 참조로 그린다. 예전엔 후보마다 조합(LoRA 0.6 + 참조, 0.8 참조 없음, 참조만)을 달리했는데,
+# VLM이 모두 같은 점수를 줘 원본을 베끼는 '참조만'이 늘 뽑혀 학습을 안 썼고, 참조 없는 LoRA는 귀가 뾰족해지고 목도리·별이 사라졌다.
+# LoRA + 참조는 참조만과 같거나 원본에 더 가까웠다 (2026-11 시험). LoRA는 Base 모델로 학습해 4스텝 모델에 거는 것이라 1.0은 너무 세다.
+KF_LORA, KF_N = 0.6, 3
 KF_ROUNDS = 3
-# 위 조합은 첫 컷에서만 비교한다. 컷마다 다른 모델·조합이 뽑히면 같은 장소인데 색감·선이 달라지고 소품(들고 있는 별)이 생겼다 사라졌다
-# 했다. 그래서 나머지 컷은 첫 컷에서 고른 조합과 시드에서 이어 간다 (kf_lock). 후보끼리는 시드를 1씩 달리한다 (모두 같으면 똑같은 그림이 된다)
+# 컷마다 다른 모델·조합이 뽑히면 같은 장소인데 색감·선이 달라지고 소품(들고 있는 별)이 생겼다 사라졌다 했다. 그래서 나머지 컷은
+# 첫 컷에서 고른 후보의 시드에서 이어 간다 (kf_lock). 후보끼리는 시드를 1씩 달리한다 (모두 같으면 똑같은 그림이 된다)
 KF_SIM_MIN = 0.45  # 키프레임과 등장 캐릭터 원본의 DINOv2 유사도 기준 (클립 검수 DINO_MIN과 같은 값)
 COMFY = "http://127.0.0.1:8188"
 COMFY_TIMEOUT_SEC = 3600  # 작업 하나가 이보다 오래 걸리면 멈춘 것으로 본다
@@ -192,7 +193,10 @@ VLM_TRIES = 3  # VLM 답이 비거나 형식이 틀리면 다시 묻는 횟수. 
 
 
 def _save(path, data):
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=1))
+    # 임시 파일에 다 쓰고 바꿔 넣는다: 화면이나 다른 스레드가 쓰는 도중에 읽으면 반쪽 JSON이 읽혔다 (5초에 338번 읽어 22번)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1))
+    tmp.replace(path)
 
 
 def _load(path):
@@ -862,10 +866,11 @@ def bgm_track(proj, fx_dir, sr=48000):
     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(music), "-ac", "2", "-ar", str(sr), "-f", "f32le", "-"],
                          capture_output=True, check=True).stdout
     y = np.frombuffer(raw, np.float32).reshape(-1, 2)
-    n, x = round(dur * sr), round(BGM_XFADE * sr)
+    # 곡이 겹침보다 짧으면 겹침을 곡 절반으로 줄인다 (같으면 길이가 안 늘어 끝나지 않았고, 짧으면 오류)
+    n, x = round(dur * sr), min(round(BGM_XFADE * sr), len(y) // 2)
     while len(y) < n:  # 짧으면 이음매를 겹쳐 이어 붙인다 (올린 짧은 곡 등)
         w = np.linspace(0, 1, x)[:, None]
-        y = np.concatenate([y[:-x], y[-x:] * (1 - w) + y[:x] * w, y[x:]])
+        y = np.concatenate([y[:len(y) - x], y[len(y) - x:] * (1 - w) + y[:x] * w, y[x:]])
     bed = y[:n] * (10 ** (gain_db / 20)) * bgm_envelope(al["lines"], dur, sr)[:, None]
     fx_dir.mkdir(parents=True, exist_ok=True)
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "f32le", "-ar", str(sr), "-ac", "2", "-i", "-", str(out)],
@@ -1334,7 +1339,10 @@ TALE_MOTION_FIELD = """- motion_prompt: 이 씬 {dur:.0f}초 동안의 움직임
 # 기획 LLM이 조건을 어기고 쓰는 일이 있어(arms 금지를 어긴 것처럼) 코드에서 확인하고 다시 요청한다 (_plan_scene)
 MOUTH = re.compile(r"\b(?:sing|sings|singing|sang|hum|hums|humming|talk|talks|talking|speak|speaks|speaking|chant|chants|"
                    r"chanting|shout|shouts|shouting|yell|yells|yelling|laugh|laughs|laughing|giggle|giggles|giggling|"
-                   r"say|says|saying|said|whisper|whispers|whispering|mouths?|lips?|tongues?)\b", re.I)
+                   r"say|says|saying|said|whisper|whispers|whispering|mouths?|lips?|tongues?|"
+                   # 이를 드러낸 웃음·씹기·물기·하품·비명 (계획서 1-5). 'bit'(a bit)·'wide open'(wide open meadow)은 다른 뜻으로 더 많이 쓴다
+                   r"grin|grins|grinning|grinned|chew|chews|chewing|chewed|bite|bites|biting|yawn|yawns|yawning|yawned|"
+                   r"scream|screams|screaming|screamed)\b", re.I)
 # 따옴표로 감싼 글 (says 'hello', a 'popping' sound, 'pushing' motion). 이미지 모델이 그 글자를 화면에 그린다.
 # LLM은 다시 물어도 강조 따옴표('pushing')를 놓지 않아서, 다시 묻지 않고 따옴표 표시만 지운다 (unquote). 대사는 says 등 입 동작으로 걸린다.
 # 소유격(fluffball's ... children's)은 따옴표 바로 앞뒤가 글자라 빠진다
@@ -2387,13 +2395,16 @@ def _drop_image(wf, placeholder):
 
 
 def _upload(x):
-    """PIL 그림은 PNG로, 파일 경로(뼈대 영상 등)는 그대로 ComfyUI input 폴더에 올리고 그 이름을 돌려준다."""
+    """PIL 그림은 PNG로, 파일 경로(뼈대 영상 등)는 그대로 ComfyUI input 폴더에 올리고 그 이름을 돌려준다.
+    이름은 내용의 해시: 같은 그림(캐릭터 참조 등)은 후보마다 다시 올려도 파일 하나를 덮어쓴다. 시각으로 이름을 지었더니
+    input 폴더에 8601장 11GB가 쌓였고 그중 838장만 서로 달랐다."""
     if isinstance(x, Path):
-        name, data = f"kidsyt_{time.time_ns()}{x.suffix}", x.read_bytes()
+        suffix, data = x.suffix, x.read_bytes()
     else:
         buf = BytesIO()
         x.save(buf, "PNG")
-        name, data = f"kidsyt_{time.time_ns()}.png", buf.getvalue()
+        suffix, data = ".png", buf.getvalue()
+    name = f"kidsyt_{hashlib.sha1(data).hexdigest()[:16]}{suffix}"
     return httpx.post(f"{COMFY}/upload/image", files={"image": (name, data)}, data={"overwrite": "true"},
                       timeout=120).raise_for_status().json()["name"]
 
@@ -2743,11 +2754,11 @@ def anchor_text(s, names=None, gaits=None, close=False):
         s.get("layout"), NO_TEXT) if x)
 
 
-def memo_text(s):
+def memo_text(s, names=None, gaits=None):
     """편집기 메모 구간 첫 씬의 키프레임 프롬프트. 지금 장면 고치기: 원래 시작 그림(첫 참조)을 메모대로 고친다 (나머지는 그대로).
-    새 장면 그리기: 메모로 쓴 장면을 처음부터 그린다 (keyframe_text)."""
+    새 장면 그리기: 메모로 쓴 장면을 처음부터 그린다 (keyframe_text, 새 컷처럼 표정·걷는 방식 문장도)."""
     if (s.get("memo") or {}).get("mode") != "edit":
-        return keyframe_text(s)
+        return keyframe_text(s, names, gaits)
     bg = s.get("background", "").strip().rstrip(".")
     return " ".join(x for x in (
         "Edit the first reference image.", _clean_kf(s["keyframe_prompt"], bg) if bg else s["keyframe_prompt"],
@@ -2760,30 +2771,54 @@ def keyframes(proj):
     """새 컷마다 첫 장면을 만든다. ANCHORS면 컷 안 이어지는 씬도 컷 첫 키프레임을 고쳐 그려 자기 키프레임을 만든다 (FLF). 그 컷에 나오는 캐릭터 원본을 한 장씩 따로 참조로 넣는다 (한 장에 붙이면 서로 섞이기 쉽다).
     새 컷에는 배경 목록에서 고른 배경 그림(캐릭터 없는 배경 판)을 배경 참조로 넣는다 (uses_plate).
     한 장만 만들면 깨진 장면이 그대로 쓰이므로 후보를 만들어 검수한다 (_keyframe).
-    학습을 마친 저장소 캐릭터는 LoRA를 걸고 프롬프트에 트리거 단어를 넣는다."""
+    학습을 마친 저장소 캐릭터는 LoRA를 걸고 프롬프트에 트리거 단어를 넣는다.
+    여러 씬을 묶어 만든다: 준비된 씬의 후보를 모두 만든 뒤 이미지 모델을 한 번 내리고 한 번에 검수한다. 씬마다 내렸다 다시 올리면 씬마다
+    약 24초 더 걸렸다 (순서·시드가 같아 그림·점수·VLM 답은 같다, 2026-11 시험). 뒤 컷은 첫 컷이(시드를 잇는다, kf_lock),
+    컷 안 씬은 컷 첫 씬이 정해진 뒤에 시작한다."""
     m = _load(proj / "manifest.json")
     scenes, names = m["scenes"], m.get("story", {}).get("characters")
     chars = characters(proj)
+    todo = []
+    for s in scenes:
+        if not (is_shot(s) or anchored(proj, s, scenes)):
+            continue
+        out = start_image(proj, s, scenes)
+        if not out.exists() and s.get("start_override") and (proj / s["start_override"]).exists():
+            out.parent.mkdir(parents=True, exist_ok=True)  # 메모의 시작 그림을 그대로 키프레임으로
+            shutil.copy(proj / s["start_override"], out)
+            _save(out.parent / "kf_qa.json", {"selected": "memo", "manual": True, "variants": {"memo": "메모의 시작 그림"}})
+        if not out.exists():
+            todo.append(s)
+    first = next(filter(is_shot, scenes), None)
+    jobs = {}  # 씬 id → 만드는 중인 _keyframe (멈춘 곳: 후보를 만든 뒤 검수를 기다리거나, 다음 차례를 만들 차례)
     try:
-        for s in scenes:  # 차례대로: 이어지는 씬은 컷 첫 씬의 키프레임을 고쳐 그린다
-            shot = is_shot(s)
-            if not (shot or anchored(proj, s, scenes)):
-                continue
-            out = start_image(proj, s, scenes)
-            memo = s.get("memo") or {}  # 편집기 메모로 다시 만드는 구간의 첫 씬
-            if not out.exists() and s.get("start_override") and (proj / s["start_override"]).exists():
-                out.parent.mkdir(parents=True, exist_ok=True)  # 메모의 시작 그림을 그대로 키프레임으로
-                shutil.copy(proj / s["start_override"], out)
-                _save(out.parent / "kf_qa.json", {"selected": "memo", "manual": True, "variants": {"memo": "메모의 시작 그림"}})
-            if not out.exists():
-                out.parent.mkdir(parents=True, exist_ok=True)
+        while todo or jobs:
+            busy = {t["id"] for t in todo} | set(jobs)
+            for s in [s for s in todo if (first if is_shot(s) else next(t for t in reversed(scenes[:s["id"] + 1]) if is_shot(t)))["id"]
+                      not in busy - {s["id"]}]:
+                todo.remove(s)
+                shot, memo = is_shot(s), s.get("memo") or {}  # 편집기 메모로 다시 만드는 구간의 첫 씬
+                scene_dir(proj, s["id"]).mkdir(parents=True, exist_ok=True)
                 # 바로 앞 씬 그림을 고쳐 그리면 고친 그림을 또 고쳐 컷이 길수록 변형이 쌓인다. 컷 첫 그림 하나를 기준으로
                 head = next(t for t in reversed(scenes[:s["id"] + 1]) if is_shot(t))
                 prev = None if shot else start_image(proj, head, scenes)
                 if memo.get("mode") == "edit" and memo.get("base") and (proj / memo["base"]).exists():
                     prev = proj / memo["base"]  # 지금 장면 고치기: 원래 시작 그림을 고쳐 그린다
                 bg = bg_image(proj, s["bg"]) if uses_plate(s) and s.get("bg") and bg_image(proj, s["bg"]).exists() else None
-                _keyframe(proj, s, chars, names, bg, kf_lock(proj, scenes), prev=prev, close=not shot and closer(s, scenes))
+                job = _keyframe(proj, s, chars, names, bg, kf_lock(proj, scenes), prev=prev, close=not shot and closer(s, scenes))
+                if inspect.isgenerator(job):
+                    jobs[s["id"]] = job
+            for job in jobs.values():
+                next(job)  # 후보를 만들고 검수를 기다린다
+            if jobs:
+                comfy_free()  # 검수(DINOv2·VLM) 전에 이미지 모델을 내린다 (영상 검수와 같이). 다음 묶음에서 다시 올린다
+                _sub("kfscore", proj)
+                with llm(vlm_model()):
+                    for k, job in list(jobs.items()):
+                        try:
+                            next(job)  # VLM으로 고르고, 모두 미달이면 다음 차례를 기다린다
+                        except StopIteration:
+                            del jobs[k]
     finally:
         comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
 
@@ -2791,27 +2826,25 @@ def keyframes(proj):
 def _keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
     """한 컷의 키프레임: 후보를 만들어 SAM2+DINOv2 1차 필터를 통과한 상위 VLM_TOP개를 VLM 3항목 가중 채점해 최고 점수 PASS 후보를 고른다.
     모두 미달이면 KF_ROUNDS번(3차)까지 다시 만들고, 그래도 미달이면 가장 근접한 후보와 보정 가이드(fix_guide_ko)를 기록한다.
-    lock: 첫 컷에서 고른 조합과 시드 (kf_lock). 있으면 그 조합 하나로만 후보를 만든다.
+    lock: 첫 컷에서 고른 후보의 기록 (kf_lock). 있으면 그 시드에서 이어 간다.
     prev: 컷 안 이어지는 씬이면 컷 첫 씬 키프레임. 그 그림을 첫 참조로 넣고 자세·표정만 고쳐 그린다. close: 카메라를 가까이 (closer).
-    기록(kf_qa.json): 후보별 조합·시드(recipes)·VLM 판정, 고른 후보, 대체 여부."""
+    기록(kf_qa.json): 후보별 조합·시드(recipes)·VLM 판정, 고른 후보, 대체 여부.
+    keyframes가 여러 씬을 묶어 돌린다: 후보를 만든 뒤 멈추고(이미지 모델 내리기·검수는 keyframes가 한 번에), VLM 판정은 keyframes가 연
+    VLM 안에서, 모두 미달이면 다음 차례를 만들기 전에 다시 멈춘다."""
     d = scene_dir(proj, s["id"])
     qa = _load(d / "kf_qa.json") or {"round": 0, "variants": {}, "vlm": {}}
     who = cast(s, len(chars))
     # 둘 이상 나오는 새 컷은 따로 그려 붙인다 (배경 그림과 캐릭터별 문장이 있을 때). 컷 안 씬은 앞 키프레임을 고쳐 그린다
     paste = bg is not None and prev is None and names and len(who) > 1 and len(s.get("keyframe_cast") or []) == len(who)
     loras = {k: char_lora(proj, k) for k in who}
-    # 한 번에 그리면 LoRA는 한 명일 때만: 한 캐릭터의 LoRA가 그림 전체에 걸려 다른 캐릭터에 번진다. 따로 그리기는 자기 것만
-    lk = None if len(who) > 1 else next((k for k in who if loras[k]), None)
-    lora = loras[lk] if lk else None
-    has_lora = lora or (paste and any(loras.values()))
-    # lock 첫 칸은 모델 이름. 예전에 Qwen으로 고른 첫 컷의 조합은 이어 가지 않는다
-    if lock and lock[0] == "klein":  # 이 컷에 학습한 캐릭터가 없으면 참조만
-        plan, base = [(lock[1] if has_lora else None, lock[2])] * len(KF_VARIANTS), lock[3]
-    else:
-        plan = KF_VARIANTS_LORA if has_lora else KF_VARIANTS
-        base = qa.setdefault("seed", random.randrange(2**31))
-    if paste:  # 캐릭터마다 자기 LoRA(PASTE_LORA) + 자기 참조, 후보끼리는 시드만 다르게
-        plan = [(PASTE_LORA if has_lora else None, True)] * len(KF_VARIANTS)
+    # 새 컷을 한 번에 그리면 LoRA는 한 명일 때만: 한 캐릭터의 LoRA가 그림 전체에 걸려 다른 캐릭터에 번졌다 (퐁퐁이 엄마 목도리에 퐁퐁이 별).
+    # 고쳐 그리는 씬(prev)은 그 그림이 생김새를 잡아 모두 걸어도 번지지 않았다 (2026-11 시험: 퐁퐁이+엄마, 퐁퐁이+칫솔 용사). 따로 그리기는 자기 것만
+    on = [k for k in who if loras[k]] if len(who) == 1 or prev else []
+    has_lora = bool(on) or (paste and any(loras.values()))
+    # lock 첫 칸은 모델 이름. 예전에 Qwen으로 고른 첫 컷의 시드는 이어 가지 않는다
+    base = lock[3] if lock and lock[0] == "klein" else qa.setdefault("seed", random.randrange(2**31))
+    # 학습한 캐릭터가 있으면 LoRA + 원본 참조, 없으면 참조만. 따로 그리기는 캐릭터마다 자기 LoRA(PASTE_LORA) + 자기 참조
+    plan = [((PASTE_LORA if paste else KF_LORA) if has_lora else None, True)] * KF_N
     picked = None
     while True:
         r = qa["round"]
@@ -2825,38 +2858,35 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
             if paste:
                 _keyframe_paste(proj, s, chars, names, bg, loras, c, seed)
                 continue
-            refs = [_on_white(chars[k - 1][0]) for k in who if lora_ref or k != lk or strength is None]
+            refs = [_on_white(chars[k - 1][0]) for k in who]
             base_img = [Image.open(prev).convert("RGB")] if prev else []  # 이어지는 씬: 컷 첫 키프레임이 첫 참조
             refs = base_img + refs
             walk = gaits(proj)
-            prompt = restyle((memo_text(s) if s.get("memo") else anchor_text(s, names, walk, close) if prev else keyframe_text(s, names, walk))
+            prompt = restyle((memo_text(s, names, walk) if s.get("memo") else anchor_text(s, names, walk, close) if prev else keyframe_text(s, names, walk))
                              + size_text(s, chars, names))
             if STYLE not in prompt:  # 기획 LLM이 화풍을 빠뜨리거나 사람이 고친 상황 프롬프트면 화풍이 없다
                 prompt += " " + STYLE
-            if strength is not None:
-                prompt += f" {names[lk - 1] if names else 'The character'} is {lora[1]}."
+            prompt += "".join(f" {names[k - 1] if names else 'The character'} is {loras[k][1]}." for k in on)
             if bg and refs:
                 refs.append(Image.open(bg).convert("RGB"))
                 prompt += (" Use the last reference image only for the place, background and art style."
                            " Draw the characters only from the other reference images.")
-            elif bg:  # LoRA 캐릭터 혼자, 참조 없는 후보: 참조는 배경 한 장뿐
+            elif bg:  # 캐릭터 없는 장면: 참조는 배경 한 장뿐
                 refs.append(Image.open(bg).convert("RGB"))
                 prompt += " Use the reference image only for the place, background and art style."
-            comfy("keyframe.json", refs, c, loras=[(lora[0], strength)] if strength is not None else [], prompt=prompt,
+            comfy("keyframe.json", refs, c, loras=[(loras[k][0], strength) for k in on], prompt=prompt,
                   seed=seed, width=W, height=H)
         _save(d / "kf_qa.json", qa)
         working(proj, s["id"], f"키프레임 검수 중 ({r + 1}차)")
-        comfy_free()  # 검수(DINOv2·VLM) 전에 이미지 모델을 내린다 (영상 검수와 같이). 다음 차례에 다시 올린다
-        _sub("kfscore", proj)
+        yield  # keyframes가 이미지 모델을 내리고 묶어서 검수한다 (kfscore)
         scores = _load(d / "kf_scores.json")
         problems = {c: v.get("problems", []) for c, v in (_load(d / "kf_chars.json") or {}).items()}  # 캐릭터별 검수
         cands = sorted(d.glob(f"kf{r}_*.png"), key=lambda c: (-scores[c.name], c.name))  # 같은 점수면 후보 번호순
         # 기준을 넘은 후보 중 상위 VLM_TOP개. 부분 클로즈업은 캐릭터 전체 원본과의 유사도가 낮게 나오는 게 정상이라 기준 없이 줄 순서대로
         top = [c for c in cands if (detail(s) or scores[c.name] >= KF_SIM_MIN) and not problems.get(c.name)][:VLM_TOP]
-        with llm(vlm_model()):
-            for c in top:
-                if c.name not in qa["vlm"]:
-                    qa["vlm"][c.name] = vlm_keyframe(proj, s, c)
+        for c in top:  # VLM은 keyframes가 열어 둔다
+            if c.name not in qa["vlm"]:
+                qa["vlm"][c.name] = vlm_keyframe(proj, s, c)
         passing = [c for c in top if qa["vlm"][c.name].get("ok")]
         if passing:
             picked = max(passing, key=lambda c: (qa["vlm"][c.name].get("weighted_score", scores[c.name]), scores[c.name]))
@@ -2865,6 +2895,7 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
         qa["round"] = r + 1
         _save(d / "kf_qa.json", qa)
         print(f"키프레임 씬 {s['id'] + 1}: 후보 모두 미달, 다시 만듭니다", flush=True)
+        yield  # VLM을 내린 뒤 다음 묶음에서 다시 만든다
     if not picked:  # 캐릭터별 검수에 걸리지 않은 것 중 VLM 점수·원본 유사도가 가장 높은 것을 고른다
         picked = max(sorted(d.glob("kf*_*.png")),
                      key=lambda c: (not problems.get(c.name), (qa["vlm"].get(c.name) or {}).get("weighted_score", -1.0), scores[c.name]))
@@ -2886,6 +2917,7 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
 PASTE_LORA = 0.6
 PASTE_H = {"close": 1.1, "medium": 0.8, "full": 0.55}  # 키 1 캐릭터의 크기 (화면 높이 대비, 카메라별). ponytail: 어림값, 어긋나면 고친다
 PASTE_MAX, PASTE_FOOT = 0.85, 0.95  # full shot에서 가장 큰 캐릭터의 최대 크기, 발 높이
+PASTE_TOP = 0.02  # 머리 위 최소 여백 (화면 높이 대비)
 SOLO_PROMPT = ("{text} Full body, the whole character visible. Draw {name} exactly as in the reference image: same shape, colors, outfit "
                "and accessories. Plain pure white background, no floor and no shadow on the ground. Only this one character. {style} "
                "{no_text}")
@@ -2951,11 +2983,20 @@ def _keyframe_paste(proj, s, chars, names, bg, loras, out, seed):
     for i in sorted(range(len(who)), key=lambda i: -layout[i][2]):  # ponytail: 겹치면 큰 캐릭터가 뒤 (앞뒤를 정하는 칸은 아직 없다)
         x, foot, h = layout[i]
         c = cuts[i].resize((max(1, round(cuts[i].width * h * H / cuts[i].height)), round(h * H)), Image.LANCZOS)
-        canvas.paste(c, (round(x * W - c.width / 2), round(foot * H - c.height)), c)
+        # 화면 안에 붙인다: 자리가 끝이면 옆으로 잘렸고(충치 씬 34, 0.08·0.92), 가까운 카메라에서 키 큰 캐릭터는 머리가 잘렸다 (1.3이면 29%).
+        # 발은 아래로 나가도 된다 (가까운 카메라)
+        left = min(max(round(x * W - c.width / 2), 0), max(W - c.width, 0))
+        canvas.paste(c, (left, max(round(foot * H - c.height), round(PASTE_TOP * H))), c)
     canvas.save(d / f"paste_{out.name}")
     scene = _clean_kf(s["keyframe_prompt"], s.get("background", "").strip().rstrip(".")).strip()
-    comfy("keyframe.json", [canvas], out, prompt=restyle(HARMONIZE_PROMPT.format(scene=scene, style=STYLE, no_text=NO_TEXT)),
-          seed=seed, width=W, height=H)
+    # LoRA 없는 캐릭터는 다듬기가 생김새를 바꿨다 (충치 괴물이 가늘고 비웃는 얼굴로): 그 원본만 함께 넣는다. LoRA 캐릭터까지 넣으면
+    # 크기·자리가 더 바뀌고 한 캐릭터가 다른 캐릭터를 가렸다 (2026-11 시험: 최저 유사도 평균 합성 그림만 0.68, 모두 0.78, 이 방식 0.81)
+    plain = [k for k in who if not loras.get(k)]
+    ref = (f" The other reference images show the original look of {', '.join(names[k - 1] for k in plain)}, in that order: keep "
+           f"{'that character' if len(plain) == 1 else 'each of them'} exactly as in its own reference image (same shape, colors, "
+           "outfit and accessories).") if plain else ""
+    comfy("keyframe.json", [canvas] + [_on_white(chars[k - 1][0]) for k in plain], out,
+          prompt=restyle(HARMONIZE_PROMPT.format(scene=scene, style=STYLE, no_text=NO_TEXT)) + ref, seed=seed, width=W, height=H)
 
 
 def char_refs(proj, who):

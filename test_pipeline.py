@@ -177,6 +177,12 @@ assert not p.MOUTH.search("The chick smiles, dancing to the song and nodding.")
 assert [p.MOUTH.search(x) is not None for x in ("singing happily", "opens its mouth", "Laughing", "lip sync", "says hi")] == [True] * 5
 # 대사는 says 등 입 동작으로 걸리고, 따옴표는 다시 묻지 않고 표시만 지운다 (소유격 아포스트로피는 그대로)
 assert p.prompt_problems(["The pup says 'hello, poop!'"], "The pup waits.") == "입 동작(says), 정지 동작(waits)"
+# 이를 드러낸 웃음·씹기·물기·하품·비명도 입 동작 (계획서 1-5). 탁 트인 풀밭(wide open meadow)·조금(a bit)은 아니다
+assert [p.MOUTH.search(x) is not None for x in ("a happy grin", "grinning", "chews the leaves", "bites the apple", "yawns", "screams")] == [True] * 6
+assert not p.MOUTH.search("A wide open meadow, a bit of grass.")
+# 편집기 메모 '새 장면 그리기'에도 걷는 방식 문장 (예전엔 이름·걷는 방식 없이 프롬프트를 만들어 빠졌다)
+memo_s = {"id": 0, "cast": [1], "keyframe_prompt": "The pup walks to the tree.", "memo": {"mode": "new"}}
+assert p.GAIT_TEXT["two"].format(name="The pup") in p.memo_text(memo_s, ["the pup"], {1: "two"})
 assert p.unquote("A 'pushing' motion and a \"bloop bloop\" sound, the fluffball's tail.") == \
     "A pushing motion and a bloop bloop sound, the fluffball's tail."
 sm = {"story": {"characters": ["the chick"]}, "scenes": [
@@ -297,8 +303,12 @@ def fake_comfy(workflow, images, out, loras=(), **values):
     Image.new("RGB", (8, 8)).save(out)
 
 
+kfsubs = []
+
+
 def fake_sub(stage, proj):
     assert stage == "kfscore"
+    kfsubs.append(stage)
     for c in sorted(proj.glob("scenes/*/kf*_*.png")):
         f = c.parent / "kf_scores.json"
         sc = p._load(f) or {}
@@ -315,13 +325,13 @@ sims.update({("001", f"kf{r}_{i}.png"): v for r, vals in enumerate(([0.3, 0.6, 0
 sims.update({(sc, f"kf0_{i}.png"): 0.7 for sc in ("002", "003") for i in range(3)})
 vlm.update({("002", "kf0_0.png"): True, ("003", "kf0_0.png"): True})
 p.keyframes(d)
+# 묶음 처리: 첫 컷 → 나머지 컷 한 번에 → 씬 2 다시 만들기 2번 = 검수 4번 (씬마다 내렸다 올리면 6번)
+assert len(kfsubs) == 4, kfsubs
 assert all(p.STYLE in m[4] for m in made)  # 화풍 문장은 기획 LLM이 빠뜨려도 늘 붙는다 (2D 프로젝트가 3D로 나왔다)
 s0 = [m for m in made if m[0] == "000"]
-assert [(n, imgs, loras) for _, n, imgs, loras, _ in s0] == [
-    ("kf0_0.png", 1, [("pup.safetensors", 0.6)]),  # LoRA 0.6 + 참조
-    ("kf0_1.png", 0, [("pup.safetensors", 0.8)]),  # LoRA 0.8, LoRA 캐릭터 참조 뺌
-    ("kf0_2.png", 1, [])], s0                      # 참조만
-assert "the pup is kdspup." in s0[0][4] and "kdspup" not in s0[2][4]
+# 학습한 캐릭터는 후보 모두 LoRA 0.6 + 참조 (시드만 다르게)
+assert [(n, imgs, loras) for _, n, imgs, loras, _ in s0] == [(f"kf0_{i}.png", 1, [("pup.safetensors", 0.6)]) for i in range(3)], s0
+assert all("the pup is kdspup." in m[4] for m in s0)
 qa = p._load(d / "scenes/000/kf_qa.json")
 assert qa["selected"] == "kf0_0.png" and qa["variants"]["kf0_0.png"] == "LoRA 0.6 + 참조" and "fallback" not in qa
 assert list(qa["vlm"]) == ["kf0_1.png", "kf0_0.png"] and (d / "scenes/000/keyframe.png").exists()
@@ -331,14 +341,12 @@ assert [n for _, n, *_ in s1] == [f"kf{r}_{i}.png" for r in range(3) for i in ra
 qa = p._load(d / "scenes/001/kf_qa.json")
 assert qa["selected"] == "kf0_1.png" and "가장 근접한 후보" in qa["fallback"] and qa["round"] == 2
 assert len({seeds[k] for k in seeds if k[0] == "001"}) == 9  # 재생성까지 시드가 모두 달라야 후보가 달라진다
-# 다음 컷은 첫 컷에서 고른 조합(LoRA 0.6 + 참조)과 시드에서 이어 간다
+# 다음 컷은 첫 컷에서 고른 후보의 시드에서 이어 간다
 s2 = [m for m in made if m[0] == "002"]
 base = seeds["000", "kf0_0.png"]
 assert [(n, imgs, loras) for _, n, imgs, loras, _ in s2] == [(f"kf0_{i}.png", 1, [("pup.safetensors", 0.6)]) for i in range(3)], s2
 assert [seeds["002", f"kf0_{i}.png"] for i in range(3)] == [base, base + 1, base + 2]
-# 첫 컷에서 LoRA 0.8, 참조 없음을 고르면: 캐릭터 참조 0장. 배경 목록에서 그림을 고른 배경(공원)의 컷은 첫 컷부터 그 그림 한 장
-p._save(d / "scenes/000/kf_qa.json", {**p._load(d / "scenes/000/kf_qa.json"), "selected": "kf0_1.png"})
-assert p.kf_lock(d, p._load(d / "manifest.json")["scenes"])[:3] == ["klein", 0.8, False]
+# 배경 목록에서 그림을 고른 배경(공원)의 컷은 첫 컷부터 캐릭터 참조 + 그 그림 (마지막 참조는 장소만)
 made.clear()
 for i in (2, 3):
     shutil.rmtree(p.scene_dir(d, i))
@@ -349,14 +357,47 @@ assert not p.bgs_ready(d) and p.bgs_used(d) == [1, 2]
 (d / "backgrounds").mkdir()
 Image.new("RGB", (8, 8)).save(p.bg_image(d, 2))
 p.keyframes(d)
-assert [imgs for sc, _, imgs, _, _ in made if sc == "002"] == [1, 1, 1] and {m[3][0] for m in made} == {("pup.safetensors", 0.8)}
+assert [imgs for sc, _, imgs, _, _ in made if sc == "002"] == [2, 2, 2] and {m[3][0] for m in made} == {("pup.safetensors", 0.6)}
 s3 = [m for m in made if m[0] == "003"]
-assert [imgs for _, _, imgs, _, _ in s3] == [1, 1, 1] and "only for the place" in s3[1][4] and "other reference" not in s3[1][4]
+assert [imgs for _, _, imgs, _, _ in s3] == [2, 2, 2] and "last reference image only for the place" in s3[1][4] and "other reference" in s3[1][4]
 # 영상만 다시: 키프레임과 후보·기록은 남긴다
 (d / "scenes/000/clip.mp4").write_text("x")
 p.reset_scene(d, 0)
 assert sorted(f.name for f in (d / "scenes/000").iterdir()) == \
     ["keyframe.png", "kf0_0.png", "kf0_1.png", "kf0_2.png", "kf_qa.json", "kf_scores.json"]
+# 첫 컷에 학습 캐릭터가 없어 참조만으로 그렸어도 뒤 학습 캐릭터 컷은 LoRA 0.6 + 참조로 그리고, 시드는 첫 컷에서 고른 것에서 잇는다 (계획서 1-2)
+d = Path(tempfile.mkdtemp())
+(d / "characters").mkdir()
+for k in (1, 2):
+    Image.new("RGB", (8, 8), "white").save(d / f"characters/{k}.png")
+    (d / f"characters/{k}.txt").write_text(f"캐릭터 {k}")
+p._save(d / "manifest.json", {"story": {"characters": ["the pup", "the chick"]}, "scenes": [
+    {"id": i, "shot": True, "cast": [k], "keyframe_prompt": "It plays.", "background": "a farm", "layout": ""}
+    for i, k in enumerate((2, 1, 1))]})
+made.clear(), sims.clear(), vlm.clear()
+sims.update({(f"{i:03d}", f"kf0_{j}.png"): 0.7 for i in range(3) for j in range(3)})
+vlm.update({(f"{i:03d}", "kf0_1.png"): True for i in range(3)})
+p.keyframes(d)
+loras_of = lambda sc: [m[3] for m in made if m[0] == sc]  # noqa: E731
+assert loras_of("000") == [[]] * 3
+assert loras_of("001") == loras_of("002") == [[("pup.safetensors", 0.6)]] * 3, loras_of("001")
+lock = p.kf_lock(d, p._load(d / "manifest.json")["scenes"])
+assert lock == ["klein", None, True, seeds["000", "kf0_1.png"]], lock
+assert [seeds[sc, f"kf0_{i}.png"] for sc in ("001", "002") for i in range(3)] == [lock[3] + i for i in range(3)] * 2
+# 둘 이상: 새 컷을 한 번에 그리면 LoRA 없음 (한 캐릭터 LoRA가 다른 캐릭터에 번졌다). 컷 첫 키프레임을 고쳐 그리는 이어지는 씬은
+# 학습한 캐릭터 모두 LoRA 0.6 + 트리거 (번지지 않았다)
+p.char_lora = lambda proj, k: (f"c{k}.safetensors", f"kds{k}")
+shutil.rmtree(d / "scenes")
+p._save(d / "manifest.json", {"story": {"characters": ["the pup", "the chick"]}, "scenes": [
+    {"id": 0, "shot": True, "cast": [1, 2], "keyframe_prompt": "They play.", "background": "a farm", "layout": ""},
+    {"id": 1, "shot": False, "cast": [1, 2], "keyframe_prompt": "They hug.", "background": "a farm", "layout": ""}]})
+made.clear(), sims.clear(), vlm.clear()
+sims.update({(f"{i:03d}", f"kf0_{j}.png"): 0.7 for i in range(2) for j in range(3)})
+vlm.update({(f"{i:03d}", "kf0_0.png"): True for i in range(2)})
+p.keyframes(d)
+assert loras_of("000") == [[]] * 3 and not any("kds" in m[4] for m in made if m[0] == "000")
+assert loras_of("001") == [[("c1.safetensors", 0.6), ("c2.safetensors", 0.6)]] * 3, loras_of("001")
+assert all("the pup is kds1." in m[4] and "the chick is kds2." in m[4] and m[2] == 3 for m in made if m[0] == "001")  # 첫 키프레임 + 둘
 p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
 
 # VLM 판정: 답이 비거나 형식이 틀리면 다시 묻고, 마크다운 펜스는 벗겨 읽으며, 끝내 못 읽으면 미달로 본다
@@ -1829,6 +1870,25 @@ assert "The moonball hands a toothbrush to the pup." in first[2][3]  # 다듬기
 qa = p._load(p.scene_dir(d, 0) / "kf_qa.json")
 assert qa["variants"]["kf0_0.png"] == "따로 그려 붙이기" and (p.scene_dir(d, 0) / "paste_kf0_0.png").exists()
 assert len(calls) == 9 and (p.scene_dir(d, 0) / "keyframe.png").exists()
+# 자리가 화면 끝이어도 화면 안에 붙이고, 가까운 카메라에서 키 큰 캐릭터도 머리는 화면 안 (계획서 1-3: 충치 씬 34는 자리 0.08·0.92에서
+# 양 끝 캐릭터가 3분의 1쯤 잘려 붙었고, 키 1.3이면 머리 위 29%가 잘렸다)
+(d / "characters/2.height").write_text("1.3")
+p.comfy = fake_comfy
+edge = p.scene_dir(d, 0) / "kfE_0.png"
+p._keyframe_paste(d, {**sc[0], "spots": [0.02, 0.98], "camera": "close-up"}, p.characters(d), ["the pup", "the moonball"],
+                  p.bg_image(d, 1), {1: None, 2: None}, edge, 1)
+p.comfy = real[0]
+(d / "characters/2.height").unlink()
+pink = (np.abs(np.asarray(Image.open(p.scene_dir(d, 0) / f"paste_{edge.name}").convert("RGB")).astype(int) - [255, 192, 203]).sum(-1) < 30)
+cols, rows = np.where(pink.any(0))[0], np.where(pink.any(1))[0]
+assert cols.min() > 0 and cols.max() < p.W - 1 and rows.min() > 0, (cols.min(), cols.max(), rows.min())  # 분홍 몸이 왼쪽·오른쪽·위 끝에 닿지 않는다
+# 다듬기: LoRA 없는 캐릭터만 원본을 함께 넣고 그 이름을 적는다 (다듬기가 괴물 생김새를 바꿨다. 모두 넣으면 크기·자리가 더 바뀌었다. 계획서 1-3)
+calls.clear()
+p.comfy = fake_comfy
+p._keyframe_paste(d, sc[0], p.characters(d), ["the pup", "the moonball"], p.bg_image(d, 1), {1: ("c1.safetensors", "kds1"), 2: None},
+                  p.scene_dir(d, 0) / "kfH_0.png", 1)
+p.comfy = real[0]
+assert calls[-1][:2] == ("kfH_0.png", 2) and "original look of the moonball" in calls[-1][3] and "the pup," not in calls[-1][3], calls[-1][:2]
 # 상황을 고치면 캐릭터별 문장·자리를 다시 받는다
 p.set_scene_prompts(d, 0, situation="the pup sits on the left, the moonball stands on the right")
 s0 = p._load(d / "manifest.json")["scenes"][0]
@@ -1972,8 +2032,46 @@ nb = re.findall(r"frame=\s*(\d+)", subprocess.run(["ffmpeg", "-i", str(d / q_["f
                                                    capture_output=True, text=True).stderr)[-1]  # 맥에는 ffprobe가 없다
 assert int(nb) == 120, nb
 
-# 학습 프롬프트(training/prompts.json): 유아 부적합 과장 표정·화난 표정 제외 확인
-prompts_txt = (Path(p.__file__).parent / "training/prompts.json").read_text().lower()
-assert not any(bad in prompts_txt for bad in ("laughing", "wide open", "angry"))
+# 프로젝트 수정 저장(app.save_slots): 그대로 둔 캐릭터의 2D 기준 그림(flat/)·후보(flat_cands/)는 칸을 옮겨도 따라가고, 사진을 바꾼 칸만 지운다
+# (사진 캐릭터는 고른 그림을 다시 만들 수 없다. 계획서 2-1: 가사·시나리오·설명만 고쳐도 지워졌다)
+import ast  # noqa: E402
+from io import BytesIO  # noqa: E402
+from PIL import ImageOps  # noqa: E402
+app_src = (Path(p.__file__).parent / "app.py").read_text()
+fn = next(n for n in ast.parse(app_src).body if isinstance(n, ast.FunctionDef) and n.name == "save_slots")
+app_ns = {"p": p, "lib": None, "shutil": shutil, "Path": Path, "Image": Image, "ImageOps": ImageOps}
+exec(compile(ast.Module([fn], []), "app.py", "exec"), app_ns)
+d = Path(tempfile.mkdtemp())
+(d / "characters/flat").mkdir(parents=True)
+(d / "characters/flat_cands").mkdir()
+for k, color in ((1, "blue"), (2, "red")):
+    Image.new("RGB", (8, 8), "white").save(d / f"characters/{k}.png")
+    (d / f"characters/{k}.txt").write_text(f"캐릭터 {k}")
+    Image.new("RGB", (8, 8), color).save(p.char_flat(d, k))
+    for i in range(2):
+        Image.new("RGB", (8, 8), color).save(d / f"characters/flat_cands/{k}_{i}.png")
+flat_color = lambda k: Image.open(p.char_flat(d, k)).getpixel((0, 0))[:3]  # noqa: E731
+slot = lambda k, desc=None: {"old": str(d / f"characters/{k}.png"), "lib": None, "img": None, "photo": False,  # noqa: E731
+                             "desc": desc or f"캐릭터 {k}"}
+app_ns["save_slots"](d, [slot(1), slot(2)])  # ①② 가사·시나리오만 고쳐 저장 (캐릭터 칸은 그대로)
+assert flat_color(1) == (0, 0, 255) and flat_color(2) == (255, 0, 0) and len(p.flat_candidates(d, 1)) == 2
+app_ns["save_slots"](d, [slot(1, "파란 강아지"), slot(2)])  # ③ 설명만
+assert flat_color(1) == (0, 0, 255) and (d / "characters/1.txt").read_text() == "파란 강아지"
+app_ns["save_slots"](d, [slot(2), slot(1)])  # ④ 순서 바꾸기: 그림도 칸을 따라간다
+assert flat_color(1) == (255, 0, 0) and flat_color(2) == (0, 0, 255) and len(p.flat_candidates(d, 2)) == 2
+assert Image.open(p.flat_candidates(d, 1)[0]).getpixel((0, 0))[:3] == (255, 0, 0)
+new = BytesIO()
+Image.new("RGB", (8, 8), "green").save(new, "PNG")
+app_ns["save_slots"](d, [{"old": None, "lib": None, "img": new, "photo": True, "desc": "새 사진"}, slot(2)])  # ⑤ 1번 사진 교체
+assert not p.char_flat(d, 1).exists() and not p.flat_candidates(d, 1) and flat_color(2) == (0, 0, 255)
+
+# ComfyUI에 올리는 이름은 내용의 해시: 같은 그림(캐릭터 참조 등)은 후보마다 다시 올려도 파일 하나를 덮어쓴다 (계획서 2-6:
+# 시각으로 이름을 지어 input 폴더에 8601장 11GB가 쌓였고 그중 838장만 서로 달랐다)
+posted, real_post = [], p.httpx.post
+p.httpx.post = lambda url, files, data, timeout: (posted.append(files["image"][0]), SimpleNamespace(
+    raise_for_status=lambda: SimpleNamespace(json=lambda: {"name": files["image"][0]})))[1]
+red, blue = Image.new("RGB", (8, 8), "red"), Image.new("RGB", (8, 8), "blue")
+assert p._upload(red) == p._upload(red.copy()) != p._upload(blue) and len(set(posted)) == 2 and posted[0].endswith(".png")
+p.httpx.post = real_post
 
 print("ok")

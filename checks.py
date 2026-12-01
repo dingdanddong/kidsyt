@@ -177,17 +177,17 @@ class Checker:
     def __init__(self, embed, sam_model, limits):
         """embed: 그림 목록 → 정규화된 DINOv2 임베딩 (pipeline._dino). sam_model: SAM2 체크포인트 (transformers)."""
         import torch
-        from transformers import Sam2Model, Sam2Processor, Sam2VideoModel, Sam2VideoProcessor, pipeline
+        from transformers import Sam2Processor, pipeline
 
         self.torch = torch
         self.device = "mps" if torch.backends.mps.is_available() else "cpu"
-        self.embed, self.limits = embed, limits
+        self.embed, self.limits, self.sam_model = embed, limits, sam_model
         self.amg = pipeline("mask-generation", model=sam_model, device=self.device)
-        # 영상 추적은 CPU: MPS에서는 마스크가 비거나 엉뚱하게 나와 멀쩡한 클립을 떨어뜨렸다 (응가송 39씬 중 29씬 대체, CPU로는 0.80~0.92 통과)
-        self.video = Sam2VideoModel.from_pretrained(sam_model).eval()
-        self.vproc = Sam2VideoProcessor.from_pretrained(sam_model)
-        self.image = Sam2Model.from_pretrained(sam_model).to(self.device).eval()
+        # 점으로 묻는 그림 모델은 마스크 생성 파이프라인의 것(같은 Sam2Model)을 같이 쓰고, 영상 모델은 영상 검수(track)에서 처음 쓸 때 올린다.
+        # 키프레임 검수는 영상 모델을 안 쓰는데 매번 세 모델을 올려 5.6초 걸렸다 (이렇게 하면 2.4초)
+        self.image = self.amg.model
         self.iproc = Sam2Processor.from_pretrained(sam_model)
+        self.video = self.vproc = None
 
     def _point_masks(self, frame, masks):
         """영역마다 안쪽 점으로 SAM2(그림 모드)에 물어 세 가지 크기 답을 받는다 → [(영역 번호, 답 3개)] (점을 못 찍은 영역은 뺀다).
@@ -226,8 +226,9 @@ class Checker:
     def _ref_embs(self, refs):
         return self._emb([ref_crop(im) for _, im in refs])
 
-    def find(self, image, refs, sim_min, work=512):
+    def find(self, image, refs, sim_min, work=768):
         """그림에서 캐릭터를 하나씩 찾는다. refs: [(이름, 흰 배경 원본)]. 시간을 줄이려고 가로 work px로 줄여서 찾는다.
+        512에서 768로 올렸다: 가려진 캐릭터를 하나 더 잡았고 멀쩡한 그림은 걸지 않았다 (결함 9장 2 → 3, 한 장 4.2 → 4.8초, 2026-12 시험).
         → {"sims": {이름: 유사도}, "boxes": {이름: 원래 그림 좌표 상자}, "problems": [...], "masks": [캐릭터별 mask(줄인 크기)]}"""
         ratio = image.width / work
         image = image.convert("RGB").resize((work, round(image.height / ratio)), Image.LANCZOS)
@@ -271,6 +272,12 @@ class Checker:
             return {"chars": {}, "problems": []}
         embs = self._ref_embs([r for r in refs if r[0] in names])
         h, w = frames[0].shape[:2]
+        if self.video is None:
+            from transformers import Sam2VideoModel, Sam2VideoProcessor
+
+            # 영상 추적은 CPU: MPS에서는 마스크가 비거나 엉뚱하게 나와 멀쩡한 클립을 떨어뜨렸다 (응가송 39씬 중 29씬 대체, CPU로는 0.80~0.92 통과)
+            self.video = Sam2VideoModel.from_pretrained(self.sam_model).eval()
+            self.vproc = Sam2VideoProcessor.from_pretrained(self.sam_model)
         with self.torch.no_grad():
             session = self.vproc.init_video_session(video=[Image.fromarray(f) for f in frames], inference_device="cpu")
             self.vproc.add_inputs_to_inference_session(

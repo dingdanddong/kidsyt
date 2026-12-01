@@ -172,6 +172,13 @@ editor.reset_lyric_time(d, 1)
 assert not p.subtitle_lines(d)[1]["edited"] and editor.can_undo(d)
 editor.undo(d)
 assert p.subtitle_lines(d)[1]["start"] == 2.5  # 되돌리기
+# 앞뒤 줄 간격이 0.3초보다 짧으면 그 사이를 다 쓴다 (시작이 앞 줄 끝보다 앞으로 가면 자막이 겹쳤다. 계획서 2-5)
+d2 = Path(tempfile.mkdtemp())
+p._save(d2 / "align.json", {"lines": [{"text": "가나", "start": 1.0, "end": 2.0, "chars": chars(1.0, 2.0)},
+                                      {"text": "다라", "start": 2.0, "end": 2.1, "chars": chars(2.0, 2.1)},
+                                      {"text": "마바", "start": 2.15, "end": 3.0, "chars": chars(2.15, 3.0)}]})
+p._save(d2 / "manifest.json", {"scenes": [{"id": 0, "start": 0.0, "end": 4.0}]})
+assert editor.set_lyric_time(d2, 1, 1.0, 3.0) == (2.0, 2.15), editor.set_lyric_time(d2, 1, 1.0, 3.0)
 
 # ── 검수 기준 자동 보정 ──────────────────────────────────────────
 assert calibrate.suggest([0.5, 1.0, 1.2], [3.0, 4.0, 5.0, 6.0, 2.8]) == (2.04, "잘 나뉩니다")  # 나쁨 80%(1.12)와 좋음 20%(2.96) 가운데
@@ -195,10 +202,24 @@ assert (sg["MOTION_MIN"]["n_bad"], sg["MOTION_MIN"]["n_good"], sg["MOTION_MIN"][
 assert 0.9 < sg["MOTION_MIN"]["value"] < 3.0
 assert sg["CHAR_SIM_MIN"]["value"] is None and sg["CHAR_SIM_MIN"]["n_bad"] == 1  # '캐릭터 깨짐' 기록은 하나뿐
 # 적용: thresholds.json에 쓰고 다음 실행(가져올 때)부터. 고칠 수 있는 이름만
+# 편집기 '정지' 표시는 적용한 보정값을 바로 쓴다 (화면 프로세스의 p 값은 시작할 때 읽은 것. 계획서 3-2)
+d_mo = Path(tempfile.mkdtemp())
+p._save(d_mo / "manifest.json", {"scenes": [{"id": 0, "start": 0.0, "end": 3.0, "shot": True}]})
+real_mo, p.scene_motion = p.scene_motion, (lambda proj, s: 1.9)
+assert editor.slots(d_mo)[0]["still"]  # 기본 2.0
+p._save(d_mo / "manifest.json", {"mode": "tale", "scenes": [{"id": 0, "start": 0.0, "end": 3.0, "shot": True}]})
+assert not editor.slots(d_mo)[0]["still"]  # 동화는 정지 기준 없음 (영상 검수와 같게, TALE_MOTION_MIN)
+p.scene_dir(d_mo, 0).mkdir(parents=True)
+p._save(p.scene_dir(d_mo, 0) / "qa.json", {"fallback": "후보 2개 모두 기준 미달 → 시작 프레임 줌인·줌아웃으로 대체"})
+assert editor.slots(d_mo)[0]["still"]  # 검수 미달로 정지 화면을 넣은 씬은 동화여도 표시 (메모로 다시 만들 곳)
+(p.scene_dir(d_mo, 0) / "qa.json").unlink()
+p._save(d_mo / "manifest.json", {"scenes": [{"id": 0, "start": 0.0, "end": 3.0, "shot": True}]})
 calibrate.apply({"MOTION_MIN": 1.8, "DINO_MIN": None, "SCENE_MAX": 9})
 assert calibrate.overrides() == {"MOTION_MIN": 1.8}
 # 화면 '지금' 값은 다음 실행에 쓸 값 (화면 프로세스의 pipeline 값은 시작할 때 읽은 그대로라 쓰지 않는다)
 assert calibrate.current("MOTION_MIN") == 1.8 and p.MOTION_MIN == p.DEFAULTS["MOTION_MIN"] == 2.0
+assert not editor.slots(d_mo)[0]["still"]  # 보정값 1.8 (p.MOTION_MIN은 아직 2.0)
+p.scene_motion = real_mo
 assert {x["name"]: x["current"] for x in calibrate.suggestions()}["MOTION_MIN"] == 1.8
 calibrate.apply({"DINO_MIN": 0.4})
 assert calibrate.overrides() == {"MOTION_MIN": 1.8, "DINO_MIN": 0.4}
@@ -441,6 +462,12 @@ real_music = p.bgm_music
 p.bgm_music = lambda proj, need: short
 y, sr = sf.read(p.bgm_track(d, fx))
 assert len(y) == round(9.0 * sr) and min(np.sqrt(np.mean(y[int(t * sr):int((t + 0.1) * sr)] ** 2)) for t in np.arange(3.5, 4.5, 0.1)) > 1e-4
+# 곡이 이음매 겹침(BGM_XFADE)보다 짧아도 끝난다 (같으면 길이가 안 늘어 끝나지 않았고, 짧으면 오류. 계획서 2-6)
+tiny = d / "bgm" / "tiny.mp3"
+subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=1:c=pink:a=0.3", "-ac", "2", str(tiny)], check=True)
+p.bgm_music = lambda proj, need: tiny
+y, sr = sf.read(p.bgm_track(d, fx))
+assert len(y) == round(9.0 * sr)
 p.bgm_music = real_music
 # 노래 프로젝트에는 깔지 않는다
 p.set_setting(d, "mode", None)

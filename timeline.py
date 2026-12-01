@@ -173,8 +173,20 @@ export default function (component) {
       if (px < scroll.scrollLeft + 20 || px > scroll.scrollLeft + scroll.clientWidth - 40) scroll.scrollLeft = px - 40;
     }
   }
+  // 재생 중에만 매 프레임 그린다. 멈춰 있으면 재생·멈춤·위치 옮김 때 한 번 (멈춘 화면에서도 초당 60번 돌았다, 계획서 3-2).
+  // 영상 요소는 Streamlit이 다시 그리며 바뀔 수 있어 document에서 받는다 (미디어 이벤트는 위로 올라가지 않아 캡처 단계로)
   let raf = 0, alive = true;
-  const loop = () => { if (!alive || !root.isConnected) return; tick(); raf = requestAnimationFrame(loop); };
+  const loop = () => {
+    raf = 0;
+    if (!alive || !root.isConnected) return;
+    tick();
+    const v = video();
+    if (v && !v.paused) raf = requestAnimationFrame(loop);
+  };
+  const wake = (e) => { if (e.target === video() && !raf) raf = requestAnimationFrame(loop); };
+  // seeking도: Safari는 재생했다 멈춘 뒤 옮기면 seeked를 늦게(또는 안) 보내 재생선이 안 따라왔다 (seeking 때 이미 새 시각이다)
+  const media = ["play", "pause", "seeking", "seeked", "timeupdate", "loadedmetadata", "ended"];
+  media.forEach((n) => document.addEventListener(n, wake, true));
   raf = requestAnimationFrame(loop);
 
   // 조각 누르기 (스크롤하려고 움직인 손가락은 누르기로 보지 않는다)
@@ -318,7 +330,10 @@ export default function (component) {
   else if (sel[0] >= 0) scroll.scrollLeft = slots[sel[0]] ? slots[sel[0]].start * zoom : 0;
   const onResize = () => draw();
   window.addEventListener("resize", onResize);
-  const stop = () => { alive = false; cancelAnimationFrame(raf); window.removeEventListener("resize", onResize); };
+  const stop = () => {
+    alive = false; cancelAnimationFrame(raf); window.removeEventListener("resize", onResize);
+    media.forEach((n) => document.removeEventListener(n, wake, true));
+  };
   parentElement.__kidsytStop = stop;
   return stop;
 }

@@ -18,6 +18,7 @@ from io import BytesIO
 
 from PIL import Image, ImageOps
 
+import calibrate
 import pipeline as p
 
 MIN_SLOT = 1.0  # 경계를 옮길 때 씬이 이보다 짧아지지 않게 (초)
@@ -109,17 +110,28 @@ def memo_at(proj, i, m=None):
     return next(((k, v) for k, v in pending(proj, m).items() if v["a"] <= i <= v["b"]), None)
 
 
+def memos_in(proj, a, b, m=None):
+    """씬 a~b와 겹치는 대기 중 메모 [(id, 메모)]. 이 구간에 메모를 저장하거나 되돌리면 지워진다."""
+    return [(k, v) for k, v in pending(proj, m).items() if v["a"] <= b and a <= v["b"]]
+
+
 def slots(proj):
     """타임라인에 보여 줄 씬 조각: [{"i", "start", "end", "lyrics", "shot", "src", "memo", "thumb", "still"}].
     still: 확정한 영상이 거의 안 움직임 (정지 화면 대체 포함), fast: 동작이 빠름 (MOTION_MAX 초과) → 메모로 다시 만들 곳."""
     m = _manifest(proj)
+    # 적용한 보정값 (화면 프로세스의 p.MOTION_MIN·MAX는 시작할 때 읽은 것이라 보정값을 적용해도 다시 띄우기 전까지 그대로였다).
+    # 동화는 영상 검수처럼 정지 기준 없음 (TALE_MOTION_MIN: 단순한 움직임이라 거의 모든 씬에 '정지'가 붙었다)
+    lo = p.TALE_MOTION_MIN if m.get("mode") == "tale" else calibrate.current("MOTION_MIN")
+    hi = calibrate.current("MOTION_MAX")
     out = []
     for s in m["scenes"]:
         memo = memo_at(proj, s["id"], m)
         mo = None if s.get("source") else p.scene_motion(proj, s)  # 바꿔 넣은 영상은 재지 않는다
         out.append({"i": s["id"], "start": s["start"], "end": s["end"], "lyrics": s.get("lyrics", ""), "shot": p.is_shot(s),
                     "src": source_label(s), "memo": memo[1]["text"][:40] if memo else "", "thumb": thumb(proj, s),
-                    "still": mo is not None and mo < p.MOTION_MIN, "fast": mo is not None and mo > p.MOTION_MAX})
+                    # 검수 미달로 정지 화면을 넣은 씬은 기준과 상관없이 표시 (동화는 정지 기준이 없어 표시가 사라졌다)
+                    "still": mo is not None and (mo < lo or bool((p._load(p.scene_dir(proj, s["id"]) / "qa.json") or {}).get("fallback"))),
+                    "fast": mo is not None and mo > hi})
     return out
 
 
@@ -269,9 +281,8 @@ def revert(proj, a, b):
     a, b = _span(m, a, b)
     _snapshot(proj)
     _set_sources(proj, m, list(range(a, b + 1)), [None] * (b - a + 1))
-    for k, v in list(pending(proj, m).items()):
-        if v["a"] <= b and a <= v["b"]:
-            del m["memos"][k]
+    for k, _ in memos_in(proj, a, b, m):
+        del m["memos"][k]
     _save(proj, m)
 
 
@@ -303,9 +314,8 @@ def save_memo(proj, a, b, mode, text, start=None, end=None, reasons=(), keep_bg=
             im.save(f)
             memo[key] = f"edits/{f.name}"
     m.setdefault("memos", {})
-    for k, v in list(pending(proj, m).items()):
-        if v["a"] <= b and a <= v["b"]:
-            del m["memos"][k]
+    for k, _ in memos_in(proj, a, b, m):
+        del m["memos"][k]
     m["memos"][memo_id] = memo
     _save(proj, m)
     return memo_id
@@ -377,7 +387,7 @@ def set_lyric_time(proj, k, start, end):
         raise ValueError("없는 자막 줄입니다")
     lo = lines[k - 1]["end"] if k > 0 else 0.0
     hi = lines[k + 1]["start"] if k + 1 < len(lines) else m["scenes"][-1]["end"]
-    start = round(min(max(float(start), lo), hi - 0.3), 3)
+    start = round(max(min(float(start), hi - 0.3), lo), 3)  # 사이가 0.3초보다 짧으면 앞 줄 끝부터 (앞 줄과 겹치지 않게)
     end = round(min(max(float(end), start + 0.3), hi), 3)
     _snapshot(proj)
     m.setdefault("lyric_times", {})[str(k)] = [start, end]

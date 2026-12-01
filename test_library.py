@@ -92,7 +92,7 @@ assert Image.open(p.char_flat(proj3, 1)).getpixel((0, 0))[:3] == (0, 0, 255) and
 
 lib.make_images("뽀삐", score=fake_score)
 n = len(lib.spec()["items"])
-assert n == 21 and len(calls) == 1 + 6 + (n - 2), calls
+assert n == 25 and len(calls) == 1 + 6 + (n - 2), calls
 assert calls[:3] == ["01_a0.png", "02_a0.png", "02_a1.png"]
 # 배경 컷(19~21)은 흰 배경 문장 없는 common_bg를 쓴다
 assert "Plain pure white background" in prompts_used["01_a0.png"]
@@ -195,7 +195,7 @@ class FakeApi:
 (d / "18.txt").write_text("crouching low, looking up")  # 개별 설명 글이 있으면 이미지와 함께 올린다
 api = FakeApi([Status.QUEUED, Status.RUNNING, Status.COMPLETE])
 lib.train("뽀삐", api=api, sleep=lambda s: None)
-assert api.log[0] == ("new", sorted(["00.png", *[f"{i:02d}.png" for i in range(1, 22)], "18.txt", "dataset-metadata.json"]), False)
+assert api.log[0] == ("new", sorted(["00.png", *[f"{i:02d}.png" for i in range(1, 26)], "18.txt", "dataset-metadata.json"]), False)
 assert api.log[1] == ("push", f"me/kidsyt-train-{cid}", [f"me/kidsyt-{cid}"], True, True, "NvidiaTeslaT4")
 info = lib.lora("뽀삐")
 assert info["state"] == "done" and info["file"] == lib.lora_file("뽀삐") and info["url"] == "https://kaggle.com/x"

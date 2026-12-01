@@ -129,6 +129,8 @@ buf = io.BytesIO()
 Image.new("RGB", (400, 400), "navy").save(buf, "PNG")
 m1 = editor.save_memo(d, 2, 3, "edit", "배경을 밤하늘로")
 assert editor.memo_at(d, 3)[0] == m1 and editor.memo_at(d, 4) is None
+# 씬 0~4를 고르면 첫 씬(0)에 없는 씬 2~3 메모도 찾는다: 새 메모를 저장하면 지워지니 화면에 보여 준다 (계획서 2-5)
+assert editor.memo_at(d, 0) is None and [k for k, _ in editor.memos_in(d, 0, 4)] == [m1] and not editor.memos_in(d, 4, 4)
 m2 = editor.save_memo(d, 3, 3, "new", "강아지가 별을 본다", start=buf.getvalue(), end=buf.getvalue())
 assert set(editor.pending(d)) == {m2}  # 겹친 앞 메모는 바뀌었다
 mm = editor.pending(d)[m2]

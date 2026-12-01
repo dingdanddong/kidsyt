@@ -87,8 +87,9 @@ def render(proj, project, running, editing):
     st.markdown(f"**씬 {a + 1}" + (f"–{b + 1}" if b > a else "") + f"** · {mmss(s_a['start'])}–{mmss(s_b['end'])} · {lyrics}")
     memo = editor.memo_at(proj, a, m)
     notes = [f"씬 {s['id'] + 1}: {editor.source_label(s)}" for s in scenes[a:b + 1] if s.get("source")]
-    if memo:
-        notes.insert(0, f"메모 (씬 {memo[1]['a'] + 1}–{memo[1]['b'] + 1}, {editor.MODES[memo[1]['mode']]}): {memo[1]['text']}")
+    for _, v in reversed(editor.memos_in(proj, a, b, m)):  # 구간 첫 씬 것만 보이면 중간 씬 메모가 말없이 지워졌다
+        notes.insert(0, f"메모 (씬 {v['a'] + 1}–{v['b'] + 1}, {editor.MODES[v['mode']]}): {v['text']}"
+                     + ("" if (v["a"], v["b"]) == (a, b) else " · 이 구간에 메모를 저장하면 지워집니다"))
     for line in notes:
         st.caption(line)
 
@@ -170,7 +171,7 @@ def render(proj, project, running, editing):
         c2 = st.checkbox("2회차 유음 오디오 검수 완료 (자막 싱크·대화 간 호흡·음량 자극 확인)", key=f"chk_aud_{project}")
         if c1 and c2:
             dv, ds = st.columns([3, 1])
-            dv.download_button("다운로드 (1080p)", final.read_bytes(), file_name=f"{project}.mp4", mime="video/mp4",
+            dv.download_button("다운로드 (1080p)", final.read_bytes, file_name=f"{project}.mp4", mime="video/mp4",
                                type="primary", width="stretch", on_click="ignore")
             if (proj / "align.json").exists():
                 ds.download_button("자막 (.srt)", p.write_srt(proj).read_text(), file_name=f"{project}.srt",
