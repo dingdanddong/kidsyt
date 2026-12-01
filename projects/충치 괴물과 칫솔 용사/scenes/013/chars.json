@@ -1,13 +1,13 @@
 {
  "sims": {
-  "the fluffball": 0.895
+  "the fluffball": 0.889
  },
  "boxes": {
   "the fluffball": [
-   330,
-   72,
-   935,
-   685
+   318,
+   77,
+   960,
+   700
   ]
  },
  "problems": []

@@ -1,22 +1,22 @@
 {
  "kf0_0.png": {
   "sims": {
-   "the fluffball": 0.817,
-   "the toothbrush hero": 0.766
+   "the fluffball": 0.85,
+   "the toothbrush hero": 0.853
   },
   "problems": []
  },
  "kf0_1.png": {
   "sims": {
-   "the fluffball": 0.901,
-   "the toothbrush hero": 0.791
+   "the fluffball": 0.806,
+   "the toothbrush hero": 0.758
   },
   "problems": []
  },
  "kf0_2.png": {
   "sims": {
-   "the fluffball": 0.836,
-   "the toothbrush hero": 0.853
+   "the fluffball": 0.768,
+   "the toothbrush hero": 0.897
   },
   "problems": []
  }

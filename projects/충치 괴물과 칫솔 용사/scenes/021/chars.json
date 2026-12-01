@@ -1,13 +1,13 @@
 {
  "sims": {
-  "the toothbrush hero": 0.921
+  "the toothbrush hero": 0.911
  },
  "boxes": {
   "the toothbrush hero": [
-   455,
-   50,
-   1028,
-   672
+   470,
+   72,
+   1010,
+   648
   ]
  },
  "problems": []

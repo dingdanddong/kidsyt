@@ -1,24 +1,13 @@
 {
  "c0_0.mp4": {
-  "dino": 0.485,
-  "flicker": 5.36,
+  "dino": 0.596,
+  "flicker": 0.88,
   "chars": {
-   "the fluffball": 0.854,
-   "the toothbrush hero": 0.884,
-   "the cavity devil": 0.699
+   "the fluffball": 0.907,
+   "the toothbrush hero": 0.936,
+   "the cavity devil": 0.925
   },
   "problems": [],
-  "motion": 3.61
- },
- "c1_0.mp4": {
-  "dino": 0.475,
-  "flicker": 3.87,
-  "chars": {
-   "the fluffball": 0.868,
-   "the toothbrush hero": 0.872,
-   "the cavity devil": 0.667
-  },
-  "problems": [],
-  "motion": 4.47
+  "motion": 0.55
  }
 }

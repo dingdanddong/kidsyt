@@ -1,22 +1,22 @@
 {
  "kf0_0.png": {
   "sims": {
-   "the fluffball": 0.87,
-   "the bunny": 0.925
+   "the fluffball": 0.898,
+   "the bunny": 0.923
   },
   "problems": []
  },
  "kf0_1.png": {
   "sims": {
-   "the fluffball": 0.884,
-   "the bunny": 0.901
+   "the fluffball": 0.925,
+   "the bunny": 0.934
   },
   "problems": []
  },
  "kf0_2.png": {
   "sims": {
-   "the fluffball": 0.87,
-   "the bunny": 0.933
+   "the fluffball": 0.861,
+   "the bunny": 0.903
   },
   "problems": []
  }

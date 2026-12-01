@@ -1,13 +1,13 @@
 {
  "c0_0.mp4": {
-  "dino": 0.507,
-  "flicker": 1.53,
+  "dino": 0.545,
+  "flicker": 0.83,
   "chars": {
-   "the fluffball": 0.871,
-   "the toothbrush hero": 0.701,
-   "the cavity devil": 0.743
+   "the fluffball": 0.906,
+   "the toothbrush hero": 0.787,
+   "the cavity devil": 0.919
   },
   "problems": [],
-  "motion": 4.0
+  "motion": 1.2
  }
 }

@@ -1,19 +1,21 @@
 {
  "kf0_0.png": {
   "sims": {
-   "the fluffball": 0.849
+   "the fluffball": 0.546
   },
-  "problems": []
+  "problems": [
+   "the fluffball: 원본과 다름 (유사도 0.55)"
+  ]
  },
  "kf0_1.png": {
   "sims": {
-   "the fluffball": 0.744
+   "the fluffball": 0.578
   },
   "problems": []
  },
  "kf0_2.png": {
   "sims": {
-   "the fluffball": 0.81
+   "the fluffball": 0.854
   },
   "problems": []
  }

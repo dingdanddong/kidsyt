@@ -1,11 +1,11 @@
 {
  "c0_0.mp4": {
-  "dino": 0.703,
-  "flicker": 2.69,
+  "dino": 0.764,
+  "flicker": 1.11,
   "chars": {
-   "the fluffball": 0.768
+   "the fluffball": 0.868
   },
   "problems": [],
-  "motion": 3.38
+  "motion": 1.77
  }
 }
