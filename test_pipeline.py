@@ -84,8 +84,8 @@ raw = {"characters": ["the chick"], "locations": ["a farm", "a pond"], "scenes":
 ]}
 story, per = p.fix_story(raw, 7, 2, p.TALE_SHOT_MAX, ["."] * 7)
 assert {k: story[k] for k in ("characters", "locations")} == {"characters": ["the chick", "character 2"], "locations": ["a farm", "a pond"]}
-# 대표 동작이 없으면 기본 동작으로 채운다 (캐릭터마다 3개 이상), 후렴 안무는 빈 문자열
-assert story["moves"] == [p.DEFAULT_MOVES[:3]] * 2 and story["chorus_dance"] == ""
+# 대표 동작이 없으면 기본 동작으로 채운다 (캐릭터마다 3개 이상)
+assert story["moves"] == [p.DEFAULT_MOVES[:3]] * 2 and "chorus_dance" not in story
 # 1인 컷 (먼저 적은 번호). 3번: 캐릭터 없으면 앞 씬 캐릭터. 7번: 같은 장소·캐릭터로 이어지면 LLM이 cut이라고 해도 새 컷이 아니다
 assert [x["shot"] for x in per] == [True, True, False, True, True, False, False], per
 assert per[2]["location"] == 1 and per[2]["cast"] == [2] and per[1]["cast"] == [2]
@@ -122,7 +122,7 @@ p.ollama.chat, p.unload = fake_chat, lambda model: None
 p.plan(d)
 m = p._load(d / "manifest.json")
 # 콘티 1 + 씬 7 + 화면 그래픽 1 (1인 컷이라 캐릭터별 설명은 묻지 않는다)
-assert asked[0] == ["characters", "chorus_dance", "locations", "moves", "scenes"] and len(asked) == 9 and ["cast"] not in asked
+assert asked[0] == ["characters", "locations", "moves", "scenes"] and len(asked) == 9 and ["cast"] not in asked
 assert asked[-1] == ["scenes"] and not p.needs_fx(m)
 # 효과는 LLM이 골라도 넣지 않는다 (사람이 편집기에서 넣는다)
 assert [(s["overlay_text"], s["effect"], s["transition"]) for s in m["scenes"][:2]] == [("", "none", "cut"), ("", "none", "cut")]
@@ -1302,12 +1302,10 @@ for moving in ("The puppy hops twice to the beat, then spins around.", "the fore
     assert not p.STATIC.search(moving), moving
 # 몸동작: 캐릭터마다 3~5개, 입 동작·빠른 동작·뛰기·돌기는 빼고 모자라면 기본 동작(느린 동작)으로
 fm = p.fix_moves({"moves": [["wags its tail", "sings a song", "hops", "spins around once", "sticks its tongue out"],
-                            ["a", "b", "c", "d", "e", "f"]], "chorus_dance": "sways and claps twice"}, ["the pup", "the chick", "the cat"])
+                            ["a", "b", "c", "d", "e", "f"]]}, ["the pup", "the chick", "the cat"])
 assert fm["moves"][0] == ["wags its tail", p.DEFAULT_MOVES[0], p.DEFAULT_MOVES[1]] and len(fm["moves"][1]) == 5
-assert fm["moves"][2] == p.DEFAULT_MOVES[:3] and fm["chorus_dance"] == "sways and claps twice"
+assert fm["moves"][2] == p.DEFAULT_MOVES[:3] and list(fm) == ["moves"]
 assert not any(rx.search(" ".join(p.DEFAULT_MOVES)) for rx in (p.FAST, p.SPIN, p.JUMP, p.MOUTH))
-for chorus in ("sings loudly", "spins around twice", "waves quickly"):
-    assert p.fix_moves({"chorus_dance": chorus}, ["x"])["chorus_dance"] == "", chorus
 assert p.moves_text({"story": {"characters": ["the pup", "the chick"], "moves": [["hops"], ["flaps"]]}}, [2]) == "the chick: flaps"
 
 # 움직임 다시 기획: 움직임 프롬프트와 이어지는 씬의 시작 장면·모든 영상을 지우고, 새 컷의 첫 장면 키프레임은 남긴다
@@ -1399,7 +1397,7 @@ asked, real = [], p._ask
 p._ask = lambda prompt, schema, n: (asked.append(prompt), {"background": "a forest", "scenes": [{"keyframe_prompt": "k", "motion_prompt": "m"}]})[1]
 for keep, want in ((True, "a bathroom"), (False, "a forest")):
     sc[0]["background"], memo["keep_bg"] = "a bathroom", keep
-    sc[0].update(emotions=["effort"], pace="보통")  # 콘티의 표정·자동 기획 표시: 메모가 장면을 바꾸므로 지운다
+    sc[0].update(emotions=["effort"], pace="동화")  # 콘티의 표정·자동 기획 표시: 메모가 장면을 바꾸므로 지운다
     p._plan_memo(sc[0], m, "응가송")
     assert sc[0]["background"] == want and ("(배경·장소는 지금 그대로 둔다)" in asked[-1]) == keep
     assert "emotions" not in sc[0] and "pace" not in sc[0] and p.motion_text(sc[0], ["the pup"]) == "m"
@@ -1411,11 +1409,11 @@ ln = [{"text": "화장실로 슥슥 달려가자", "start": 18.68, "end": 24.12}
       {"text": "똑똑 노크를 해볼까요", "start": 30.12, "end": 33.95}, {"text": "변기 위에 쏙 앉아볼까", "start": 40.0, "end": 43.0}]
 vs = p.lyric_views([{"id": 0, "start": 24.08, "end": 28.03}, {"id": 1, "start": 28.03, "end": 31.97},
                     {"id": 2, "start": 50.0, "end": 54.0}], ln)
-assert vs[0] == {"text": "변기 위에 쏙 앉아볼까 (2.9초)", "main": "변기 위에 쏙 앉아볼까", "refrain": True}, vs[0]
+assert vs[0] == {"text": "변기 위에 쏙 앉아볼까 (2.9초)", "main": "변기 위에 쏙 앉아볼까"}, vs[0]
 assert vs[1]["main"] == "똑똑 노크를 해볼까요" and vs[1]["text"] == "변기 위에 쏙 앉아볼까 (1.8초) / ★똑똑 노크를 해볼까요 (1.8초)"
-assert vs[2] == {"text": "", "main": "", "refrain": False}
+assert vs[2] == {"text": "", "main": ""}
 assert p.lyric_views([{"id": 0, "start": 0, "end": 4, "lyrics": "a / b"}], [])[0]["main"] == "a"  # 정렬 시간이 없는 예전 프로젝트
-assert all(e is None or e in p.EMOTIONS for _, _, e in p.LYRIC_HINTS)
+assert all(e in p.EMOTIONS for _, e in p.LYRIC_HINTS)
 # 표정: 콘티의 characters 순서 → 번호순. 못 받은 캐릭터는 같은 씬 다른 캐릭터 표정, 하나도 없으면 None (예전 콘티)
 assert p.fix_emotions([2, 1], ["excited", "effort"], [1, 2]) == ["effort", "excited"]
 assert p.fix_emotions([1, 2], ["effort", "angry"], [1, 2]) == ["effort", "effort"] and p.fix_emotions([1], [], [1]) is None
@@ -1425,7 +1423,7 @@ assert {"grumpy", "neutral", "sleepy", "beaming"} <= set(p.EMOTIONS) and not p.M
 assert all(not p.MOUTH.search(v["face"].replace("mouth", "")) and "teeth" not in v["face"] for v in p.EMOTIONS.values())
 # 콘티: 장면 설명에 입 동작·정지·돌기가 있으면 어느 씬인지 알려 주며 다시 묻고, 끝내 남으면 가장 적은 답을 쓴다
 names2 = ["the pup", "the poop"]
-base = {"characters": names2, "locations": ["a bathroom"], "moves": [], "chorus_dance": ""}
+base = {"characters": names2, "locations": ["a bathroom"], "moves": []}
 bad_story = {**base, "scenes": [{"scene": 1, "location": 1, "characters": [1], "description": "the pup sings 'la la'",
                                  "emotions": ["excited"]},
                                 {"scene": 2, "location": 1, "characters": [2, 1], "description": "둘이 가만히 서서 둘러본다",
@@ -1461,7 +1459,7 @@ p._ask = real
 assert p.emotion_counts(sm["scenes"]) == {"excited": 1, "proud": 1}
 # 표정 문장은 코드가 키프레임 프롬프트에 붙인다 (이어지는 씬은 '자세와 표정만 바뀐다'), 부분 클로즈업·표정 없는 씬은 붙이지 않는다
 es = {"cast": [1, 2], "emotions": ["effort", "excited"], "keyframe_prompt": "They squat.", "background": "a bathroom",
-      "layout": "From left to right: the pup, the poop.", "motion_prompt": "The pup pushes slowly.", "pace": "신남"}
+      "layout": "From left to right: the pup, the poop.", "motion_prompt": "The pup pushes slowly.", "pace": "동화"}
 face = p.expression_text(es, names2)
 assert face.startswith("The pup has a look of straining effort") and "The poop has a big delighted smile" in face
 assert p.keyframe_text(es, names2) == (f"They squat. {face} {es['layout']} The background is a bathroom, filling the whole frame. "
@@ -1473,14 +1471,15 @@ assert p.expression_text({**es, "camera": "extreme close-up, eye level"}, names2
 assert p.expression_text({**es, "emotions": ["effort"]}, names2) == ""  # 수가 안 맞으면 (등장 캐릭터가 바뀐 예전 값)
 # 영상 프롬프트: 자동 기획 씬은 주 동작 + 표정 유지 + 빠르기 + 고정 카메라, 예전 기획·메모 씬은 그대로
 assert p.motion_text(es, names2) == ("The pup pushes slowly. The pup is straining with its eyes squeezed shut and cheeks puffed. "
-                                     "The poop is beaming with delight. " + p.PACE["신남"][1] + " " + p.CAMERA_STILL)
+                                     "The poop is beaming with delight. " + p.PACE["동화"][1] + " " + p.CAMERA_STILL)
 assert p.motion_text({**es, "pace": None}, names2) == "The pup pushes slowly."
-assert p.motion_text({**es, "emotions": None}, names2).endswith(p.PACE["신남"][1] + " " + p.CAMERA_STILL)
+assert p.motion_text({**es, "emotions": None}, names2).endswith(p.PACE["동화"][1] + " " + p.CAMERA_STILL)
+assert p.motion_text({**es, "pace": "신남"}, names2) == "The pup pushes slowly."  # 지운 동요 빠르기 (예전 동요 콘티)
 assert not p.FAST.search(" ".join(v[1] for v in p.PACE.values()))
 # 씬 기획: 빠른 동작·도는 동작은 다시 묻고(가사가 돌기를 말하면 괜찮다), 카메라 문장은 지운다
-sm = {"story": {"characters": ["the pup"], "moves": [["wags its tail"]], "chorus_dance": "sways"}, "scenes": [
+sm = {"story": {"characters": ["the pup"], "moves": [["wags its tail"]]}, "scenes": [
     {"id": i, "start": 0, "end": 4, "lyrics": "", "shot": i == 0, "location": 1, "cast": [1], "description": "x",
-     "background": "a farm", "emotions": ["calm"], "music": {"energy": "조용"}} for i in range(3)]}
+     "background": "a farm", "emotions": ["calm"]} for i in range(3)]}
 sm["scenes"][0].update(motion_prompt="The pup rubs its tummy slowly.", keyframe_prompt="k")
 ln = [{"text": "배가 살살", "start": 0, "end": 3}, {"text": "배가 살살", "start": 4, "end": 7}, {"text": "빙글빙글 돌아요", "start": 8, "end": 11}]
 for i, s_ in enumerate(sm["scenes"]):
@@ -1504,14 +1503,14 @@ replies, got = iter([{"keyframe_prompt": "a", "motion_prompt": "The pup rubs its
 p._plan_scene(sm["scenes"][1], sm, "응가송", vs)
 assert "the pup stands still (이 설명의 정지 동작 표현은 따르지 말고" in got[0]
 assert sm["scenes"][1]["motion_prompt"] == "The pup rubs its tummy gently." and len(got) == p.PLAN_TRIES
-# 움직임 다시 기획: 몸동작·후렴 안무·빠르기 표시도 지워 다시 받는다 (예전 hops·spins가 섞이지 않게), 표정은 콘티 그대로
+# 움직임 다시 기획: 몸동작·빠르기 표시도 지워 다시 받는다 (예전 hops·spins가 섞이지 않게), 표정은 콘티 그대로
 d = Path(tempfile.mkdtemp())
-p._save(d / "manifest.json", {"story": {"moves": [["hops"]], "chorus_dance": "spins", "characters": ["the pup"]}, "scenes": [
-    {"id": 0, "start": 0, "end": 4, "shot": True, "cast": [1], "keyframe_prompt": "k", "motion_prompt": "m", "pace": "보통",
+p._save(d / "manifest.json", {"story": {"moves": [["hops"]], "characters": ["the pup"]}, "scenes": [
+    {"id": 0, "start": 0, "end": 4, "shot": True, "cast": [1], "keyframe_prompt": "k", "motion_prompt": "m", "pace": "동화",
      "emotions": ["calm"]}]})
 p.replan_motion(d)
 rm = p._load(d / "manifest.json")
-assert "moves" not in rm["story"] and "chorus_dance" not in rm["story"] and "pace" not in rm["scenes"][0]
+assert "moves" not in rm["story"] and "pace" not in rm["scenes"][0]
 assert rm["scenes"][0]["emotions"] == ["calm"] and {"emotions", "pace"} <= set(p.PLAN_FIELDS)
 # 검수 VLM에 의도한 표정을 알려 준다 (원본은 웃는 얼굴이라 힘주는 얼굴을 찡그린 얼굴로 떨어뜨리지 않게)
 p._save(d / "manifest.json", {"story": {"characters": names2}, "scenes": []})
@@ -1536,7 +1535,7 @@ p.set_setting(d, "mode", "tale")
 assert p.tale(d)
 # 동화 콘티·씬 기획은 내레이션 프롬프트를 쓰고(후렴·박자 없음), 움직임은 '동화' 빠르기 문장을 붙인다
 tm["scenes"] = tm["scenes"][:2]
-replies, asked = iter([{**good_story, "chorus_dance": ""}]), []
+replies, asked = iter([good_story]), []
 p._ask = lambda prompt, schema, n: (asked.append(prompt), next(replies))[1]
 p._plan_story(tm, [(None, "a"), (None, "b")], "퐁퐁이가 공룡 마을에 놀러 간다")
 assert "동화 연출가" in asked[0] and "2. 3.4초: 나 [1/2]" in asked[0] and "1. 4.2초: 가\n" in asked[0] and "힌트" not in asked[0]
