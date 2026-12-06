@@ -469,6 +469,10 @@ TALE_LEAD, TALE_GAP, TALE_TAIL = 0.8, 0.7, 1.2  # 첫 문장 전·문장 사이�
 TALE_SILENCE = 0.005  # TTS 앞뒤 무음 임계값 (낮춰 여린 자음·어미 잘림 방지)
 TALE_TRIM_PAD = 0.05  # 앞뒤 무음 자를 때 남기는 여유(초): 유아 인지용 자연스러운 여운·틱 노이즈 방지
 TALE_SR = 44100  # 내레이션 song.wav 표본율 (엔진마다 다른 소리를 이 값으로 맞춘다)
+# 문장마다 이 음량(LUFS)으로 맞춘다. 화자(목소리)·말투마다 크기가 달랐다: Danbi -23.1, Park Hyun-mi -16.9, Anna Kim -19.9 LUFS, 이웃 문장
+# 사이 최대 9.4 LU, [화남]·[분노]는 3~7 LU 크게 읽었다 (2026-12 시험). 영상 전체 음량은 합성의 마지막 음량 맞추기가 정한다
+TALE_LUFS = -20.0
+TALE_GAIN_MAX = 12.0  # 문장 음량을 맞출 때 올리고 내리는 최대 dB (잘못 잰 값으로 크게 바뀌지 않게)
 ELEVEN = "https://api.elevenlabs.io/v1"
 ELEVEN_KEYCHAIN = ("kidsyt", "elevenlabs")  # (계정, 서비스) 키체인 항목
 # eleven_v4: 한국어, 감정 태그([excited] 등)로 문장마다 말투를 연기하고 앞뒤 문장 이어 읽기(previous_text·next_text)도 된다.
@@ -734,6 +738,7 @@ def _pcm(path, sr=TALE_SR):
 
 def narrate(proj):
     """내레이션 대본을 문장마다 TTS로 읽어 이어 붙인 song.wav와, 문장·글자 시간(align.json)을 만든다. 글자 시간은 문장 안에서 고르게.
+    문장마다 음량을 TALE_LUFS로 맞춘다 (화자·말투마다 크기가 달랐다).
     문장마다 말투(감정 태그)를 붙여 읽는다: 대본에 적은 말투가 먼저, 없으면 기획 LLM이 고른 말투 (narration_plan, 감정 태그를 아는 모델만).
     문장별 음성은 tts/에 두고 다시 쓴다 (대본을 고치면 바뀐 문장과 그 앞뒤 문장만 새로 만든다)."""
     import soundfile as sf
@@ -754,6 +759,8 @@ def narrate(proj):
         used.add(f.name)
         made, chars_sent = made + new, chars_sent + (len(text) if new else 0)
         y = _pcm(f)
+        if (lufs := _lufs(proj, f)) is not None and math.isfinite(lufs):  # 화자·말투마다 다른 크기를 맞춘다 (짧아서 못 재면 그대로)
+            y = level(y, lufs).astype(y.dtype)
         loud = np.flatnonzero(np.abs(y) > TALE_SILENCE)
         if len(loud):
             pad = round(TALE_TRIM_PAD * TALE_SR)
@@ -795,6 +802,13 @@ def narrate(proj):
     _save(proj / "align.json", {"duration": round(total, 3), "lines": out})
     print(f"내레이션: {len(lines)}문장, {total:.1f}초 ({'ElevenLabs' if engine != 'say' else 'macOS say'} {voice}). "
           f"새로 만든 문장 {made}개" + (f", {chars_sent}자" if engine != "say" else ""), flush=True)
+
+
+def level(y, lufs, target=TALE_LUFS):
+    """문장 소리 y(잰 음량 lufs)를 target 음량으로. 소리가 깨지지 않게 최대 크기는 0.98을 넘기지 않는다."""
+    g = 10 ** (float(np.clip(target - lufs, -TALE_GAIN_MAX, TALE_GAIN_MAX)) / 20)
+    peak = float(np.abs(y).max()) if len(y) else 0.0
+    return y * min(g, 0.98 / peak) if peak else y
 
 
 def narration(proj):

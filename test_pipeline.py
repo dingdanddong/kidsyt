@@ -2280,4 +2280,11 @@ assert p.missing_parts("The germ swishes its tail.", [pup_desc, "A germ with two
 assert p.missing_parts("The fluffball waves both paws.", [pup_desc]) == []
 assert p.drop_parts("The fluffball stands, tail wagging gently. It smiles.", ["tail"]) == "The fluffball stands. It smiles."
 
+
+# 문장 음량 맞추기: 작게 읽은 문장은 올리고 크게 읽은 문장은 내린다. 올려도 최대 크기 0.98을 넘지 않는다
+y = (0.1 * np.sin(np.linspace(0, 200, 4410))).astype("float32")
+assert abs(np.abs(p.level(y, p.TALE_LUFS - 6)).max() - 0.1 * 10 ** (6 / 20)) < 1e-3  # 6 dB 작다 → 2배
+assert abs(np.abs(p.level(y, p.TALE_LUFS + 6)).max() - 0.1 / 10 ** (6 / 20)) < 1e-3
+assert np.abs(p.level(y * 9, p.TALE_LUFS - 12)).max() <= 0.98 + 1e-6 and np.abs(p.level(y, p.TALE_LUFS - 40)).max() < 0.41
+
 print("ok")
