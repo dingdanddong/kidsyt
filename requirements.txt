@@ -1,9 +1,7 @@
 streamlit
 ollama
 imageio-ffmpeg
-demucs
 whisperx
-librosa
 kaggle
 transformers>=4.57  # SAM2 (만화 캐릭터 검수), DINOv2
 scipy

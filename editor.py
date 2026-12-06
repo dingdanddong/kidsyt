@@ -119,9 +119,9 @@ def slots(proj):
     """타임라인에 보여 줄 씬 조각: [{"i", "start", "end", "lyrics", "shot", "src", "memo", "thumb", "still"}].
     still: 확정한 영상이 거의 안 움직임 (정지 화면 대체 포함), fast: 동작이 빠름 (MOTION_MAX 초과) → 메모로 다시 만들 곳."""
     m = _manifest(proj)
-    # 적용한 보정값 (화면 프로세스의 p.MOTION_MIN·MAX는 시작할 때 읽은 것이라 보정값을 적용해도 다시 띄우기 전까지 그대로였다).
+    # 적용한 보정값 (화면 프로세스의 p.MOTION_MAX는 시작할 때 읽은 것이라 보정값을 적용해도 다시 띄우기 전까지 그대로였다).
     # 동화는 영상 검수처럼 정지 기준 없음 (TALE_MOTION_MIN: 단순한 움직임이라 거의 모든 씬에 '정지'가 붙었다)
-    lo = p.TALE_MOTION_MIN if m.get("mode") == "tale" else calibrate.current("MOTION_MIN")
+    lo = p.TALE_MOTION_MIN
     hi = calibrate.current("MOTION_MAX")
     out = []
     for s in m["scenes"]:

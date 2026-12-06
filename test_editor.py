@@ -230,6 +230,7 @@ assert p._load(p.scene_dir(d, 5) / "kf_qa.json")["selected"] == "memo"
 # 미리보기·최종: manifest보다 나중에 만든 것만 지금 편집을 담은 것
 (d / "song.wav").write_text("x")
 p._save(d / "align.json", {"lines": []})
+p.set_setting(d, "bgm", "off")  # 배경음악 깔기는 test_quality에서 시험한다
 (d / "preview.mp4").write_text("x")
 assert p.fresh(d, p.PREVIEW) and not p.fresh(d, p.FINAL)
 import os, time  # noqa: E401

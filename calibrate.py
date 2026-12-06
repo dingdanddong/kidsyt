@@ -15,7 +15,6 @@ import pipeline as p
 
 # 기준값: (이름, 기록 항목, 나쁨으로 볼 메모 이유, 설명)
 METRICS = [
-    ("MOTION_MIN", "motion", "still", "움직임 (초당 캐릭터 둘레 폭 %)"),
     ("CHAR_SIM_MIN", "char_min", "broken", "영상 캐릭터별 원본 유사도 (가장 낮은 프레임)"),
     ("DINO_MIN", "dino", "broken", "영상 화면 전체 원본 유사도"),
     ("CUT_CHAR_SIM_MIN", "kf_sim", "broken", "키프레임 캐릭터별 원본 유사도"),

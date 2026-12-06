@@ -189,8 +189,8 @@ assert calibrate.suggest([1, 2, 3], [5] * 4)[0] is None
 # 기록: 같은 영상의 같은 판정은 하나로. 나쁨은 그 기준의 메모 이유가 있을 때만 센다
 rows = ([{"label": "bad", "kind": "scene", "project": "a", "scene": k, "clip": "c", "mtime": 1, "reasons": ["still"], "motion": 0.3 * k,
           "char_min": 0.9} for k in range(4)] +
-        [{"label": "bad", "kind": "scene", "project": "a", "scene": 9, "clip": "c", "mtime": 1, "reasons": ["broken"], "motion": 5.0,
-          "char_min": 0.3, "dino": 0.2, "kf_sim": None}] +
+        [{"label": "bad", "kind": "scene", "project": "a", "scene": 9 + k, "clip": "c", "mtime": 1, "reasons": ["broken"], "motion": 5.0,
+          "char_min": 0.3 + 0.05 * k, "dino": 0.2, "kf_sim": None} for k in range(4)] +
         [{"label": "good", "kind": "scene", "project": "b", "scene": k, "clip": "c", "mtime": 1, "motion": 3.0 + k,
           "char_min": 0.8, "dino": 0.6} for k in range(6)])
 p.log_samples(rows + rows[:2])  # 같은 것 두 번
@@ -198,41 +198,40 @@ p.CALIB_LOG.write_text(p.CALIB_LOG.read_text() + "깨진 줄\n")
 assert len(calibrate.samples()) == len(rows)
 sg = {x["name"]: x for x in calibrate.suggestions()}
 assert set(sg) == {m[0] for m in calibrate.METRICS} and set(sg) <= set(p.TUNABLE)
-assert (sg["MOTION_MIN"]["n_bad"], sg["MOTION_MIN"]["n_good"], sg["MOTION_MIN"]["current"]) == (4, 6, p.MOTION_MIN)
-assert 0.9 < sg["MOTION_MIN"]["value"] < 3.0
-assert sg["CHAR_SIM_MIN"]["value"] is None and sg["CHAR_SIM_MIN"]["n_bad"] == 1  # '캐릭터 깨짐' 기록은 하나뿐
-# 적용: thresholds.json에 쓰고 다음 실행(가져올 때)부터. 고칠 수 있는 이름만
-# 편집기 '정지' 표시는 적용한 보정값을 바로 쓴다 (화면 프로세스의 p 값은 시작할 때 읽은 것. 계획서 3-2)
+# '움직임 적음' 기록(char_min 0.9)은 캐릭터 기준에 세지 않는다
+assert (sg["CHAR_SIM_MIN"]["n_bad"], sg["CHAR_SIM_MIN"]["n_good"], sg["CHAR_SIM_MIN"]["current"]) == (4, 6, p.CHAR_SIM_MIN)
+assert 0.45 < sg["CHAR_SIM_MIN"]["value"] < 0.8
+assert sg["CUT_CHAR_SIM_MIN"]["value"] is None and sg["CUT_CHAR_SIM_MIN"]["n_bad"] == 0  # 키프레임 점수 기록이 없다
+# 편집기 '정지' 표시: 정지 기준 없음 (영상 검수와 같게, TALE_MOTION_MIN). 검수 미달로 정지 화면을 넣은 씬만 표시
 d_mo = Path(tempfile.mkdtemp())
-p._save(d_mo / "manifest.json", {"scenes": [{"id": 0, "start": 0.0, "end": 3.0, "shot": True}]})
-real_mo, p.scene_motion = p.scene_motion, (lambda proj, s: 1.9)
-assert editor.slots(d_mo)[0]["still"]  # 기본 2.0
 p._save(d_mo / "manifest.json", {"mode": "tale", "scenes": [{"id": 0, "start": 0.0, "end": 3.0, "shot": True}]})
-assert not editor.slots(d_mo)[0]["still"]  # 동화는 정지 기준 없음 (영상 검수와 같게, TALE_MOTION_MIN)
+real_mo, p.scene_motion = p.scene_motion, (lambda proj, s: 1.9)
+assert not editor.slots(d_mo)[0]["still"] and not editor.slots(d_mo)[0]["fast"]
 p.scene_dir(d_mo, 0).mkdir(parents=True)
 p._save(p.scene_dir(d_mo, 0) / "qa.json", {"fallback": "후보 2개 모두 기준 미달 → 시작 프레임 줌인·줌아웃으로 대체"})
-assert editor.slots(d_mo)[0]["still"]  # 검수 미달로 정지 화면을 넣은 씬은 동화여도 표시 (메모로 다시 만들 곳)
+assert editor.slots(d_mo)[0]["still"]  # 검수 미달로 정지 화면을 넣은 씬은 표시 (메모로 다시 만들 곳)
 (p.scene_dir(d_mo, 0) / "qa.json").unlink()
-p._save(d_mo / "manifest.json", {"scenes": [{"id": 0, "start": 0.0, "end": 3.0, "shot": True}]})
-calibrate.apply({"MOTION_MIN": 1.8, "DINO_MIN": None, "SCENE_MAX": 9})
-assert calibrate.overrides() == {"MOTION_MIN": 1.8}
+# 적용: thresholds.json에 쓰고 다음 실행(가져올 때)부터. 고칠 수 있는 이름만
+# 편집기 '빠름' 표시는 적용한 보정값을 바로 쓴다 (화면 프로세스의 p 값은 시작할 때 읽은 것. 계획서 3-2)
+calibrate.apply({"MOTION_MAX": 1.8, "DINO_MIN": None, "SCENE_MAX": 9})
+assert calibrate.overrides() == {"MOTION_MAX": 1.8}
 # 화면 '지금' 값은 다음 실행에 쓸 값 (화면 프로세스의 pipeline 값은 시작할 때 읽은 그대로라 쓰지 않는다)
-assert calibrate.current("MOTION_MIN") == 1.8 and p.MOTION_MIN == p.DEFAULTS["MOTION_MIN"] == 2.0
-assert not editor.slots(d_mo)[0]["still"]  # 보정값 1.8 (p.MOTION_MIN은 아직 2.0)
+assert calibrate.current("MOTION_MAX") == 1.8 and p.MOTION_MAX == p.DEFAULTS["MOTION_MAX"] == 5.0
+assert editor.slots(d_mo)[0]["fast"]  # 보정값 1.8 (p.MOTION_MAX는 아직 5.0)
 p.scene_motion = real_mo
-assert {x["name"]: x["current"] for x in calibrate.suggestions()}["MOTION_MIN"] == 1.8
 calibrate.apply({"DINO_MIN": 0.4})
-assert calibrate.overrides() == {"MOTION_MIN": 1.8, "DINO_MIN": 0.4}
+assert calibrate.overrides() == {"MOTION_MAX": 1.8, "DINO_MIN": 0.4}
+assert {x["name"]: x["current"] for x in calibrate.suggestions()}["DINO_MIN"] == 0.4
 before = {k: getattr(p, k) for k in p.TUNABLE}
-assert p.load_thresholds() == {"MOTION_MIN": 1.8, "DINO_MIN": 0.4} and p.MOTION_MIN == 1.8 and p.DINO_MIN == 0.4
+assert p.load_thresholds() == {"MOTION_MAX": 1.8, "DINO_MIN": 0.4} and p.MOTION_MAX == 1.8 and p.DINO_MIN == 0.4
 bad_file = p.THRESHOLDS.with_name("bad.json")
-for txt in ("{", "[1, 2]", '{"MOTION_MIN": "많이"}'):
+for txt in ("{", "[1, 2]", '{"MOTION_MAX": "많이"}', '{"MOTION_MIN": 1.0}'):  # 마지막: 지운 동요 기준값
     bad_file.write_text(txt)
-    assert p.load_thresholds(bad_file) == {} and p.MOTION_MIN == 1.8
+    assert p.load_thresholds(bad_file) == {} and p.MOTION_MAX == 1.8
 for k, v in before.items():
     setattr(p, k, v)
 calibrate.reset()
-assert calibrate.overrides() == {} and p.load_thresholds() == {} and calibrate.current("MOTION_MIN") == 2.0
+assert calibrate.overrides() == {} and p.load_thresholds() == {} and calibrate.current("MOTION_MAX") == 5.0
 # 최종 생성: 남아 있는 씬(바꿔 넣은 영상·정지 화면 대체·영상 없음 빼고)을 좋음으로
 d = Path(tempfile.mkdtemp())
 p._save(d / "manifest.json", {"scenes": [{"id": k, **({"source": {"scene": 0}} if k == 1 else {})} for k in range(4)]})
@@ -471,10 +470,6 @@ p.bgm_music = lambda proj, need: tiny
 y, sr = sf.read(p.bgm_track(d, fx))
 assert len(y) == round(9.0 * sr)
 p.bgm_music = real_music
-# 노래 프로젝트에는 깔지 않는다
-p.set_setting(d, "mode", None)
-assert p.bgm_track(d, fx) is None
-p.set_setting(d, "mode", "tale")
 # 합성: 배경음악 트랙을 노래(내레이션) 밑에 더한다 (효과음을 끄면 내레이션 + 배경음악)
 p._save(d / "manifest.json", {"scenes": [{"id": 0, "start": 0, "end": 9.0, "shot": True}], "mode": "tale"})
 p.set_setting(d, "sfx", "off")

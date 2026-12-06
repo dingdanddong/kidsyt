@@ -93,12 +93,9 @@ def render(proj, project, running, editing):
     for line in notes:
         st.caption(line)
 
-    tale = p.tale(proj)
-    tabs = st.tabs(["메모", "화면 그래픽", "복사·붙여넣기", "내 영상", "자막", "원래대로"] + (["배경음악"] if tale else []))
-    t_memo, t_fx, t_copy, t_up, t_sub, t_back = tabs[:6]
-    if tale:
-        with tabs[6]:
-            _bgm_tab(proj, project, dis)
+    t_memo, t_fx, t_copy, t_up, t_sub, t_back, t_bgm = st.tabs(["메모", "화면 그래픽", "복사·붙여넣기", "내 영상", "자막", "원래대로", "배경음악"])
+    with t_bgm:
+        _bgm_tab(proj, project, dis)
     with t_memo:
         _memo_form(proj, project, a, b, memo, dis)
     with t_fx:

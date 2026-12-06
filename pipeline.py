@@ -79,7 +79,6 @@ FRAME_STEP = 4  # 영상 모델의 프레임 수 규칙: Wan 4n+1 (LTX로 바꾸
 # 190~210초, 109프레임은 RAM 36GB를 넘겨 스왑으로 한 단계가 7분 넘게 걸렸다 (2026-11 실측, 예전 설정에서는 109까지 됐다).
 # 넘는 씬(2D도 24fps라 4.2초 넘는 씬)은 이만큼 만들고, 그 마지막 프레임에서 나머지를 한 번 더 만들어 이어 붙인다 (_clip)
 CLIP_FRAMES_MAX = 101
-SCENE_MIN, SCENE_MAX = 3.0, 5.0
 # 동화 씬 상한: 12fps로 한 번에 53프레임 이하 (5초는 최대 61~65프레임). 메모리 여유를 두려고 (36GB, 분석서 수정 1). 씬은 늘어난다
 # (충치 42 → 46씬, 4.2~5초 문장이 두 씬으로)
 TALE_SCENE_MAX = 4.2
@@ -104,8 +103,7 @@ GEN_FPS = 12
 SEEDS = 1
 CLIP_TRIES = 2
 # 한 컷에서 앞 씬의 마지막 프레임으로 이어 붙이는 최대 씬 수. 넘으면 새 키프레임으로 다시 시작해 변형이 쌓이지 않게 한다.
-# 3이었을 때 입·눈이 뭉개진 마지막 프레임을 다음 씬이 물려받아 얼굴이 점점 무섭게 바뀌어서 2로 줄였다. 그래도 쌓이면 1(씬마다 새 키프레임)
-SHOT_MAX = 2
+# 3이었을 때 입·눈이 뭉개진 마지막 프레임을 다음 씬이 물려받아 얼굴이 점점 무섭게 바뀌어서 동요는 2로 줄였다.
 # 동화는 그림책처럼 한 페이지(컷)에 문장 여러 개: 같은 장소·같은 캐릭터면 4씬(12~15초)까지 같은 그림에서 표정·작은 몸짓만 바꾼다.
 # 30컷/2분 29초(5초마다 새 그림)는 유아에게 빨랐다. 컷 안 키프레임은 컷 첫 그림을 고쳐 그려서 길어도 변형이 쌓이지 않는다
 TALE_SHOT_MAX = 4
@@ -163,8 +161,7 @@ DINO_MIN = 0.45  # 캐릭터 원본과 프레임 유사도(가장 낮은 프레�
 FLICKER_MAX = 4.0  # 프레임 간 변화량 최대치 / 중앙값 이하 (깜빡임·급변)
 # 움직임: 캐릭터 자리(시작 그림에서 찾은 상자)가 1초에 상자 폭의 몇 %만큼 움직이는지 (motion_amount). 이보다 작으면 거의 안 움직인
 # 후보로 미달. 원본과 닮은 순으로 고르면 안 움직인 후보가 뽑혀(안 움직일수록 원본과 닮다) 4초 내내 가만히 있는 씬이 생겼다.
-# 합성 시험(단색 캐릭터): 정지 0, 숨쉬듯 들썩 1.3, 걷기 4.9, 좌우 흔들기 6.5, 깡충 7.6. 값은 임시라 실측 후 조정
-MOTION_MIN = 2.0
+# 합성 시험(단색 캐릭터): 정지 0, 숨쉬듯 들썩 1.3, 걷기 4.9, 좌우 흔들기 6.5, 깡충 7.6. 동요 기준은 2.0이었다
 # 동화(그림책)는 표정·작은 몸짓이라 숨쉬듯 들썩(1.3) 정도도 통과시킨다. 정지(0)만 거른다. 2.0이면 차분한 후보를 버리고 더 움직이는
 # 후보를 골랐다 (충치 괴물 동화: 42씬 중 3씬이 '움직임 적음', 2씬은 줌으로 대체)
 # 2026-11 2차 시험: 동화는 한 부위만 아주 작게 움직이게 해서(TALE_MOTION_FIELD) 움직임 기준을 끈다 (값은 scores에 기록만)
@@ -174,7 +171,7 @@ TALE_MOTION_MIN = 0
 MOTION_MAX = 5.0
 # 화면의 '검수 기준 자동 보정'이 적용한 기준값 (calibrate.py). 있으면 위 값 대신 쓴다 (다음 실행부터)
 THRESHOLDS = ROOT / "thresholds.json"
-TUNABLE = ("MOTION_MIN", "MOTION_MAX", "CHAR_SIM_MIN", "DINO_MIN", "CUT_CHAR_SIM_MIN", "KF_SIM_MIN")
+TUNABLE = ("MOTION_MAX", "CHAR_SIM_MIN", "DINO_MIN", "CUT_CHAR_SIM_MIN", "KF_SIM_MIN")
 DEFAULTS = {k: globals()[k] for k in TUNABLE}  # 보정 전 기본값 (화면 표시·기본값으로 되돌리기)
 
 
@@ -248,27 +245,12 @@ def gen_frames(n):
     return FRAME_STEP * math.ceil((n - 1) / FRAME_STEP) + 1
 
 
-# ── 1. 보컬 분리 ─────────────────────────────────────────────────
-
-
-def separate(proj):
-    out = proj / "demucs"
-    subprocess.run(
-        [sys.executable, "-m", "demucs", "--two-stems", "vocals", "-n", "htdemucs", "-o", str(out), str(song(proj))],
-        check=True,
-    )
-    shutil.move(next(out.glob("htdemucs/*/vocals.wav")), proj / "vocals.wav")
-    shutil.rmtree(out)
-
-
 # ── 2. 가사 정렬 ─────────────────────────────────────────────────
 
 
 def lyric_lines(proj):
-    """가사 줄 (동화는 내레이션 문장: 문장 앞에 적은 [말투] 표시를 뗀다, script_lines)."""
-    if tale(proj):
-        return [t for _, _, t in script_lines(proj)]
-    return [line.strip() for line in (proj / "lyrics.txt").read_text().splitlines() if line.strip()]
+    """내레이션 문장 (문장 앞에 적은 [말투] 표시를 뗀다, script_lines)."""
+    return [t for _, _, t in script_lines(proj)]
 
 
 def align(proj):
@@ -419,41 +401,6 @@ def write_ass(proj):
               for sh, hd, ln in _subtitle_spans(proj)]
     (proj / "lyrics.ass").write_text(ass_header(kara) + "\n".join(events) + "\n")
     write_srt(proj)
-
-
-# ── 3. 씬 분할 ───────────────────────────────────────────────────
-
-
-def cut_points(line_starts, beats, end):
-    """SCENE_MIN~SCENE_MAX초 간격의 씬 경계. 가사 줄 시작을 먼저, 없으면 가운데에 가장 가까운 비트를 고른다."""
-    cuts = [0.0]
-    while end - cuts[-1] > SCENE_MAX:
-        t = cuts[-1]
-        lo, hi = t + SCENE_MIN, min(t + SCENE_MAX, end - SCENE_MIN)
-        if lo > hi:  # 남은 길이가 5~6초: 반으로 나눈다
-            cuts.append((t + end) / 2)
-            continue
-        mid = (lo + hi) / 2
-        starts = [x for x in line_starts if lo <= x <= hi]
-        in_beats = [x for x in beats if lo <= x <= hi]
-        cuts.append(starts[0] if starts else min(in_beats, key=lambda x: abs(x - mid)) if in_beats else mid)
-    return cuts + [end]
-
-
-def split_scenes(proj):
-    """manifest.json 뼈대: 씬 시간과 그 사이 가사. 영상은 끊기지 않고 이어진다 (씬마다 앞 클립의 마지막 프레임에서 시작)."""
-    import librosa
-
-    a = _load(proj / "align.json")
-    y, sr = librosa.load(song(proj), sr=22050)
-    _, beats = librosa.beat.beat_track(y=y, sr=sr, units="time")
-    lines = a["lines"]
-    cuts = cut_points([line["start"] for line in lines], list(beats), a["duration"])
-    scenes = []
-    for i, (start, end) in enumerate(zip(cuts, cuts[1:])):
-        sung = [line["text"] for line in lines if line["start"] < end and line["end"] > start]
-        scenes.append({"id": i, "start": round(start, 3), "end": round(end, 3), "lyrics": " / ".join(sung)})
-    _save(proj / "manifest.json", {"scenes": scenes})
 
 
 # ── 동화 모드 (settings.json의 mode가 "tale") ────────────────────
@@ -853,8 +800,8 @@ BGM_DEFAULT = ("Gentle, warm children's picture-book background music. Soft pian
 
 
 def bgm_level(proj):
-    """배경음악 크기 (BGM_LEVELS의 키). 동화만, 기본 작게(-16 dB)."""
-    return settings(proj).get("bgm", "small") if tale(proj) else "off"
+    """배경음악 크기 (BGM_LEVELS의 키). 기본 작게(-16 dB)."""
+    return settings(proj).get("bgm", "small")
 
 
 def bgm_prompt(proj):
@@ -967,13 +914,6 @@ def retime_tale(proj):
     print(f"씬 시간을 새 내레이션에 맞췄습니다. 다시 만들 영상: {', '.join(map(str, redo)) or '없음'}", flush=True)
 
 
-# ── 3b. 노래 분석 (동작을 박자·분위기에 맞추려고) ────────────────
-# 기획 LLM은 가사 글자만으로는 노래가 빠른지·신나는지 몰라 '단순한 동작'을 썼고, 영상에서 캐릭터가 4초 내내 가만히 있는 씬이 생겼다.
-# 씬마다 빠르기·박자 수·신나는 정도·후렴(같은 가사 반복)을 붙여 기획에 넘긴다
-
-ENERGY = ("조용", "보통", "신남")
-
-
 def _norm_line(text):
     return re.sub(r"[\s\W_]+", "", text)
 
@@ -991,54 +931,12 @@ def refrains(lines):
     return out
 
 
-def music_info(scenes, beats, rms_times, rms, bpm, lines):
-    """씬마다 노래 정보 {"bpm", "beats", "energy", "refrain", "span"}. 신나는 정도는 씬 소리 크기(RMS 평균)의 곡 안 상대 위치:
-    하위 3분의 1 조용, 상위 3분의 1 신남. 후렴은 그 씬에서 부르는 가사 줄 중 곡에서 반복되는 줄 (같은 줄이면 같은 안무를 한다)."""
-    beats, rms_times, rms = np.asarray(beats), np.asarray(rms_times), np.asarray(rms)
-    level = []
-    for s in scenes:
-        sel = (rms_times >= s["start"]) & (rms_times < s["end"])
-        level.append(float(rms[sel].mean()) if sel.any() else 0.0)
-    lo, hi = (np.percentile(level, 33), np.percentile(level, 67)) if level else (0, 0)
-    rep = refrains(lines)
-    out = []
-    for s, lv in zip(scenes, level):
-        sung = [_norm_line(x) for x in (s.get("lyrics") or "").split(" / ")]
-        refrain = next((rep[k] for k in sung if k in rep), "")
-        out.append({"bpm": round(float(bpm)), "beats": int(((beats >= s["start"]) & (beats < s["end"])).sum()),
-                    "energy": ENERGY[0] if lv < lo else ENERGY[2] if lv > hi else ENERGY[1], "refrain": refrain,
-                    "span": [s["start"], s["end"]]})
-    return out
-
-
 def music_text(s):
     """기획 프롬프트에 넣는 씬 노래 정보 한 줄 (노래 분석 전 씬은 빈 문자열)."""
     mu = s.get("music")
     if not mu:
         return ""
     return (f"빠르기 {mu['bpm']} BPM · 박자 {mu['beats']}번 · {mu['energy']}" + (f" · 후렴(\"{mu['refrain']}\")" if mu["refrain"] else ""))
-
-
-def needs_music(m):
-    return "beats" not in m or any((s.get("music") or {}).get("span") != [s["start"], s["end"]] for s in m["scenes"])
-
-
-def analyze_music(proj):
-    """씬마다 노래 정보를 manifest에 넣는다 (씬 시간이 바뀐 씬도 다시). 박자는 씬을 나눌 때와 같은 librosa 비트."""
-    import librosa
-
-    m = _load(proj / "manifest.json")
-    y, sr = librosa.load(song(proj), sr=22050)
-    tempo, beats = librosa.beat.beat_track(y=y, sr=sr, units="time")
-    rms = librosa.feature.rms(y=y)[0]
-    lines = [x["text"] for x in (_load(proj / "align.json") or {}).get("lines", [])]
-    info = music_info(m["scenes"], beats, librosa.times_like(rms, sr=sr), rms, np.atleast_1d(tempo)[0], lines)
-    for s, mu in zip(m["scenes"], info):
-        s["music"] = mu
-    m["beats"] = [round(float(b), 3) for b in beats]  # 편집 화면 타임라인의 박자 눈금·박자에 붙이기
-    _save(proj / "manifest.json", m)
-    print(f"노래: {info[0]['bpm'] if info else '-'} BPM, 신남 {sum(x['energy'] == '신남' for x in info)}씬, "
-          f"후렴 {sum(bool(x['refrain']) for x in info)}씬", flush=True)
 
 
 # ── 4. 기획 (LLM) ────────────────────────────────────────────────
@@ -1185,130 +1083,13 @@ STORY_SCHEMA = {
     "required": ["characters", "locations", "scenes", "moves", "chorus_dance"],
 }
 
-STORY_PROMPT = """너는 유아(만 1~5세)용 동요 2D 애니메이션 연출가다. 노래 한 곡을 {total}개의 짧은 씬(3~5초)으로 나눴다. 곡 전체의 콘티를 짠다.
-유아는 화면 속 행동이 노랫말과 같을 때 가장 잘 알아듣고 따라 한다. 그래서 씬마다 '그 가사가 말하는 행동 하나'와
-'그때의 마음(표정)'을 정하는 것이 가장 중요하다.
-
-시나리오 (어떤 내용의 영상인지)
-{scenario}
-
-캐릭터 (번호. 설명)
-{characters}
-
-씬 (번호. 길이 · 노래 분위기: 가사. 가사 뒤 괄호는 그 줄이 이 씬에서 불리는 시간, ★는 이 씬의 주 가사,
-→ 힌트는 주 가사의 낱말에 흔히 맞는 몸동작·표정이다. 힌트가 있으면 따르고, 이야기에 더 맞는 것이 있을 때만 바꾼다)
-{scene_list}
-
-필드
-- characters: 캐릭터마다 짧은 영어 이름 (예: the chick, the rabbit). 위 번호 순서대로 {n_chars}개. 생김새·색은 넣지 않는다.
-- moves: 캐릭터마다(같은 순서로 {n_chars}개) 그 캐릭터가 할 수 있는 쉬운 몸동작 3~5개, 영어 짧은 구절. 캐릭터 설명에 있는 몸 부위마다
-  하나씩, 아이가 앉아서도 따라 할 수 있는 느리고 큰 동작으로 쓴다 (꼬리를 살랑살랑 흔들기, 귀를 까딱이기, 두 손을 번갈아 들기,
-  고개를 끄덕이기, 몸을 좌우로 흔들기 같은 것). 뛰기·빙글 돌기는 넣지 않는다.
-- chorus_dance: 후렴 안무, 영어 한 문장. 위 몸동작 한두 개를 제자리에서 얼굴이 화면을 향한 채 두 박자에 한 번씩 느긋하게 되풀이한다
-  (몸을 좌우로 흔들며 두 손을 번갈아 드는 식). 노래·춤을 말하는 후렴 가사마다 이 안무를 되풀이한다. 후렴이 없으면 빈 문자열.
-- locations: 영상에 나오는 장소마다 하나씩, 줄거리에 꼭 필요한 만큼만 (보통 1~4개). 같은 장소는 영상 내내 이 값을 그대로 쓴다.
-  - place: 장소의 배경 설명, 영어. 구체적인 장소·풍경 (예: a prehistoric valley with volcanoes, palm trees and a blue sky).
-    흰 배경, 단색 배경, 배경 없음은 안 된다.
-  - lighting: 시간대와 빛, 영어. 늘 은은하고 부드러운 빛으로 쓴다 (예: soft diffused morning light with very gentle shadows).
-    강한 햇빛·햇살 줄기·눈부신 창문 빛·반짝이는 하이라이트(bright sunlight, sunny, sun rays, glare)는 쓰지 않는다 (화면이 눈부시다).
-  - colors: 그 장소의 색감, 영어 (예: soft pastel greens, warm yellows and sky blue)
-  - props: 그 장소에 늘 있는 물건 2~5개, 영어 (예: a red barn, a wooden fence, sunflowers). 그 장소의 모든 컷에 같은 물건이 나온다.
-    캐릭터와 캐릭터가 손에 드는 물건은 넣지 않는다 (배경에도 그려져 둘이 된다).
-- scenes: 씬마다 하나씩, 1번부터 {total}번까지 빠짐없이.
-  - scene: 씬 번호
-  - location: 장소 번호 (locations의 몇 번째인지, 1부터)
-  - characters: 이 씬에 나오는 캐릭터 번호 목록 (1명 이상). 이야기가 이어지는 동안에는 바꾸지 않는다.
-  - description: 한국어 한 줄. 이 씬의 주 동작 하나: 주 가사(★)가 말하는 행동을 캐릭터가 몸으로 보여 준다
-    (배가 아파요 → 두 손으로 배를 감싸 쥐고 몸을 웅크린다 / 쿨쿨 자요 → 두 손을 베고 옆으로 눕는다 / 안녕 → 한 손을 들어
-    천천히 흔든다 / 똑똑 → 손등으로 문을 두드린다). 한 씬에 동작 하나만, 누가 무엇을 어떻게 하는지 눈에 보이게 쓴다.
-    같은 가사가 다시 나오면 앞에서와 같은 동작으로 쓴다 (아이는 되풀이를 알아보고 따라 한다).
-    노래·춤을 말하는 가사(부르자, 랄랄라)는 후렴 안무를 한다고 쓴다. 가사가 없는 씬(간주)은 앞뒤 이야기를 잇는 동작 하나.
-    폴짝 뛰기는 가사가 뛰는 것을 말할 때만 쓰고, 빙글 돌기·뒤돌기는 쓰지 않는다 (아이가 캐릭터 얼굴을 계속 볼 수 있어야 한다).
-  - emotions: characters의 캐릭터마다(같은 순서로) 이 씬의 표정 하나. 고를 수 있는 값:
-{emotions}
-    가사가 말하는 마음·상황에 맞는 표정을 고른다. 곡 전체가 한 가지 표정이 되지 않게, 이야기 흐름(무슨 일이 생김 → 애씀 →
-    해냄 → 기쁨)이 표정으로 보이게 한다. 같은 씬에서도 캐릭터마다 다를 수 있다 (한 명은 힘주기, 응원하는 친구는 신남).
-    시나리오가 하지 말라고 한 표정은 고르지 않는다.
-  - camera_shot: 샷 크기 (wide shot: 장소가 넓게, full shot: 캐릭터 전신, medium shot: 허리 위, close-up: 얼굴,
-    extreme close-up: 캐릭터 몸 한 부분(이빨, 발톱, 등판, 긴 목, 꼬리, 눈)만 화면 가득).
-    아이가 캐릭터를 잘 알아보게 대부분 full shot이나 medium shot. 표정으로 말하는 씬(놀람·힘주기·시원함 등)은 medium shot이나
-    close-up으로 얼굴이 크게 보이게, 온몸으로 하는 동작(걷기·춤)은 full shot. 같은 장소가 이어지면 가끔 바꿔 단조롭지 않게.
-    extreme close-up은 가사가 그 부위를 노래할 때만 쓰고, 그 씬 characters는 그 캐릭터 1명이다.
-  - camera_angle: eye level, low angle(아래에서 올려다봄), high angle(위에서 내려다봄). 대부분 eye level.
-  - positions: characters의 캐릭터마다 화면 가로 위치 left, center, right 중 하나 (같은 순서로). 번호가 작은 캐릭터가 늘 더
-    왼쪽이다 (컷이 바뀌어도 자리가 같아야 아이가 헷갈리지 않는다). 혼자면 보통 center.
-
-조건
-- 시나리오의 줄거리와 분위기를 따르고, 장면이 그 씬의 가사 내용과 맞게 한다.
-- 신나는 노래라도 동작은 느리고 또렷하게 짠다. 빠르게 뛰어다니거나 쉴 새 없이 바뀌는 장면은 유아가 따라가지 못한다.
-- description에 노래하기·말하기·웃음소리·하품 같은 입 동작과 따옴표 대사·소리를 쓰지 않는다 (하품 → 두 팔을 위로 뻗으며 눈을 감는다,
-  웃음 → 어깨를 들썩이며 눈웃음 짓는다). 노래·인사·소리를 말하는 가사는
-  춤·손 흔들기·몸 흔들기 같은 몸동작으로 쓴다 (다음 단계가 이 설명을 보고 영상 프롬프트를 쓴다).
-- 아이에게 무섭거나 위험한 장면은 넣지 않는다.
-- 캐릭터 설명에 있는 배경 표현(흰 배경, 배경 없음 등)은 원본 사진에 대한 설명일 뿐이니 무시한다."""
-
-SCENE_PROMPT = """너는 유아(만 1~5세)용 동요 2D 애니메이션 연출가다. 곡 전체 콘티는 정해졌고, 지금은 그중 한 씬의 영상 프롬프트를 쓴다.
-유아는 화면이 노랫말과 같은 행동 하나를 천천히 또렷하게 보여 줄 때 가장 잘 알아듣고 따라 한다.
-
-시나리오
-{scenario}
-
-전체 콘티 (번호. [새 컷] 장소 · 등장 캐릭터 · 장면)
-{outline}
-
-이번 씬: {n}/{total}번째, {dur:.1f}초, {link}
-이번 씬 가사: {scene_lyrics}
-장면 (이 씬의 주 동작): {description}
-표정: {emotions}
-배경: {background}
-등장 캐릭터 (화면 왼쪽부터): {cast}
-카메라: {camera}
-빠르기: {pace}
-캐릭터가 할 수 있는 몸동작 (참고): {moves}
-후렴 안무: {chorus}
-같은 가사를 부른 앞 씬의 움직임: {same}
-앞 씬 움직임: {prev}
-
-필드
-{fields}
-
-조건
-- 캐릭터는 위 영어 이름으로만 부르고 색·옷 같은 생김새는 쓰지 않는다. 생김새는 참조 이미지가 정한다.
-- 등장 캐릭터 말고 다른 인물·동물은 넣지 않는다.
-- 대사·가사·글자를 따옴표로 넣지 않는다 (이미지·영상 모델이 그 글자를 화면에 그린다).
-- 노래하기·말하기·소리 내어 웃기처럼 입을 움직이는 동작과 입·입술은 쓰지 않는다 (영상 모델이 입을 움직이면 이빨·혀를 지어 그려
-  얼굴이 무섭게 바뀐다). 마음은 몸짓으로 쓴다 (놀람: 몸을 살짝 뒤로 젖힌다, 뿌듯함: 가슴을 편다, 힘주기: 몸을 웅크린다).
-- 아이에게 무섭거나 위험한 장면은 넣지 않는다.
-- 동작은 캐릭터 몸에 있는 부위로만 한다. 병아리처럼 팔·손이 없는 캐릭터에게 "arms", "hands"를 쓰면
-  영상 모델이 사람 팔을 새로 그려 캐릭터가 바뀐다. 날개를 펴기, 고개 끄덕이기, 몸을 좌우로 흔들기처럼 쓴다.
-- 이번 씬 가사(주 가사 ★)가 말하는 행동이 장면과 움직임의 중심이다 (배가 살살 → 배를 문지른다, 똑똑 → 앞발로 두드린다,
-  안녕 → 손을 흔들어 인사한다). 가사와 상관없는 동작을 덧붙이지 않는다. 몸동작 목록은 가사가 행동을 말하지 않을 때만 참고한다.
-  노래하기·말하기·소리 내기를 말하는 가사(부르자, 랄랄라, 뿡뿡 소리)는 입이 아니라 춤·몸 흔들기 같은 몸동작으로 쓴다."""
-
 # 표정을 콘티에서 정한 씬은 얼굴 묘사를 코드가 붙인다 (expression_text). LLM이 또 쓰면 big happy smile과 부딪힌다
-KEYFRAME_FIELD = f"""- keyframe_prompt: 이 컷 첫 장면 이미지 프롬프트, 영어 2~3문장. 등장 캐릭터가 배경 속에서 이 씬의 주 동작을 막 시작한
-  자세: 가사가 말하는 행동이 그림 한 장으로도 보이게 몸 방향, 팔다리·머리 위치, 닿아 있는 물건을 쓴다.
-  캐릭터 얼굴이 화면 쪽으로 보이게 한다. {{face}} {{style}}"""
 FACE_FIELD = {True: "얼굴 표정은 쓰지 않는다 (위 '표정'의 얼굴 묘사가 따로 붙는다).", False: "표정도 쓴다."}
 DETAIL_FIELD = """  카메라가 extreme close-up이다: {name}의 어느 부위(예: 이빨, 발톱, 등판, 꼬리)를 화면 가득 크게 보여 주는지
   첫 문장에 쓴다 (예: An extreme close-up of {name}'s big round teeth). 몸 전체나 다른 캐릭터는 그리지 않는다."""
-ANCHOR_FIELD = """- keyframe_prompt: 이 씬이 시작할 때의 장면 이미지 프롬프트, 영어 1~2문장. 앞 씬 움직임이 끝난 모습이자 이 씬 주 동작을
-  막 시작한 자세다 (같은 장소·같은 캐릭터·같은 구도에서 자세만 달라진다). 앞 씬 시작 모습과 자세가 한눈에 다르되, 천천히 한 동작으로
-  닿을 만큼만 달라지게 쓴다 (서 있었다면 이제 앉은 모습, 두 손이 배에 있었다면 이제 머리 위로 든 모습). 화면 반대쪽으로 옮겨 가거나
-  공중에 뜬 자세는 안 된다 (영상이 그 사이를 급하게 잇는다). 자세가 같으면 영상이 거의 움직이지 않는다. {face}"""
 TALE_ANCHOR_FIELD = """- keyframe_prompt: 이 씬이 시작할 때의 장면 이미지 프롬프트, 영어 1~2문장. 그림책 한 페이지 안이라 컷 첫 장면과
   같은 장소·같은 캐릭터·같은 구도·같은 자리에서 표정과 작은 몸짓만 달라진 모습이다 (두 앞발로 볼을 감싼 모습, 고개를 살짝 숙인 모습,
   앞발 하나를 든 모습). 자리를 옮기거나 몸 전체 자세를 크게 바꾸지 않는다. {face}"""
-MOTION_FIELD = """- motion_prompt: 이 씬 {dur:.0f}초 동안의 움직임 프롬프트, 영어 1~2문장. {start}
-  위 '장면'의 주 동작 하나를 씬 처음부터 끝까지 한다: 천천히, 크게, 또렷하게 (아이가 보고 따라 할 수 있게).
-  동작을 여러 개 늘어놓지 않는다. 주 동작 하나에, 꼭 필요하면 작은 곁동작 하나만 덧붙인다 (꼬리를 살랑, 귀를 까딱 같은 것).
-  같은 동작을 느긋하게 되풀이해도 좋다. 캐릭터는 씬이 끝날 때까지 그 동작을 이어 간다 (가만히 서 있기·바라보기·기다리기만으로
-  끝내지 않는다. 아이는 캐릭터가 멈추면 집중하지 못한다).
-  빠르기는 위 '빠르기'대로 쓴다 (slowly, gently). quickly, rapidly, fast, energetic 같은 빠른 말은 쓰지 않는다.
-  폴짝 뛰기는 가사가 뛰는 것을 말할 때만 쓰고, 빙글 돌기·뒤돌기는 쓰지 않는다 (캐릭터 얼굴이 늘 화면 쪽으로 보여야 한다).
-  이 씬 가사가 노래·춤을 말하고 후렴 안무가 있으면 후렴 안무를 한다. '같은 가사를 부른 앞 씬의 움직임'이 있으면 그 동작을 그대로
-  되풀이한다 (등장 캐릭터가 늘었으면 모두 같은 동작을 함께 한다).
-  표정·기분을 나타내는 말(smile, happy, joyful 등)과 카메라 움직임, 컷·장면 전환·새 인물 등장은 쓰지 않는다 (카메라는 고정이다)."""
 
 # 동화 모드 기획 프롬프트. 노래와 달리 박자·후렴이 없고, 내레이션 문장이 말하는 장면을 그대로 보여 준다. 화면 밖 내레이터가 읽으므로
 # 캐릭터는 말하지 않는다 (입 동작 금지는 노래와 같다). 컷 나누기·장소·표정·카메라 값·검수는 노래와 같은 코드를 쓴다
@@ -1505,14 +1286,6 @@ def emotion_hint(text):
     return f"{emo}({EMOTIONS[emo]['ko']})" if emo else ""
 
 
-def lyric_hint(text):
-    """가사 한 줄의 낱말 힌트 (LYRIC_HINTS에서 처음 맞는 것): '두 손으로 배를 감싸 쥔다 · 표정 worried(조마조마)'. 없으면 ""."""
-    for pattern, action, emotion in LYRIC_HINTS:
-        if re.search(pattern, text or ""):
-            return action + (f" · 표정 {emotion}({EMOTIONS[emotion]['ko']})" if emotion else "")
-    return ""
-
-
 def lyric_views(scenes, lines):
     """기획에 보여 줄 씬별 가사 {씬 id: {"text", "main", "refrain"}}. 씬의 lyrics는 조금이라도 걸친 줄을 모두 이어 붙인 것이라
     (응가송 7번 씬: 0.04초 걸친 '달려가자'와 '앉아볼까') 어느 가사에 맞춰 움직일지 LLM이 헷갈렸다. 줄마다 그 씬에서 불리는 시간을
@@ -1530,12 +1303,6 @@ def lyric_views(scenes, lines):
         text = " / ".join(("★" if t == main and len(sung) > 1 else "") + f"{t} ({sec:.1f}초)" for t, sec, _ in sung)
         out[s["id"]] = {"text": text, "main": main, "refrain": _norm_line(main) in rep}
     return out
-
-
-def pace(s):
-    """씬의 빠르기 (PACE의 키): 노래의 신나는 정도. 노래 분석 전 씬은 보통."""
-    energy = (s.get("music") or {}).get("energy")
-    return energy if energy in PACE else "보통"
 
 
 # 콘티 장면 설명(한국어로 쓰라고 해도 영어로 올 때가 많다)의 입 동작·정지·돌기 낱말. 다음 단계가 설명을 보고 움직임을 써서
@@ -1811,12 +1578,12 @@ def location_text(loc):
     return soft_light(", ".join(x for x in parts if x))
 
 
-def fix_story(raw, n_scenes, n_chars, shot_max=SHOT_MAX, lines=None, inserts=False, speakers=None):
+def fix_story(raw, n_scenes, n_chars, shot_max, lines, inserts=False, speakers=None):
     """LLM 콘티를 규칙에 맞게 고쳐 (story, 씬별 값 목록)을 돌려준다. 빠진 씬이 있으면 None (다시 요청한다).
-    새 컷: 첫 씬, 장소나 등장 캐릭터가 바뀌는 씬, 이어진 씬이 shot_max개가 된 다음 씬 (동화는 TALE_SHOT_MAX). 키프레임이 많을수록 컷마다 그림이 튀므로
+    새 컷: 첫 씬, 장소나 등장 캐릭터가 바뀌는 씬, 이어진 씬이 shot_max개가 된 다음 씬 (TALE_SHOT_MAX). 키프레임이 많을수록 컷마다 그림이 튀므로
     LLM에 컷을 맡기지 않는다 (씬이 가사 줄마다 나뉘어 거의 모든 씬을 새 컷으로 불렀다: 응가송 11씬 10컷 → 6컷).
     컷 중간에 캐릭터가 새로 들어오면 영상 모델이 참조 없이 지어내 그리므로 등장 캐릭터가 바뀌면 컷을 나눈다.
-    lines: 동화의 씬별 내레이션 문장. 주면 동화 1인 컷: 씬마다 한 명(장면 설명에 먼저 나온 캐릭터)만 나와 자기 LoRA만 걸린다 (둘을 함께 그리면
+    lines: 씬별 내레이션 문장. 1인 컷: 씬마다 한 명(장면 설명에 먼저 나온 캐릭터)만 나와 자기 LoRA만 걸린다 (둘을 함께 그리면
     생김새가 섞였다: 0069044 S07 머리핀·귀 색). inserts면 빈 목록(캐릭터 없는 인서트 컷)도 받는다. 이동·사건 문장(MOVE_KO)이
     시작되는 씬은 새 컷, 자리·시선은 face_off가 정한다. speakers: 씬별 대사 주인(캐릭터 번호 또는 None). 대사 씬은 그 캐릭터로
     정한다 (목소리 주인 = 화면 속 캐릭터. LLM은 주인공 위주로 골라 엄마 대사에도 퐁퐁이를 넣었다)."""
@@ -1831,9 +1598,7 @@ def fix_story(raw, n_scenes, n_chars, shot_max=SHOT_MAX, lines=None, inserts=Fal
         s, prev = by_id[i], out[-1] if out else None
         loc = s.get("location") if 1 <= s.get("location", 0) <= len(locs) else prev["location"] if prev else 1
         ks = [k for k in s.get("characters") or [] if 1 <= k <= n_chars]
-        if lines is None:
-            who = sorted(set(ks)) or (prev["cast"] if prev else list(range(1, n_chars + 1)))
-        elif speakers and 1 <= (speakers[i - 1] or 0) <= n_chars:  # 동화 대사 씬: 목소리 주인 한 명
+        if speakers and 1 <= (speakers[i - 1] or 0) <= n_chars:  # 동화 대사 씬: 목소리 주인 한 명
             who = [speakers[i - 1]]
         elif inserts and s.get("characters") == []:  # 동화 인서트 컷 (캐릭터 없음)
             who = []
@@ -1844,7 +1609,7 @@ def fix_story(raw, n_scenes, n_chars, shot_max=SHOT_MAX, lines=None, inserts=Fal
         if cam_shot == DETAIL_SHOT and len(who) != 1:  # 부분 클로즈업은 한 캐릭터만 (누구의 어느 부위인지 분명하게)
             cam_shot = "close-up"
         # 이동·사건 문장의 첫 씬 (한 문장이 여러 씬으로 나뉘면 첫 씬만): 앞 컷에 묶였다 (0069044 S28 화장실로 달려갔어요)
-        moved = lines is not None and bool(MOVE_KO.search(lines[i - 1])) and (i == 1 or lines[i - 1] != lines[i - 2])
+        moved = bool(MOVE_KO.search(lines[i - 1])) and (i == 1 or lines[i - 1] != lines[i - 2])
         # 부분 클로즈업으로 들어가거나 나올 때도 새 컷: 이어지는 씬은 앞 씬 키프레임의 구도를 그대로 지킨다 (anchor_text)
         shot = (not prev or loc != prev["location"] or who != prev["cast"] or run >= shot_max
                 or (cam_shot == DETAIL_SHOT) != detail(prev) or moved)
@@ -1854,8 +1619,7 @@ def fix_story(raw, n_scenes, n_chars, shot_max=SHOT_MAX, lines=None, inserts=Fal
                     "emotions": fix_emotions(s.get("characters"), s.get("emotions"), who),
                     "camera": f"{cam_shot}, {cam_angle}",
                     "positions": fix_positions(s.get("characters"), s.get("positions"), who)})
-    if lines is not None:
-        face_off(out)
+    face_off(out)
     return {"characters": names, "locations": locs, **fix_moves(raw, names)}, out
 
 
@@ -2023,16 +1787,10 @@ def replan_motion(proj):
 
 
 def _plan_story(m, chars, scenario, views=None, inserts=False):
-    """곡 전체 콘티를 받아 m["story"]와 씬마다 새 컷 여부·장소·등장 캐릭터·장면 설명(주 동작)·표정·배경·배치를 넣는다.
-    views: 씬별 가사 (lyric_views). 없으면 씬에 적힌 가사 그대로. inserts: 동화의 인서트 컷 허용 (settings.json "insert_cuts")."""
+    """동화 전체 콘티를 받아 m["story"]와 씬마다 새 컷 여부·장소·등장 캐릭터·장면 설명(주 동작)·표정·배경·배치를 넣는다.
+    views: 씬별 내레이션 (lyric_views). 없으면 씬에 적힌 문장 그대로. inserts: 인서트 컷 허용 (settings.json "insert_cuts")."""
     scenes = m["scenes"]
     views = views or lyric_views(scenes, [])
-
-    def line(s):  # 4. 4.5초 · 보통: 배가 살살 어라 어라 (3.3초) → 힌트: 두 손으로 배를 감싸 쥔다 · 표정 worried(조마조마)
-        v, mu = views[s["id"]], s.get("music") or {}
-        tags = [f"{s['end'] - s['start']:.1f}초"] + ([mu["energy"]] if mu.get("energy") else []) + (["후렴"] if v["refrain"] else [])
-        hint = lyric_hint(v["main"])
-        return f"{s['id'] + 1}. {' · '.join(tags)}: {v['text'] or '(간주)'}" + (f" → 힌트: {hint}" if hint else "")
 
     def tale_line(s):  # 5. 2.6초: 트리케라톱스는 뿔로 커다란 공을 굴려 주었어요. [1/2]
         part = s.get("part") or [1, 1]
@@ -2041,24 +1799,22 @@ def _plan_story(m, chars, scenario, views=None, inserts=False):
                 + (f" [{part[0]}/{part[1]}]" if part[1] > 1 else "") + (f" (대사: {s['speaker']}번 캐릭터)" if s.get("speaker") else "")
                 + (f" → 표정 힌트: {hint}" if hint else ""))
 
-    tale_mode = m.get("mode") == "tale"
-    prompt = (TALE_STORY_PROMPT if tale_mode else STORY_PROMPT).format(
+    prompt = TALE_STORY_PROMPT.format(
         scenario=scenario,
         total=len(scenes),
         n_chars=len(chars),
         characters="\n".join(f"{k}. {desc}" for k, (_, desc) in enumerate(chars, 1)),
-        scene_list="\n".join(map(tale_line if tale_mode else line, scenes)),
+        scene_list="\n".join(map(tale_line, scenes)),
         emotions="\n".join(f"    {e}({v['ko']}): {v['when']}" for e, v in EMOTIONS.items()),
         inserts=TALE_INSERT if inserts else "",
     )
-    lines = [s.get("lyrics") or "" for s in scenes] if tale_mode else None  # 동화 1인 컷 (fix_story)
-    speakers = [s.get("speaker") for s in scenes] if tale_mode else None
+    lines = [s.get("lyrics") or "" for s in scenes]  # 1인 컷 (fix_story)
+    speakers = [s.get("speaker") for s in scenes]
     # 빠진 씬·깨진 JSON이면 다시, 장면 설명에 입 동작·정지·돌기가 있으면 어느 씬인지 알려 주며 다시 (3번까지). 끝내 남으면 가장 적은 답
     best, ask = None, prompt
     for t in range(3):
         try:
-            fixed = fix_story(_ask(ask, STORY_SCHEMA, 16384), len(scenes), len(chars), TALE_SHOT_MAX if tale_mode else SHOT_MAX,
-                              lines, inserts, speakers)
+            fixed = fix_story(_ask(ask, STORY_SCHEMA, 16384), len(scenes), len(chars), TALE_SHOT_MAX, lines, inserts, speakers)
         except ValueError:  # 출력이 잘려 JSON이 깨진 경우
             fixed = None
         if not fixed:
@@ -2082,7 +1838,7 @@ def _plan_story(m, chars, scenario, views=None, inserts=False):
             s.pop(k, None)
         s.update(f, background=story["locations"][f["location"] - 1],
                  layout=layout(story["characters"], f["cast"], f["positions"]))
-        if tale_mode and s.get("static") is not True:  # 사람이 편집기에서 고른 정지 컷(True)은 그대로 둔다
+        if s.get("static") is not True:  # 사람이 편집기에서 고른 정지 컷(True)은 그대로 둔다
             if auto_still(f, per_scene[s["id"] - 1] if s["id"] else None):
                 s["static"] = "auto"
             else:
@@ -2090,7 +1846,7 @@ def _plan_story(m, chars, scenario, views=None, inserts=False):
 
 
 def _plan_scene(s, m, scenario, views=None, style=STYLE, descs=None):
-    """한 씬의 키프레임 프롬프트(새 컷만)·움직임 프롬프트를 받아 s에 넣는다. views: 씬별 가사 (lyric_views).
+    """한 씬의 키프레임 프롬프트(새 컷만)·움직임 프롬프트를 받아 s에 넣는다. views: 씬별 내레이션 (lyric_views).
     descs: 캐릭터 설명 (번호순). 주면 설명에 없는 몸 부위(missing_parts)를 다시 묻고, 그래도 남으면 그 구절을 지운다."""
     scenes, names = m["scenes"], m["story"]["characters"]
     views = views or lyric_views(scenes, [])
@@ -2107,17 +1863,11 @@ def _plan_scene(s, m, scenario, views=None, style=STYLE, descs=None):
     # 이미 있는 값은 다시 받지 않는다 (예전 기획에 이어지는 씬의 시작 장면만 채울 때 움직임은 그대로 둔다)
     keys = [k for k in (["keyframe_prompt"] if shot or anchor else []) + ["motion_prompt"] if not s.get(k)]
     face = FACE_FIELD[bool(expression_text(s, names))]
-    tale_mode = m.get("mode") == "tale"  # 동화: 가사·후렴·박자 대신 내레이션 문장 (TALE_* 프롬프트)
-    kf_field, an_field, mo_field = ((TALE_KEYFRAME_FIELD, TALE_ANCHOR_FIELD, TALE_MOTION_FIELD) if tale_mode
-                                   else (KEYFRAME_FIELD, ANCHOR_FIELD, MOTION_FIELD))
+    kf_field, an_field, mo_field = TALE_KEYFRAME_FIELD, TALE_ANCHOR_FIELD, TALE_MOTION_FIELD
     fields = ([(kf_field if shot else an_field).format(face=face, style=style)] if "keyframe_prompt" in keys else []) + (
         [DETAIL_FIELD.format(name=names[s["cast"][0] - 1])] if "keyframe_prompt" in keys and detail(s) else []) + (
         [mo_field.format(dur=dur, start=start)] if "motion_prompt" in keys else [])
-    # 같은 가사를 부른 가장 앞 씬의 움직임: 같은 가사는 같은 동작으로 (아이는 되풀이를 알아보고 따라 한다)
-    key = _norm_line(view["main"])
-    same = next((t["motion_prompt"] for t in scenes[:s["id"]] if key and t.get("motion_prompt") and not t.get("memo_id")
-                 and _norm_line(views[t["id"]]["main"]) == key), None)
-    prompt = (TALE_SCENE_PROMPT if tale_mode else SCENE_PROMPT).format(  # 동화 프롬프트는 쓰는 값만 쓴다 (나머지는 무시된다)
+    prompt = TALE_SCENE_PROMPT.format(
         scenario=scenario,
         outline=outline,
         n=s["id"] + 1,
@@ -2132,10 +1882,7 @@ def _plan_scene(s, m, scenario, views=None, style=STYLE, descs=None):
         cast=", ".join(names[k - 1] + (f" ({pos})" if pos else "") for k, pos in
                        zip(s["cast"], s.get("positions") or [None] * len(s["cast"]))),
         camera=s.get("camera") or "-",
-        pace=PACE[pace(s)][0],
         moves=moves_text(m, s["cast"]) or "-",
-        chorus=(m["story"].get("chorus_dance") or "-") if view["refrain"] else "- (후렴 아님)",
-        same=same or "없음",
         prev="없음 (새 컷)" if shot else scenes[s["id"] - 1].get("motion_prompt", "-"),
         fields="\n".join(fields),
     )
@@ -2145,10 +1892,10 @@ def _plan_scene(s, m, scenario, views=None, style=STYLE, descs=None):
         out = _ask(ask, schema, 8192)
         if "motion_prompt" in out:  # 카메라는 고정이라 LLM이 쓴 카메라 문장은 지운다 (지우고 남는 게 없으면 그대로 둔다)
             out["motion_prompt"] = CAMERA_SENT.sub("", out["motion_prompt"]).strip() or out["motion_prompt"]
-        if tale_mode and "keyframe_prompt" in out:
+        if "keyframe_prompt" in out:
             out["keyframe_prompt"] = strip_sides(out["keyframe_prompt"])
         parts = missing_parts(" ".join(out.get(k, "") for k in keys), [descs[k - 1] for k in s["cast"]]) if descs and s.get("cast") else []
-        why = ", ".join(x for x in (prompt_problems([out.get(k, "") for k in keys], out.get("motion_prompt", ""), lyric, tale_mode),
+        why = ", ".join(x for x in (prompt_problems([out.get(k, "") for k in keys], out.get("motion_prompt", ""), lyric, True),
                                     f"캐릭터 설명에 없는 몸 부위({', '.join(parts)})" if parts else "") if x)
         if not why:
             break
@@ -2163,7 +1910,7 @@ def _plan_scene(s, m, scenario, views=None, style=STYLE, descs=None):
     s.update({k: unquote(v) for k, v in out.items()})
     if "motion_prompt" in out:
         # 이 규칙으로 쓴 움직임이라는 표시: 영상 프롬프트에 표정·빠르기·고정 카메라 문장을 붙인다 (motion_text)
-        s["pace"] = "동화" if tale_mode else pace(s)
+        s["pace"] = "동화"
 
 
 # 정지 동작: 움직임 프롬프트에 이것만 쓰면 영상에서 캐릭터가 4초 내내 가만히 있다. 나오면 다시 요청한다 (_plan_scene, _plan_memo)
@@ -2991,7 +2738,7 @@ def keyframes(proj):
                 if memo.get("mode") == "edit" and memo.get("base") and (proj / memo["base"]).exists():
                     prev = proj / memo["base"]  # 지금 장면 고치기: 원래 시작 그림을 고쳐 그린다
                 bg = bg_image(proj, s["bg"]) if uses_plate(s) and s.get("bg") and bg_image(proj, s["bg"]).exists() else None
-                if bg and m.get("mode") == "tale" and "cast" in s and len(s["cast"]) <= 1:  # 동화 1인 컷: 구도에 맞게 자른 배경 판
+                if bg and "cast" in s and len(s["cast"]) <= 1:  # 1인 컷: 구도에 맞게 자른 배경 판
                     bg = crop_plate(bg, scene_dir(proj, s["id"]) / "plate.png", s.get("camera", ""),
                                     (s.get("positions") or ["center"])[0], insert=not s["cast"])
                 job = _keyframe(proj, s, chars, names, bg, kf_lock(proj, scenes), prev=prev, close=not shot and closer(s, scenes))
@@ -3425,7 +3172,7 @@ def score(proj):
     # 그 씬에 나오는 캐릭터 원본과 비교한다. 클립을 이어 붙이며 캐릭터가 조금씩 변해 가는 것도 잡으려면
     # 시작 프레임이 아니라 원본이 기준이어야 한다
     n_chars, refs, m = len(characters(proj)), {}, _load(proj / "manifest.json")
-    mo_min = TALE_MOTION_MIN if m.get("mode") == "tale" else MOTION_MIN
+    mo_min = TALE_MOTION_MIN
     for s in m["scenes"]:
         d = scene_dir(proj, s["id"])
         if not d.exists():
@@ -4228,7 +3975,7 @@ BG_MASK = "bgmask.npz"
 
 def bg_blur(proj, s):
     """씬 s 영상의 배경 흐림 세기 (동화 1인 미디엄·클로즈업만) 또는 None."""
-    if not tale(proj) or len(s.get("cast") or []) != 1 or detail(s):
+    if len(s.get("cast") or []) != 1 or detail(s):
         return None
     return BG_BLUR.get(str(s.get("camera", "")).split(",")[0].strip())
 
@@ -4604,17 +4351,11 @@ def run(proj, until=None):
         print("== 최종 영상 완료. 화면에서 내려받으세요.", flush=True)
         return
 
-    if tale(proj):  # 동화: 내레이션(TTS나 녹음 정렬) → 문장별 씬. 보컬 분리·노래 분석 없음
-        step("내레이션", (proj / "align.json").exists(), lambda: narration(proj))
-        step("자막", (proj / "lyrics.ass").exists(), lambda: write_ass(proj))
-        m = _load(proj / "manifest.json")
-        step("씬 분할", bool(m) and not m.get("retime"), lambda: retime_tale(proj) if m else split_tale(proj))
-    else:
-        step("보컬 분리", (proj / "vocals.wav").exists(), lambda: separate(proj))
-        step("가사 정렬", (proj / "align.json").exists(), lambda: _sub("align", proj))
-        step("자막", (proj / "lyrics.ass").exists(), lambda: write_ass(proj))
-        step("씬 분할", (proj / "manifest.json").exists(), lambda: split_scenes(proj))
-        step("노래 분석", not needs_music(_load(proj / "manifest.json")), lambda: analyze_music(proj))
+    # 내레이션(TTS나 녹음 정렬) → 문장별 씬
+    step("내레이션", (proj / "align.json").exists(), lambda: narration(proj))
+    step("자막", (proj / "lyrics.ass").exists(), lambda: write_ass(proj))
+    m = _load(proj / "manifest.json")
+    step("씬 분할", bool(m) and not m.get("retime"), lambda: retime_tale(proj) if m else split_tale(proj))
     try:
         step("캐릭터 2D 기준 그림", bases_ready(proj), lambda: char_bases(proj))
         if not bases_ready(proj):

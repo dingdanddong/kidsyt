@@ -1,4 +1,4 @@
-"""음원·가사·캐릭터 이미지로 어린이 노래·동화 2D 애니메이션을 만드는 화면.
+"""줄거리·내레이션 대본·캐릭터 이미지로 어린이 동화 2D 애니메이션을 만드는 화면.
 
 실행: streamlit run app.py
 작업은 pipeline.start()로 별도 프로세스에서 돌아서, 브라우저를 닫아도 계속된다.
@@ -61,7 +61,8 @@ if mode == "동작":
     st.stop()
 
 p.PROJECTS.mkdir(exist_ok=True)
-names = sorted((d.name for d in p.PROJECTS.iterdir() if d.is_dir()), key=lambda n: -(p.PROJECTS / n).stat().st_mtime)
+# 동화 프로젝트만 (동요 단계를 지워서 예전 동요 프로젝트는 폴더만 남겨 두고 목록에서 뺀다)
+names = sorted((d.name for d in p.PROJECTS.iterdir() if d.is_dir() and p.tale(d)), key=lambda n: -(p.PROJECTS / n).stat().st_mtime)
 
 NEW = "＋ 새 프로젝트"
 # 저장소와 연결되지 않은 이 프로젝트의 캐릭터 사진(사진으로 추가했거나 저장소 전에 만든 프로젝트)을 수정할 때 그대로 두는 선택지
@@ -248,22 +249,13 @@ with st.sidebar:
         # form은 안에서 칸을 늘릴 수 없어서 일반 입력칸으로 둔다. 만들고 나면 fv를 올려 입력칸을 비운다.
         fv = st.session_state.setdefault("form_v", 0)
         n_chars = st.session_state.setdefault("n_chars", 1)
-        kind = st.radio("종류", ["동요", "동화"], horizontal=True, key=f"kind_{fv}",
-                        help="동화: 줄거리와 내레이션 대본으로 만든다. 음원 없이 ElevenLabs 목소리가 대본을 읽는다")
-        tale = kind == "동화"
         name = st.text_input("이름", key=f"name_{fv}")
-        scenario = st.text_area("줄거리" if tale else "시나리오", placeholder="어떤 내용의 영상인지: 줄거리, 분위기, 배경 등",
-                                key=f"scenario_{fv}")
-        voice, inserts = None, False
-        if tale:
-            lyrics = st.text_area("내레이션 대본 (한 줄에 한 문장)", height=200, key=f"lyrics_{fv}", help=TONE_HELP)
-            voice = voice_picker(f"voice_{fv}", p.ELEVEN_VOICE)
-            inserts = st.checkbox(INSERT_LABEL, key=f"insert_{fv}", help=INSERT_HELP)
-            song = st.file_uploader("녹음한 내레이션 (선택: 넣으면 목소리 대신 이 녹음을 쓴다)", type=["mp3", "wav", "m4a", "flac"],
-                                    key=f"song_{fv}")
-        else:
-            song = st.file_uploader("음원", type=["mp3", "wav", "m4a", "flac"], key=f"song_{fv}")
-            lyrics = st.text_area("가사 (한 줄에 한 소절)", height=200, key=f"lyrics_{fv}")
+        scenario = st.text_area("줄거리", placeholder="어떤 내용의 영상인지: 줄거리, 분위기, 배경 등", key=f"scenario_{fv}")
+        lyrics = st.text_area("내레이션 대본 (한 줄에 한 문장)", height=200, key=f"lyrics_{fv}", help=TONE_HELP)
+        voice = voice_picker(f"voice_{fv}", p.ELEVEN_VOICE)
+        inserts = st.checkbox(INSERT_LABEL, key=f"insert_{fv}", help=INSERT_HELP)
+        song = st.file_uploader("녹음한 내레이션 (선택: 넣으면 목소리 대신 이 녹음을 쓴다)", type=["mp3", "wav", "m4a", "flac"],
+                                key=f"song_{fv}")
         chars = []
         st.caption("캐릭터 칸: 학습한 캐릭터를 고르거나, 이 영상에서만 쓸 캐릭터는 **사진으로 추가**를 고른다 (학습 없이 사진만으로 그림). "
                    "여러 영상에 쓸 캐릭터는 위 **캐릭터** 화면에서 만들고 학습하면 더 잘 지켜진다.")
@@ -277,9 +269,8 @@ with st.sidebar:
         if st.button("만들기", type="primary", width="stretch"):
             name = re.sub(r'[\\/:*?"<>|]', "", name).strip(". ")  # 폴더 이름으로 쓰므로 경로 문자 제거
             chars = [c for c in chars if filled(c)]  # 추가만 하고 고르지 않은 칸은 무시
-            if not (name and scenario.strip() and (song or (tale and voice)) and lyrics.strip() and chars):
-                st.error("이름·줄거리·내레이션 대본·목소리(또는 녹음)·캐릭터(1명 이상)를 모두 채우세요." if tale
-                         else "이름·시나리오·음원·가사·캐릭터(1명 이상)를 모두 채우세요.")
+            if not (name and scenario.strip() and (song or voice) and lyrics.strip() and chars):
+                st.error("이름·줄거리·내레이션 대본·목소리(또는 녹음)·캐릭터(1명 이상)를 모두 채우세요.")
             elif err := slots_error(chars):
                 st.error(err)
             elif name in names or name == NEW:
@@ -291,12 +282,11 @@ with st.sidebar:
                 if song:
                     (proj / f"song{Path(song.name).suffix.lower()}").write_bytes(song.getvalue())
                 (proj / "lyrics.txt").write_text(lyrics)
-                if tale:
-                    p.set_setting(proj, "mode", "tale")
-                    if voice:
-                        p.set_setting(proj, "voice", voice)
-                    if inserts:
-                        p.set_setting(proj, "insert_cuts", True)
+                p.set_setting(proj, "mode", "tale")
+                if voice:
+                    p.set_setting(proj, "voice", voice)
+                if inserts:
+                    p.set_setting(proj, "insert_cuts", True)
                 save_slots(proj, chars)
                 st.session_state.update(select_next=name, form_v=fv + 1, n_chars=1)
                 st.rerun()
@@ -309,16 +299,14 @@ with st.sidebar:
         if st.session_state.get("editing") != project:
             # 저장된 입력을 같은 칸에 채워 보기 전용으로 보여준다.
             # 파일 칸에는 저장된 파일을 다시 넣을 수 없어서 음원은 재생기, 사진은 그림으로 보여준다.
-            tale = p.tale(proj)
             st.text_input("이름", project, disabled=True, key=f"v_name_{project}_{ev}")
-            st.text_area("줄거리" if tale else "시나리오", (proj / "scenario.txt").read_text(), disabled=True,
-                         key=f"v_scenario_{project}_{ev}")
-            st.caption(narration_caption(proj) if tale else "음원")
+            st.text_area("줄거리", (proj / "scenario.txt").read_text(), disabled=True, key=f"v_scenario_{project}_{ev}")
+            st.caption(narration_caption(proj))
             if any(proj.glob("song.*")):
                 st.audio(str(p.song(proj)))
-            st.text_area("내레이션 대본 (한 줄에 한 문장)" if tale else "가사 (한 줄에 한 소절)", (proj / "lyrics.txt").read_text(),
+            st.text_area("내레이션 대본 (한 줄에 한 문장)", (proj / "lyrics.txt").read_text(),
                          height=200, disabled=True, key=f"v_lyrics_{project}_{ev}")
-            if tale and (tc := tone_caption(proj)):
+            if tc := tone_caption(proj):
                 st.caption(tc)
             for k, (img, desc) in enumerate(chars, 1):
                 with st.container(border=True):
@@ -385,31 +373,27 @@ with st.sidebar:
         else:
             old_desc = {str(p.char_main(proj, k)): desc for k, (_, desc) in enumerate(chars, 1)}
             st.text_input("이름", project, disabled=True, key=f"e_name_{project}_{ev}", help="이름은 바꿀 수 없습니다")
-            tale = p.tale(proj)
-            scenario = st.text_area("줄거리" if tale else "시나리오", (proj / "scenario.txt").read_text(),
-                                    key=f"e_scenario_{project}_{ev}")
-            cur_voice, voice = p.tale_voice(proj), None
-            cur_inserts = inserts = p.settings(proj).get("insert_cuts", False)
-            if tale:
-                voice = voice_picker(f"e_voice_{project}_{ev}", cur_voice)
-                inserts = st.checkbox(INSERT_LABEL, cur_inserts, key=f"e_insert_{project}_{ev}", help=INSERT_HELP)
-            st.caption(narration_caption(proj) if tale else "음원")
+            scenario = st.text_area("줄거리", (proj / "scenario.txt").read_text(), key=f"e_scenario_{project}_{ev}")
+            cur_voice = p.tale_voice(proj)
+            cur_inserts = p.settings(proj).get("insert_cuts", False)
+            voice = voice_picker(f"e_voice_{project}_{ev}", cur_voice)
+            inserts = st.checkbox(INSERT_LABEL, cur_inserts, key=f"e_insert_{project}_{ev}", help=INSERT_HELP)
+            st.caption(narration_caption(proj))
             if any(proj.glob("song.*")):
                 st.audio(str(p.song(proj)))
-            song = st.file_uploader("녹음한 내레이션으로 바꾸기 (선택)" if tale else "음원 교체", type=["mp3", "wav", "m4a", "flac"],
+            song = st.file_uploader("녹음한 내레이션으로 바꾸기 (선택)", type=["mp3", "wav", "m4a", "flac"],
                                     key=f"e_song_{project}_{ev}")
-            lyrics = st.text_area("내레이션 대본 (한 줄에 한 문장)" if tale else "가사 (한 줄에 한 소절)",
-                                  (proj / "lyrics.txt").read_text(), height=200, key=f"e_lyrics_{project}_{ev}",
-                                  help=TONE_HELP if tale else None)
+            lyrics = st.text_area("내레이션 대본 (한 줄에 한 문장)", (proj / "lyrics.txt").read_text(), height=200,
+                                  key=f"e_lyrics_{project}_{ev}", help=TONE_HELP)
             edited = []  # 칸마다 char_slot 결과 {"old", "lib", "img", "photo", "desc"}
             for k, slot in enumerate(st.session_state.slots, 1):
                 with st.container(border=True):
                     st.markdown(f"**캐릭터 {k}**")
                     c = char_slot(f"e_{project}_{ev}_{slot['id']}", slot, old_desc.get(slot["old"], ""))
-                    if tale:  # 대본에 [이 캐릭터 이름 | 말투]로 적은 대사를 읽는 목소리
-                        old_v = p._load(Path(slot["old"]).with_suffix(".voice")) if slot["old"] else None
-                        c.update(old_voice=old_v, voice=voice_picker(f"e_cvoice_{project}_{ev}_{slot['id']}", old_v,
-                                                                     "대사 목소리 (ElevenLabs)", narrator=True))
+                    # 대본에 [이 캐릭터 이름 | 말투]로 적은 대사를 읽는 목소리
+                    old_v = p._load(Path(slot["old"]).with_suffix(".voice")) if slot["old"] else None
+                    c.update(old_voice=old_v, voice=voice_picker(f"e_cvoice_{project}_{ev}_{slot['id']}", old_v,
+                                                                 "대사 목소리 (ElevenLabs)", narrator=True))
                     if st.button("캐릭터 삭제", key=f"e_del_{project}_{ev}_{slot['id']}"):
                         st.session_state.slots.remove(slot)
                         st.rerun()
@@ -426,9 +410,9 @@ with st.sidebar:
                 changed.add("song")
             if lyrics.strip() != (proj / "lyrics.txt").read_text().strip():
                 changed.add("lyrics")
-            if tale and voice and voice.get("id") != (cur_voice or {}).get("id"):
+            if voice and voice.get("id") != (cur_voice or {}).get("id"):
                 changed.add("voice")
-            if tale and any((c.get("voice") or {}).get("id") != (c.get("old_voice") or {}).get("id") for c in edited):
+            if any((c.get("voice") or {}).get("id") != (c.get("old_voice") or {}).get("id") for c in edited):
                 changed.add("voice")  # 캐릭터 대사 목소리: 그 캐릭터 대사만 다시 읽는다 (tts/에 저장한 문장은 그대로)
             if (scenario.strip() != (proj / "scenario.txt").read_text().strip() or inserts != cur_inserts
                     or [(c["old"], c["desc"], c["lib"]) for c in edited]
@@ -437,17 +421,15 @@ with st.sidebar:
             if changed:
                 m = p._load(proj / "manifest.json")
                 if "song" in changed:
-                    redo = ("녹음한 내레이션으로 바뀌어 **내레이션 정렬·씬 분할부터** 다시 합니다." if tale
-                            else "음원이 바뀌어 **보컬 분리부터 전부** 다시 합니다.")
+                    redo = "녹음한 내레이션으로 바뀌어 **내레이션 정렬·씬 분할부터** 다시 합니다."
                 elif "lyrics" in changed:
-                    redo = ("대본이 바뀌어 **내레이션·씬 분할부터** 다시 합니다 (같은 문장은 다시 읽지 않습니다)." if tale
-                            else "가사가 바뀌어 **가사 정렬·씬 분할부터** 다시 합니다 (보컬 분리는 그대로).")
+                    redo = "대본이 바뀌어 **내레이션·씬 분할부터** 다시 합니다 (같은 문장은 다시 읽지 않습니다)."
                 elif "voice" in changed and "plan" not in changed:
                     redo = ("목소리가 바뀌어 **내레이션만** 다시 읽고 씬 시간을 맞춥니다. 기획·키프레임·영상은 그대로 두고, "
                             f"길어져 영상이 모자란 씬({p.RETIME_SLACK}초 넘게)만 다시 만듭니다.")
                 else:
-                    redo = ("줄거리·캐릭터·인서트 컷 설정이 바뀌어 **기획부터** 다시 합니다 (내레이션·씬 분할은 그대로: 대본을 고치지 않으면 다시 읽지 않습니다)."
-                            if tale else "시나리오·캐릭터가 바뀌어 **기획부터** 다시 합니다 (분리·정렬·씬 분할은 그대로).")
+                    redo = ("줄거리·캐릭터·인서트 컷 설정이 바뀌어 **기획부터** 다시 합니다 "
+                            "(내레이션·씬 분할은 그대로: 대본을 고치지 않으면 다시 읽지 않습니다).")
                 if m and changed != {"voice"}:
                     n = len(m["scenes"])
                     redo += f" 키프레임과 씬 {n}개 영상을 모두 새로 만들어 약 {n * p.SEEDS * p.CLIP_SEC / 3600:.1f}시간 걸립니다."
@@ -457,7 +439,7 @@ with st.sidebar:
             save, cancel = st.columns(2)
             if save.button("저장", type="primary", width="stretch", disabled=not changed):
                 if not (scenario.strip() and lyrics.strip() and edited):
-                    st.error("시나리오·가사·캐릭터(1명 이상)를 모두 채우세요.")
+                    st.error("줄거리·내레이션 대본·캐릭터(1명 이상)를 모두 채우세요.")
                 elif err := slots_error(edited):
                     st.error(err)
                 elif p.running(proj):
@@ -475,7 +457,7 @@ with st.sidebar:
                     if inserts != cur_inserts:
                         p.set_setting(proj, "insert_cuts", inserts)
                     save_slots(proj, edited)
-                    for k, c in enumerate(edited, 1) if tale else []:  # 대사 목소리 (save_slots가 옮긴 예전 값 위에)
+                    for k, c in enumerate(edited, 1):  # 대사 목소리 (save_slots가 옮긴 예전 값 위에)
                         if c.get("voice"):
                             p._save(proj / "characters" / f"{k}.voice", c["voice"])
                         else:
