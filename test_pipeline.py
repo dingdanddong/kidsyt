@@ -929,6 +929,13 @@ cam = lambda c, cast=(1,), pos=("center",), em=None: {"camera": f"{c}, eye level
 assert [p.still_move(cam("close-up")), p.still_move(cam("full shot")), p.still_move(cam("medium shot", pos=("left",))),
         p.still_move(cam("medium shot", pos=("right",))), p.still_move(cam("medium shot")), p.still_move(cam("medium shot", cast=()))] == \
     ["zoom_in_slow", "zoom_in", "pan_right", "pan_left", "zoom_out", "zoom_in"]
+# 같은 컷의 AI 영상과 맞닿은 쪽은 원래 크기: 다음이 이어지면 줌아웃(1.1→1), 앞에서 이어지면 1에서 시작, 둘 다면 미세 줌 왕복(None)
+run = [dict(cam("full shot"), id=0, shot=True, static="auto"), dict(cam("medium shot"), id=1, shot=False),
+       dict(cam("medium shot", pos=("left",)), id=2, shot=False, static="auto"), dict(cam("close-up"), id=3, shot=False),
+       dict(cam("full shot"), id=4, shot=True, static="auto")]
+assert [p.still_move(run[i], run) for i in (0, 2, 4)] == ["zoom_out", None, "zoom_in"]
+run[3]["static"] = True  # 뒤가 정지 컷이면 앞에서만 이어진다: 이동(1.1 시작) 대신 원래 크기에서 시작하는 줌인
+assert p.still_move(run[2], run) == "zoom_in" and p.STILL_MOVES["zoom_in"][0] == 1.0 and p.STILL_MOVES["zoom_out"][1] == 1.0
 sd = Path(tempfile.mkdtemp())
 Image.fromarray(np.tile(np.linspace(0, 255, p.W).astype(np.uint8), (p.H, 1))).convert("RGB").save(sd / "g.png")
 p.still_clip(sd / "g.png", sd / "pan.mp4", 9, move="pan_right")

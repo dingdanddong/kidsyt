@@ -3630,16 +3630,26 @@ STILL_MOVES = {"zoom_in": (1.0, 1.10, .5, .5), "zoom_in_slow": (1.0, 1.05, .5, .
 BT709 = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]  # 중간 파일도 표시 (없으면 BT.601로 읽혀 어둡고 푸르다)
 
 
-def still_move(s):
+def still_move(s, scenes=None):
     """정지 컷의 카메라 움직임 (구도 규칙): 클로즈업은 아주 천천히 줌인, 와이드·풀샷·인서트는 줌인, 미디엄은 캐릭터 자리 쪽에서
-    반대쪽으로 이동 (왼쪽 자리 → 오른쪽으로), 가운데면 줌아웃."""
+    반대쪽으로 이동 (왼쪽 자리 → 오른쪽으로), 가운데면 줌아웃.
+    같은 컷의 AI 영상과 맞닿으면 그쪽 끝을 원래 크기로 맞춘다: 줌인한 채 끝나고 다음 AI 영상이 원래 크기로 시작하면 화면이 물러나 보였다
+    (2026-12 시험 씬 0→1, 5→6). 다음이 이어지면 줌아웃, 앞에서 이어지면 원래 크기에서 시작하는 움직임, 둘 다면 미세 줌 왕복(None).
+    ponytail: 같은 컷의 정지 컷끼리는 맞추지 않는다 (드물다)"""
+    nxt = scenes[s["id"] + 1] if scenes and s["id"] + 1 < len(scenes) else None
+    prv = scenes[s["id"] - 1] if scenes and s["id"] > 0 else None
+    into = nxt is not None and not is_shot(nxt) and not nxt.get("static")
+    after = prv is not None and not is_shot(s) and not prv.get("static")
+    if into:
+        return None if after else "zoom_out"
     shot = str(s.get("camera", "")).split(",")[0].strip()
     if shot == "close-up":
         return "zoom_in_slow"
     if shot in ("wide shot", "full shot") or not s.get("cast"):
         return "zoom_in"
     pos = (s.get("positions") or ["center"])[0] if len(s.get("cast") or []) == 1 else "center"
-    return {"left": "pan_right", "right": "pan_left"}.get(pos, "zoom_out")
+    move = {"left": "pan_right", "right": "pan_left"}.get(pos, "zoom_out")
+    return "zoom_in" if after and STILL_MOVES[move][0] != 1.0 else move
 
 
 def auto_still(s, prev):
@@ -3744,10 +3754,11 @@ def judge(proj, s):
         else:
             end = end_image(proj, s)
             shutil.copy(end or start_image(proj, s), d / "last.png")  # 줌인·줌아웃은 시작 그림, 끝이 있으면 끝 그림으로 끝난다
-            still_clip(start_image(proj, s), d / "clip.mp4", gen_frames(scene_frames(s)), end, move=still_move(s))
+            move = still_move(s, _load(proj / "manifest.json")["scenes"])
+            still_clip(start_image(proj, s), d / "clip.mp4", gen_frames(scene_frames(s)), end, move=move)
             qa["fallback"] = (f"후보 {made}개 모두 기준 미달 → "
                               + ("시작 키프레임에서 다음 씬 키프레임으로 서서히 바뀌는 화면으로 대체" if end
-                                 else f"시작 프레임 카메라 워크({still_move(s)})로 대체"))
+                                 else f"시작 프레임 카메라 워크({move or '미세 줌'})로 대체"))
             print(f"씬 {s['id'] + 1}: {qa['fallback']}", flush=True)
     _save(d / "qa.json", qa)
 
@@ -3920,7 +3931,7 @@ def clips(proj):
                 d, start = scene_dir(proj, s["id"]), start_image(proj, s, scenes)
                 end = end_image(proj, s, scenes)
                 working(proj, s["id"], "정지 컷(STATIC) 만드는 중")
-                still_clip(start, d / "clip.mp4", gen_frames(scene_frames(s)), end, move=still_move(s))  # still_clip은 FPS로 만든다
+                still_clip(start, d / "clip.mp4", gen_frames(scene_frames(s)), end, move=still_move(s, scenes))  # still_clip은 FPS로 만든다
                 shutil.copy(end or start, d / "last.png")
                 _save(d / "qa.json", {"static": True, "selected": "static", "vlm": {}})
                 print(f"정지 컷 씬 {s['id'] + 1}/{len(scenes)}", flush=True)
