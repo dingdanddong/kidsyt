@@ -2932,7 +2932,10 @@ def keyframes(proj):
                 next(job)  # 후보를 만들고 검수를 기다린다
             if jobs:
                 comfy_free()  # 검수(DINOv2·VLM) 전에 이미지 모델을 내린다 (영상 검수와 같이). 다음 묶음에서 다시 올린다
-                _sub("kfscore", proj)
+                while n := kf_unscored(proj):  # 프로세스마다 KF_SCORE_BATCH장씩 (SAM2 메모리)
+                    _sub("kfscore", proj)
+                    if kf_unscored(proj) >= n:
+                        raise RuntimeError("키프레임 검수(kfscore)가 후보를 하나도 채점하지 못했습니다.")
                 with llm(vlm_model()):
                     for k, job in list(jobs.items()):
                         try:
@@ -3133,10 +3136,21 @@ def _checker(embed):
     return checks.Checker(embed, SAM_MODEL, CHAR_LIMITS)
 
 
-def keyframe_score(proj):
+# SAM2 검수기(Checker.find)는 그림 한 장마다 MPS 메모리를 3~8GB씩 쌓고 gc·torch.mps.empty_cache로도 줄지 않아, 후보 8~12장째에
+# 메모리 부족으로 멈췄다 (24장 묶음, 2026-12). 프로세스마다 이만큼만 보고 끝내면 메모리가 운영체제로 돌아간다 (keyframes가 다시 부른다).
+# ponytail: 새는 곳을 찾지 않고 프로세스를 끊는다. 찾으면 늘리거나 없앤다
+KF_SCORE_BATCH = 4
+
+
+def kf_unscored(proj):
+    """아직 검수 점수가 없는 키프레임 후보 수."""
+    return sum(1 for d in (proj / "scenes").glob("*") for c in d.glob("kf*_*.png") if c.name not in (_load(d / "kf_scores.json") or {}))
+
+
+def keyframe_score(proj, limit=KF_SCORE_BATCH):
     """키프레임 후보마다 등장 캐릭터 원본과의 DINOv2 유사도를 매긴다 (별도 프로세스에서 실행).
     CHAR_CHECK면 SAM2로 캐릭터를 하나씩 찾아 원본과 비교해 가장 낮은 값을 점수로 쓰고(컷 전환이라 CUT_CHAR_SIM_MIN으로 엄격하게),
-    두 캐릭터가 합쳐졌는지·같은 캐릭터가 두 번 나왔는지 본다 (kf_chars.json)."""
+    두 캐릭터가 합쳐졌는지·같은 캐릭터가 두 번 나왔는지 본다 (kf_chars.json). SAM2로 보는 후보는 limit장까지 (KF_SCORE_BATCH)."""
     embed, checker = _dino(), None
     n_chars, refs = len(characters(proj)), {}
     for s in _load(proj / "manifest.json")["scenes"]:
@@ -3153,6 +3167,9 @@ def keyframe_score(proj):
         if who not in refs:
             refs[who] = embed([ref_image(proj, who)])
         if CHAR_CHECK and not detail(s):  # 부분 클로즈업은 캐릭터 전체를 찾을 수 없다 (화면 전체 유사도로 줄만 세운다)
+            if limit <= 0:
+                return  # 나머지는 다음 프로세스에서
+            new, limit = new[:limit], limit - len(new[:limit])
             checker = checker or _checker(embed)
             found = _load(d / "kf_chars.json") or {}
             for c in new:

@@ -2185,4 +2185,30 @@ red, blue = Image.new("RGB", (8, 8), "red"), Image.new("RGB", (8, 8), "blue")
 assert p._upload(red) == p._upload(red.copy()) != p._upload(blue) and len(set(posted)) == 2 and posted[0].endswith(".png")
 p.httpx.post = real_post
 
+
+# 키프레임 검수는 프로세스마다 SAM2로 KF_SCORE_BATCH장까지만 본다 (SAM2 메모리가 그림마다 쌓여 8~12장째에 멈췄다)
+d = Path(tempfile.mkdtemp())
+for i in (0, 1):
+    (d / f"scenes/{i:03d}").mkdir(parents=True)
+    for j in range(3):
+        Image.new("RGB", (8, 8)).save(d / f"scenes/{i:03d}/kf0_{j}.png")
+p._save(d / "manifest.json", {"scenes": [{"id": 0, "cast": [1]}, {"id": 1, "cast": [1]}]})
+seen, real_kf = [], (p._dino, p._checker, p.characters, p.ref_image, p.char_refs)
+
+
+class _FakeChecker:
+    def find(self, img, refs, sim_min):
+        seen.append(1)
+        return {"sims": {"a": 0.9}, "problems": [], "masks": [None]}
+
+
+p._dino, p._checker = (lambda: (lambda ims: None)), (lambda embed: _FakeChecker())
+p.characters, p.ref_image, p.char_refs = (lambda proj: [None]), (lambda proj, who: None), (lambda proj, who: [("a", None)])
+assert p.kf_unscored(d) == 6
+p.keyframe_score(d, limit=4)
+assert len(seen) == 4 and p.kf_unscored(d) == 2
+p.keyframe_score(d, limit=4)
+assert len(seen) == 6 and p.kf_unscored(d) == 0
+p._dino, p._checker, p.characters, p.ref_image, p.char_refs = real_kf
+
 print("ok")
