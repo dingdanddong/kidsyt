@@ -659,9 +659,10 @@ def eleven(method, path, **kw):
 VOICE_TAGS = {"female": "여성", "male": "남성", "neutral": "중성", "young": "젊은", "middle_aged": "중년", "old": "노년"}
 
 
-def eleven_voices(language="ko", limit=40):
+def eleven_voices(language="ko", limit=40, search=""):
     """고를 수 있는 목소리 [{"id", "name", "owner", "label", "preview"}]. 순서: 그 언어의 내 계정 목소리(바로 쓴다) → 공유 라이브러리의
     그 언어 목소리(많이 쓰인 순. 처음 쓸 때 계정에 추가되어 목소리 슬롯을 하나 쓴다) → 다른 언어 기본 목소리(억양이 섞일 수 있다).
+    search: 공유 라이브러리를 이름으로 찾는다 (많이 쓰인 limit개 밖의 목소리: 퐁퐁이 대사 목소리 Danbi는 앱에서 못 골랐다).
     같은 목소리는 한 번만 (계정에 이미 있는 공유 목소리는 계정 쪽으로). 무료 요금제면 API로 못 쓰는 라이브러리 목소리에 표시한다."""
     try:
         free = eleven("GET", "/user/subscription").json().get("tier") == "free"
@@ -682,8 +683,8 @@ def eleven_voices(language="ko", limit=40):
         else:
             others.append({**item, "label": label(v["name"], lb.get("language"), "다른 언어 목소리")})
         seen.add(v["voice_id"])
-    shared = eleven("GET", "/shared-voices", params={"language": language, "page_size": limit,
-                                                      "sort": "usage_character_count_1y"}).json().get("voices", [])
+    shared = eleven("GET", "/shared-voices", params={"language": language, "page_size": limit, "sort": "usage_character_count_1y"}
+                    | ({"search": search} if search else {})).json().get("voices", [])
     shared = [{"id": v["voice_id"], "name": v["name"].strip(), "owner": v.get("public_owner_id"), "preview": v.get("preview_url"),
                "label": label(v["name"], v.get("gender"), v.get("age"), v.get("use_case"), v.get("descriptive"), "계정에 추가") + paid}
               for v in shared if v["voice_id"] not in seen]

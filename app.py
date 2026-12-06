@@ -178,16 +178,19 @@ def save_slots(proj, slots):
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def eleven_voices():
-    return p.eleven_voices()
+def eleven_voices(search=""):
+    return p.eleven_voices(search=search)
 
 
 def voice_picker(key, current=None, label="내레이션 목소리 (ElevenLabs)", narrator=False):
     """동화 내레이션 목소리 (ElevenLabs): 내 계정 목소리 + 공유 라이브러리 한국어 목소리(많이 쓰인 순). 고르면 미리 듣기.
     키가 없거나 API 오류면 이유를 보여 주고 지금 값을 그대로 돌려준다. → {"id", "name", "owner"} 또는 None
-    narrator: 캐릭터 대사 목소리 칸. 맨 앞에 '내레이터 목소리 그대로'(None)를 둔다."""
+    narrator: 캐릭터 대사 목소리 칸. 맨 앞에 '내레이터 목소리 그대로'(None)를 둔다.
+    이름 검색 칸: 공유 라이브러리에서 많이 쓰인 40개 밖의 목소리를 이름으로 찾는다."""
+    q = st.text_input("목소리 이름 검색", key=f"{key}_q", placeholder="예: Danbi",
+                      help="비우면 많이 쓰인 한국어 목소리 40개를 보여 준다. 이름을 적으면 공유 라이브러리에서 그 이름을 찾는다").strip()
     try:
-        voices = eleven_voices()
+        voices = eleven_voices(q)
     except (RuntimeError, httpx.HTTPError) as e:
         st.warning(f"ElevenLabs 목소리 목록을 못 가져왔습니다: {e}")
         return current

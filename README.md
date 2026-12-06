@@ -128,7 +128,8 @@ Mac에선 FP8/INT8을 못 쓰니 bf16·GGUF·MLX 버전을 쓴다.
 키는 저장소·설정 파일에 넣지 않는다. 키를 만들 때 권한은 Text to Speech, Voices 쓰기(목록·공유 목소리 추가), Music(배경음악 생성),
 User 읽기(요금제·사용량).
 유료 요금제(Starter 이상)여야 API로 한국어 라이브러리 목소리를 쓸 수 있고 유튜브에 올릴 수 있다 (무료는 영어 기본 목소리만, 상업 사용 불가).
-기본 내레이터는 Anna Kim이고, 프로젝트 화면에서 바꾼다.
+기본 내레이터는 Anna Kim이고, 프로젝트 화면에서 바꾼다. 목록에는 많이 쓰인 한국어 공유 목소리 40개만 나오니, 그 밖의 목소리(예: Danbi)는
+목소리 고르기 위의 **목소리 이름 검색** 칸에 이름을 적어 찾는다.
 
 ```sh
 security add-generic-password -a kidsyt -s elevenlabs -w

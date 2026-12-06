@@ -1723,6 +1723,8 @@ vs = p.eleven_voices()
 assert [v["label"] for v in vs] == ["내목소리 · 바로 사용", "수아 · 여성 · narrative_story · 바로 사용",
                                    "지수 · 여성 · 젊은 · narrative_story · 계정에 추가", "Sarah · en · 다른 언어 목소리"], vs
 assert vs[2]["owner"] == "o9" and vs[1]["owner"] is None and vs[1]["name"] == "수아" and got_params[2]["language"] == "ko"
+p.eleven_voices(search="Danbi")  # 이름 검색: 공유 라이브러리 요청에 search
+assert got_params[-1]["search"] == "Danbi" and "search" not in got_params[2]
 lists["/user/subscription"]["tier"] = "free"  # 무료: API로 라이브러리 목소리를 못 쓴다고 표시 (내가 복제한 목소리·기본 목소리는 그대로)
 assert [v["label"].endswith("유료 요금제 필요") for v in p.eleven_voices()] == [False, True, True, False]
 p.httpx = SimpleNamespace(request=lambda *a, **kw: SimpleNamespace(
