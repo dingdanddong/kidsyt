@@ -2203,12 +2203,62 @@ class _FakeChecker:
 
 
 p._dino, p._checker = (lambda: (lambda ims: None)), (lambda embed: _FakeChecker())
-p.characters, p.ref_image, p.char_refs = (lambda proj: [None]), (lambda proj, who: None), (lambda proj, who: [("a", None)])
+p.characters, p.ref_image = (lambda proj: [None]), (lambda proj, who: None)
+p.char_refs = lambda proj, who: [("a", Image.new("RGB", (8, 8), (200, 100, 50)))]  # 좌우가 같아 색 검사는 안 한다
 assert p.kf_unscored(d) == 6
 p.keyframe_score(d, limit=4)
 assert len(seen) == 4 and p.kf_unscored(d) == 2
 p.keyframe_score(d, limit=4)
 assert len(seen) == 6 and p.kf_unscored(d) == 0
 p._dino, p._checker, p.characters, p.ref_image, p.char_refs = real_kf
+
+
+# 귀·무늬 좌우 색 검사 (checks.lr_*): 오른쪽 귀만 보라인 캐릭터. 같은 그림은 ok, 좌우로 뒤집으면 flip, 보라가 안 보이면 unknown
+from PIL import ImageDraw  # noqa: E402
+
+
+def _pup(right_ear=(190, 160, 220), left_ear=(240, 170, 120)):
+    im = Image.new("RGB", (200, 300), "white")
+    dr = ImageDraw.Draw(im)
+    dr.ellipse((60, 130, 140, 290), fill=(250, 235, 210))  # 몸
+    dr.ellipse((50, 40, 150, 140), fill=(255, 190, 140))  # 머리
+    dr.ellipse((25, 50, 60, 130), fill=left_ear)
+    dr.ellipse((140, 50, 175, 130), fill=right_ear)
+    return im
+
+
+ref_lr = checks.lr_reference(_pup())
+assert ref_lr is not None and "R" in ref_lr[1].values()
+pup = np.asarray(_pup()); pmask = (pup < 235).any(-1)
+assert checks.lr_verdict(pup, pmask, ref_lr) == "ok"
+assert checks.lr_verdict(pup[:, ::-1], pmask[:, ::-1], ref_lr) == "flip"
+both = np.asarray(_pup(left_ear=(190, 160, 220)))
+assert checks.lr_verdict(both, (both < 235).any(-1), ref_lr) == "flip"  # 양쪽 귀 다 보라
+swap = np.asarray(_pup(right_ear=(240, 170, 120)))
+assert checks.lr_verdict(swap, (swap < 235).any(-1), ref_lr) == "flip"  # 왼쪽 귀 색이 오른쪽에도
+noears = np.asarray(_pup(right_ear=(255, 190, 140), left_ear=(255, 190, 140)))
+assert checks.lr_verdict(noears, (noears < 235).any(-1), ref_lr) == "unknown"  # 귀가 영역에 안 들어옴
+plain = Image.new("RGB", (100, 100), "white"); ImageDraw.Draw(plain).ellipse((20, 20, 80, 80), fill=(250, 200, 0))
+assert checks.lr_reference(plain) is None  # 좌우가 같은 캐릭터는 검사하지 않는다
+x0, y0, x1, y1 = checks.head_box(pmask)
+assert x0 < 25 and x1 > 175 and y0 <= 40 and 150 < y1 < 170  # 윗부분 45% + 여백
+
+
+# 귀 모양 (VLM): 기준 그림에 없는 모양의 귀가 나오면 문제. 기준 그림 답은 한 번만 묻고, 귀가 없는 캐릭터는 묻지 않는다
+d = Path(tempfile.mkdtemp())
+_pup().save(d / "pup.png"); _pup().save(d / "cand.png")
+answers, real_ear = [], p.ear_shapes
+p.ear_shapes = lambda img: answers.pop(0)
+p._ref_ears.clear()
+answers[:] = [["hangs_down_floppy", "hangs_down_floppy"], ["stands_up_pointed", "hangs_down_floppy"]]
+bad = p.ear_problems(d, [1], ["the pup"], [(d / "pup.png", "")], d / "cand.png", {"the pup": {"lr": "ok", "head": [0, 0, 200, 150]}})
+assert len(bad) == 1 and "귀 모양" in bad[0] and "선 귀" in bad[0], bad
+answers[:] = [["hangs_down_floppy"]]  # 기준 답은 캐시에서, 후보만 묻는다
+assert p.ear_problems(d, [1], ["the pup"], [(d / "pup.png", "")], d / "cand.png", {"the pup": {"lr": "ok", "head": [0, 0, 200, 150]}}) == []
+p._ref_ears.clear()
+answers[:] = [[]]  # 귀가 없는 캐릭터 (칫솔 용사): 후보는 묻지 않는다
+assert p.ear_problems(d, [1], ["the pup"], [(d / "pup.png", "")], d / "cand.png", {"the pup": {"lr": None, "head": [0, 0, 200, 150]}}) == []
+assert answers == [] and p.ear_problems(d, [1], ["the pup"], [(d / "pup.png", "")], d / "cand.png", {}) == []
+p.ear_shapes = real_ear
 
 print("ok")

@@ -170,6 +170,90 @@ def shape_problems(name, stats, limits):
     return out
 
 
+
+# ── 귀·무늬 좌우 색 검사 ─────────────────────────────────────────
+# 그림 모델이 캐릭터의 좌우가 다른 무늬(퐁퐁이: 화면 왼쪽 귀 복숭아, 오른쪽 귀 보라)를 뒤집거나 양쪽에 묻혀 그린다 (몸을 돌릴 때 특히).
+# DINOv2·VLM은 이걸 못 가렸다 (VLM은 뒤집힌 그림도 '맞음'). 기준 그림에서 머리 한쪽에만 있는 색이 후보 머리의 어느 쪽에 있는지 센다.
+# 2026-12 시험(그림 116장, 눈 판정): 틀림 29장 중 24장 거름·통과 1장(귀 모양이 바뀐 그림, VLM 귀 모양 질문이 잡는다), 맞음 56장 중 2장 거름
+LR_BAND = 0.35  # 캐릭터 영역 윗부분 이만큼을 머리로 본다
+LR_K = 8  # 기준 그림 색 묶음 수
+LR_FAR = 30.0  # 색 묶음과 이보다 먼 색(Lab 거리)은 세지 않는다 (배경이 섞인 가장자리 등)
+LR_ONE_SIDE = (0.02, 0.6)  # 기준 머리에서 '한쪽 색': 양이 머리의 2% 넘고, 좌우 차이가 그 색 양의 60% 넘는 색
+LR_BLOB = 0.004  # 한쪽 색은 머리 넓이의 0.4% 넘는 덩어리만 센다 (눈동자 반사 같은 점 빼기)
+LR_WRONG = 0.05  # 반대쪽에 한쪽 색이 머리의 5% 넘게 있으면 뒤집힘
+LR_SEEN = 0.01  # 한쪽 색이 머리의 1%도 안 보이면 판단 불가 (SAM2 영역에 귀가 안 들어온 경우)
+
+
+def lab(rgb):
+    """sRGB 배열(0~255) → CIE Lab."""
+    c = np.asarray(rgb, float) / 255
+    c = np.where(c > 0.04045, ((c + 0.055) / 1.055) ** 2.4, c / 12.92)
+    xyz = c @ np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]]).T / [0.9505, 1.0, 1.089]
+    f = np.where(xyz > 0.008856, np.cbrt(xyz), 7.787 * xyz + 16 / 116)
+    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
+
+
+def head_of(mask, band=LR_BAND):
+    """캐릭터 영역의 윗부분 band만 (머리)."""
+    ys = np.nonzero(mask)[0]
+    return mask & (np.arange(mask.shape[0])[:, None] <= ys.min() + band * (ys.max() - ys.min()))
+
+
+def _lr_counts(arr, mask, pal, sides):
+    """머리를 무게중심 x로 좌우로 나눠 색 묶음별 비율(왼쪽, 오른쪽)과 한쪽 색의 (반대쪽, 맞는 쪽) 양 (머리 넓이 대비)."""
+    from scipy import ndimage
+
+    head = head_of(mask)
+    hy, hx = np.nonzero(head)
+    n, cx = len(hx), hx.mean()
+    d = np.linalg.norm(lab(arr[hy, hx])[:, None] - pal[None], axis=-1)
+    k, ok = d.argmin(1), d.min(1) < LR_FAR
+    left, right = (np.bincount(k[ok & side], minlength=len(pal)) / n for side in (hx < cx, hx >= cx))
+    wrong = good = 0.0
+    for c, major in sides.items():
+        img = np.zeros(mask.shape, bool)
+        img[hy[ok & (k == c)], hx[ok & (k == c)]] = True
+        lb, nb = ndimage.label(img, structure=np.ones((3, 3)))
+        sizes = ndimage.sum(img, lb, range(1, nb + 1))
+        kx = np.nonzero(np.isin(lb, 1 + np.nonzero(sizes >= LR_BLOB * n)[0]))[1]
+        on_left, on_right = (kx < cx).sum() / n, (kx >= cx).sum() / n
+        wrong, good = (wrong + on_left, good + on_right) if major == "R" else (wrong + on_right, good + on_left)
+    return left, right, wrong, good
+
+
+def lr_reference(ref):
+    """흰 배경 기준 그림 → 좌우 색 검사 기준 (색 묶음, 한쪽 색 {번호: 많은 쪽 'L'/'R'}, 좌우 차이). 한쪽 색이 없으면 None (검사 안 함)."""
+    from scipy.cluster.vq import kmeans2
+
+    a = np.asarray(ref.convert("RGB"))
+    mask = (a < 235).any(-1)
+    pal, _ = kmeans2(lab(a[mask]), LR_K, minit="++", seed=0)
+    left, right, _, _ = _lr_counts(a, mask, pal, {})
+    lo, ratio = LR_ONE_SIDE
+    sides = {c: "L" if left[c] > right[c] else "R" for c in range(len(pal))
+             if left[c] + right[c] > lo and abs(left[c] - right[c]) / (left[c] + right[c]) > ratio}
+    return (pal, sides, left - right) if sides else None
+
+
+def lr_verdict(arr, mask, ref):
+    """후보(캐릭터 영역 mask, arr는 mask와 같은 크기 RGB 배열)의 좌우 색 판정: 'ok' / 'flip'(뒤집힘·반대쪽에 묻음) / 'unknown'(머리에 그 색이
+    거의 안 보임). ref: lr_reference. 한쪽 색이 반대쪽에 LR_WRONG 넘게 있거나, 반대쪽이 맞는 쪽 이상이면서 머리 전체 색의 좌우 차이가
+    기준 그림과 반대 방향이면 뒤집힘. 한쪽 색이 맞는 쪽에 더 많으면 방향만으로는 거르지 않는다 (작은 머리핀은 자세에 따라 방향이 흔들렸다)."""
+    pal, sides, dref = ref
+    left, right, wrong, good = _lr_counts(arr, mask, pal, sides)
+    if wrong + good < LR_SEEN:
+        return "unknown"
+    d = left - right
+    cos = float(d @ dref / (np.linalg.norm(d) * np.linalg.norm(dref) + 1e-9))
+    return "flip" if wrong > LR_WRONG or (cos < 0 and wrong >= good) else "ok"
+
+
+def head_box(mask, band=0.45, pad=0.08):
+    """귀 모양 질문에 보낼 머리 상자 (x0, y0, x1, y1), mask 좌표. 윗부분 band, 너비의 pad만큼 여백."""
+    hy, hx = np.nonzero(head_of(mask, band))
+    p = pad * (hx.max() - hx.min())
+    return (max(0, hx.min() - p), max(0, hy.min() - p), min(mask.shape[1], hx.max() + p), min(mask.shape[0], hy.max() + p))
+
 # ── 모델 (SAM2 + DINOv2) ────────────────────────────────────────
 
 
@@ -229,7 +313,8 @@ class Checker:
     def find(self, image, refs, sim_min, work=768):
         """그림에서 캐릭터를 하나씩 찾는다. refs: [(이름, 흰 배경 원본)]. 시간을 줄이려고 가로 work px로 줄여서 찾는다.
         512에서 768로 올렸다: 가려진 캐릭터를 하나 더 잡았고 멀쩡한 그림은 걸지 않았다 (결함 9장 2 → 3, 한 장 4.2 → 4.8초, 2026-12 시험).
-        → {"sims": {이름: 유사도}, "boxes": {이름: 원래 그림 좌표 상자}, "problems": [...], "masks": [캐릭터별 mask(줄인 크기)]}"""
+        → {"sims": {이름: 유사도}, "boxes": {이름: 원래 그림 좌표 상자}, "problems": [...], "masks": [캐릭터별 mask(줄인 크기)],
+           "frame": 줄인 그림 배열, "ratio": 원래 그림 / 줄인 그림}"""
         ratio = image.width / work
         image = image.convert("RGB").resize((work, round(image.height / ratio)), Image.LANCZOS)
         frame = np.asarray(image)
@@ -261,7 +346,7 @@ class Checker:
         return {"sims": {n: round(g, 3) for n, g in zip(names, got)},
                 "boxes": {n: [round(v * ratio) for v in box_of(masks[c])] for n, c, g in zip(names, chosen, got)
                           if c is not None and g >= sim_min},
-                "problems": problems, "masks": [masks[c] if c is not None else None for c in chosen]}
+                "problems": problems, "masks": [masks[c] if c is not None else None for c in chosen], "frame": frame, "ratio": ratio}
 
     def track(self, frames, refs, found, scale, sim_min):
         """클립 프레임(같은 간격으로 고른 H×W×3 목록)에서 시작 이미지의 캐릭터 자리(found["boxes"], 시작 이미지 좌표 × scale)로

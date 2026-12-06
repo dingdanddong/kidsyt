@@ -3003,16 +3003,31 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
         working(proj, s["id"], f"키프레임 검수 중 ({r + 1}차)")
         yield  # keyframes가 이미지 모델을 내리고 묶어서 검수한다 (kfscore)
         scores = _load(d / "kf_scores.json")
-        problems = {c: v.get("problems", []) for c, v in (_load(d / "kf_chars.json") or {}).items()}  # 캐릭터별 검수
+        found = _load(d / "kf_chars.json") or {}
+        # 캐릭터별 검수 (SAM2·좌우 색, kfscore) + 귀 모양 (VLM, 아래에서 물은 것)
+        problems = {c: v.get("problems", []) + qa.get("ears", {}).get(c, []) for c, v in found.items()}
         cands = sorted(d.glob(f"kf{r}_*.png"), key=lambda c: (-scores[c.name], c.name))  # 같은 점수면 후보 번호순
-        # 기준을 넘은 후보 중 상위 VLM_TOP개. 부분 클로즈업은 캐릭터 전체 원본과의 유사도가 낮게 나오는 게 정상이라 기준 없이 줄 순서대로
-        top = [c for c in cands if (detail(s) or scores[c.name] >= KF_SIM_MIN) and not problems.get(c.name)][:VLM_TOP]
+        # 기준을 넘은 후보 중 상위 VLM_TOP개. 부분 클로즈업은 캐릭터 전체 원본과의 유사도가 낮게 나오는 게 정상이라 기준 없이 줄 순서대로.
+        # 귀 모양이 기준과 다른 후보는 빼고 다음 후보를 본다
+        top = []
+        for c in cands:
+            if len(top) == VLM_TOP:
+                break
+            if not (detail(s) or scores[c.name] >= KF_SIM_MIN) or problems.get(c.name):
+                continue
+            if c.name not in qa.setdefault("ears", {}):
+                qa["ears"][c.name] = ear_problems(proj, who, names, chars, c, (found.get(c.name) or {}).get("ears", {}))
+            if qa["ears"][c.name]:
+                problems[c.name] = qa["ears"][c.name]
+                continue
+            top.append(c)
         for c in top:  # VLM은 keyframes가 열어 둔다
             if c.name not in qa["vlm"]:
                 qa["vlm"][c.name] = vlm_keyframe(proj, s, c)
         passing = [c for c in top if qa["vlm"][c.name].get("ok")]
-        if passing:
-            picked = max(passing, key=lambda c: (qa["vlm"][c.name].get("weighted_score", scores[c.name]), scores[c.name]))
+        if passing:  # 좌우 색을 판단할 수 있었던 후보가 먼저 (귀가 SAM2 영역에 안 들어와 '판단 불가'면 뒤집혔어도 모른다)
+            seen = lambda c: all(e.get("lr") != "unknown" for e in ((found.get(c.name) or {}).get("ears") or {}).values())
+            picked = max(passing, key=lambda c: (seen(c), qa["vlm"][c.name].get("weighted_score", scores[c.name]), scores[c.name]))
         if picked or r + 1 >= KF_ROUNDS:
             break
         qa["round"] = r + 1
@@ -3142,6 +3157,70 @@ def _checker(embed):
 KF_SCORE_BATCH = 4
 
 
+# 귀 모양 질문 (VLM). 기준 그림이나 '기준은 늘어진 귀' 같은 설명을 같이 주면 VLM이 그 말을 따라 116장 모두 '늘어진 귀'라고 답했다.
+# 머리 부분만 주고 모양만 물으면 고양이 귀로 바뀐 퐁퐁이를 잡았다. 머리핀(엄마)·돌아서 가려진 뒤쪽 귀를 '선 귀'로 착각해서 마지막 두 문장을
+# 넣었다 (2026-12 시험: 116장 중 고양이 귀 1장과 곰 인형을 캐릭터로 잡은 1장만 걸림). 기준 그림에도 같은 질문을 해 기대 모양을 정한다
+EAR_PROMPT = ("Look at the ears of this cartoon animal's head. How many ears can you see? For each visible ear, from the viewer's left to "
+              "right, say whether it STANDS UP with a pointed triangular tip (like a cat) or HANGS DOWN softly beside the face (like a "
+              "floppy-eared puppy). Hair clips, bows and other accessories are not ears. An ear that is partly hidden behind the head, with "
+              "only its rounded top showing, is a floppy ear if what you see is soft and rounded; only call it STANDS UP if a pointed tip "
+              "clearly sticks up.")
+EAR_SCHEMA = {"type": "object", "properties": {"count": {"type": "integer"}, "ears": {"type": "array", "items": {
+    "type": "string", "enum": ["stands_up_pointed", "hangs_down_floppy"]}}}, "required": ["count", "ears"]}
+EAR_KO = {"stands_up_pointed": "선 귀", "hangs_down_floppy": "늘어진 귀"}
+_ref_ears = {}
+
+
+def ear_shapes(img):
+    """머리 그림 → 보이는 귀의 모양 목록 (EAR_SCHEMA). 끝내 못 읽으면 None (검사하지 않는다)."""
+    for t in range(VLM_TRIES):
+        resp = ollama.chat(model=vlm_model(), messages=[{"role": "user", "content": EAR_PROMPT, "images": [_jpeg(img)]}], format=EAR_SCHEMA,
+                           options={"temperature": 0 if t == 0 else 0.5, "num_predict": 256}, keep_alive=LLM_KEEP_ALIVE)
+        try:
+            return list(json.loads(resp.message.content)["ears"])
+        except (ValueError, KeyError, TypeError):
+            pass
+    return None
+
+
+def ear_problems(proj, who, names, chars, cand, ears):
+    """후보의 캐릭터별 귀 모양이 기준 그림과 같은지 (ears: kf_chars.json의 머리 상자). 기준 그림에 귀가 없으면 묻지 않는다. → 문제 목록"""
+    import checks
+
+    out = []
+    for k in who:
+        name = names[k - 1] if names else f"character {k}"
+        if name not in ears:
+            continue
+        path = chars[k - 1][0]
+        if (key := (str(path), path.stat().st_mtime)) not in _ref_ears:  # 기준 그림 머리(윗부분 절반)에 같은 질문
+            ref = _on_white(path)
+            x0, y0, x1, y1 = checks.content_box(ref)
+            _ref_ears[key] = ear_shapes(ref.crop((x0, y0, x1, y0 + (y1 - y0) // 2)))
+        want = _ref_ears[key]
+        if not want:  # 귀가 없는 캐릭터 (칫솔·괴물) 또는 답을 못 읽음
+            continue
+        got = ear_shapes(Image.open(cand).convert("RGB").crop(tuple(ears[name]["head"])))
+        if got and set(got) - set(want):
+            out.append(f"{name}: 귀 모양이 기준과 다름 ({'/'.join(EAR_KO[e] for e in got)}, 기준 {'/'.join(EAR_KO[e] for e in want)})")
+    return out
+
+
+def ear_marks(checker, r, crefs, lr_refs):
+    """캐릭터별 귀 검사 재료: SAM2에 다시 물어 귀까지 넣은 영역(Checker.wholes)으로 좌우 색 판정(checks.lr_verdict, 좌우가 같은
+    캐릭터는 None)과 귀 모양 질문(_keyframe의 ear_problems)에 보낼 머리 상자(원래 그림 좌표). 못 찾은 캐릭터는 뺀다."""
+    import checks
+
+    out = {}
+    for (name, _), mask in zip(crefs, r["masks"]):
+        if mask is None or name not in r["boxes"]:
+            continue
+        whole = checker.wholes(r["frame"], [mask])[0]
+        out[name] = {"lr": checks.lr_verdict(r["frame"], whole, lr_refs[name]) if lr_refs[name] else None,
+                     "head": [round(v * r["ratio"]) for v in checks.head_box(whole)]}
+    return out
+
+
 def kf_unscored(proj):
     """아직 검수 점수가 없는 키프레임 후보 수."""
     return sum(1 for d in (proj / "scenes").glob("*") for c in d.glob("kf*_*.png") if c.name not in (_load(d / "kf_scores.json") or {}))
@@ -3151,8 +3230,10 @@ def keyframe_score(proj, limit=KF_SCORE_BATCH):
     """키프레임 후보마다 등장 캐릭터 원본과의 DINOv2 유사도를 매긴다 (별도 프로세스에서 실행).
     CHAR_CHECK면 SAM2로 캐릭터를 하나씩 찾아 원본과 비교해 가장 낮은 값을 점수로 쓰고(컷 전환이라 CUT_CHAR_SIM_MIN으로 엄격하게),
     두 캐릭터가 합쳐졌는지·같은 캐릭터가 두 번 나왔는지 본다 (kf_chars.json). SAM2로 보는 후보는 limit장까지 (KF_SCORE_BATCH)."""
+    import checks
+
     embed, checker = _dino(), None
-    n_chars, refs = len(characters(proj)), {}
+    n_chars, refs, lr_refs = len(characters(proj)), {}, {}
     for s in _load(proj / "manifest.json")["scenes"]:
         d = scene_dir(proj, s["id"])
         new = sorted(d.glob("kf*_*.png"))
@@ -3172,9 +3253,15 @@ def keyframe_score(proj, limit=KF_SCORE_BATCH):
             new, limit = new[:limit], limit - len(new[:limit])
             checker = checker or _checker(embed)
             found = _load(d / "kf_chars.json") or {}
+            crefs = char_refs(proj, who)
+            for name, ref in crefs:
+                if name not in lr_refs:
+                    lr_refs[name] = checks.lr_reference(ref)
             for c in new:
-                r = checker.find(Image.open(c).convert("RGB"), char_refs(proj, who), CUT_CHAR_SIM_MIN)
-                found[c.name] = {"sims": r["sims"], "problems": r["problems"]}
+                r = checker.find(Image.open(c).convert("RGB"), crefs, CUT_CHAR_SIM_MIN)
+                found[c.name] = {"sims": r["sims"], "problems": r["problems"], "ears": ear_marks(checker, r, crefs, lr_refs)}
+                found[c.name]["problems"] += [f"{n}: 좌우 바뀜 (한쪽에만 있는 귀·무늬 색이 반대쪽에)" for n, e in found[c.name]["ears"].items()
+                                              if e["lr"] == "flip"]
             _save(d / "kf_chars.json", found)
         for c in new:
             # 화면 전체 유사도는 배경이 좌우한다 (욕실 0.2, 풀밭 0.8). 캐릭터별 검수가 있으면 잘라 본 캐릭터 유사도로 줄 세운다
