@@ -2195,7 +2195,7 @@ assert p._upload(red) == p._upload(red.copy()) != p._upload(blue) and len(set(po
 p.httpx.post = real_post
 
 
-# 키프레임 검수는 프로세스마다 SAM2로 KF_SCORE_BATCH장까지만 본다 (SAM2 메모리가 그림마다 쌓여 8~12장째에 멈췄다)
+# 키프레임 검수는 한 번에 모든 후보를 본다 (SAM2 마스크 거르기를 CPU로 옮겨 메모리가 쌓이지 않는다)
 d = Path(tempfile.mkdtemp())
 for i in (0, 1):
     (d / f"scenes/{i:03d}").mkdir(parents=True)
@@ -2214,11 +2214,10 @@ class _FakeChecker:
 p._dino, p._checker = (lambda: (lambda ims: None)), (lambda embed: _FakeChecker())
 p.characters, p.ref_image = (lambda proj: [None]), (lambda proj, who: None)
 p.char_refs = lambda proj, who: [("a", Image.new("RGB", (8, 8), (200, 100, 50)))]  # 좌우가 같아 색 검사는 안 한다
-assert p.kf_unscored(d) == 6
-p.keyframe_score(d, limit=4)
-assert len(seen) == 4 and p.kf_unscored(d) == 2
-p.keyframe_score(d, limit=4)
-assert len(seen) == 6 and p.kf_unscored(d) == 0
+p.keyframe_score(d)
+assert len(seen) == 6 and all(len(p._load(d / f"scenes/{i:03d}/kf_scores.json")) == 3 for i in (0, 1))
+p.keyframe_score(d)
+assert len(seen) == 6  # 채점한 후보는 다시 보지 않는다
 p._dino, p._checker, p.characters, p.ref_image, p.char_refs = real_kf
 
 

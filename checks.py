@@ -270,6 +270,12 @@ class Checker:
         # 점으로 묻는 그림 모델은 마스크 생성 파이프라인의 것(같은 Sam2Model)을 같이 쓰고, 영상 모델은 영상 검수(track)에서 처음 쓸 때 올린다.
         # 키프레임 검수는 영상 모델을 안 쓰는데 매번 세 모델을 올려 5.6초 걸렸다 (이렇게 하면 2.4초)
         self.image = self.amg.model
+        # 마스크 거르기(filter_masks)부터는 CPU에서: 그림마다 남는 마스크 수가 달라 MPS가 텐서 크기마다 따로 잡아 두는 메모리가 쌓여
+        # 그림 8~12장째에 47GB로 멈췄다 (텐서는 0.7GB로 일정, 같은 그림을 되풀이하면 늘지 않음, empty_cache로 안 비워짐).
+        # CPU로 옮기니 16장 내내 4GB, 결과는 같고 한 장 5.5초 → 3.7초 (2026-12)
+        proc, filter_masks = self.amg.image_processor, self.amg.image_processor.filter_masks
+        proc.filter_masks = lambda *a, **k: filter_masks(*(x.cpu() if torch.is_tensor(x) else x for x in a),
+                                                         **{n: v.cpu() if torch.is_tensor(v) else v for n, v in k.items()})
         self.iproc = Sam2Processor.from_pretrained(sam_model)
         self.video = self.vproc = None
 

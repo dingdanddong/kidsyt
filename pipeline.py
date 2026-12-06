@@ -3001,10 +3001,7 @@ def keyframes(proj):
                 next(job)  # 후보를 만들고 검수를 기다린다
             if jobs:
                 comfy_free()  # 검수(DINOv2·VLM) 전에 이미지 모델을 내린다 (영상 검수와 같이). 다음 묶음에서 다시 올린다
-                while n := kf_unscored(proj):  # 프로세스마다 KF_SCORE_BATCH장씩 (SAM2 메모리)
-                    _sub("kfscore", proj)
-                    if kf_unscored(proj) >= n:
-                        raise RuntimeError("키프레임 검수(kfscore)가 후보를 하나도 채점하지 못했습니다.")
+                _sub("kfscore", proj)
                 with llm(vlm_model()):
                     for k, job in list(jobs.items()):
                         try:
@@ -3228,12 +3225,6 @@ def _checker(embed):
     return checks.Checker(embed, SAM_MODEL, CHAR_LIMITS)
 
 
-# SAM2 검수기(Checker.find)는 그림 한 장마다 MPS 메모리를 3~8GB씩 쌓고 gc·torch.mps.empty_cache로도 줄지 않아, 후보 8~12장째에
-# 메모리 부족으로 멈췄다 (24장 묶음, 2026-12). 프로세스마다 이만큼만 보고 끝내면 메모리가 운영체제로 돌아간다 (keyframes가 다시 부른다).
-# ponytail: 새는 곳을 찾지 않고 프로세스를 끊는다. 찾으면 늘리거나 없앤다
-KF_SCORE_BATCH = 4
-
-
 # 귀 모양 질문 (VLM). 기준 그림이나 '기준은 늘어진 귀' 같은 설명을 같이 주면 VLM이 그 말을 따라 116장 모두 '늘어진 귀'라고 답했다.
 # 머리 부분만 주고 모양만 물으면 고양이 귀로 바뀐 퐁퐁이를 잡았다. 머리핀(엄마)·돌아서 가려진 뒤쪽 귀를 '선 귀'로 착각해서 마지막 두 문장을
 # 넣었다 (2026-12 시험: 116장 중 고양이 귀 1장과 곰 인형을 캐릭터로 잡은 1장만 걸림). 기준 그림에도 같은 질문을 해 기대 모양을 정한다
@@ -3333,15 +3324,10 @@ def keyframe_crops(proj):
         print(f"키프레임 씬 {int(d.name) + 1}: 허리 위로 잘라 키움", flush=True)
 
 
-def kf_unscored(proj):
-    """아직 검수 점수가 없는 키프레임 후보 수."""
-    return sum(1 for d in (proj / "scenes").glob("*") for c in d.glob("kf*_*.png") if c.name not in (_load(d / "kf_scores.json") or {}))
-
-
-def keyframe_score(proj, limit=KF_SCORE_BATCH):
+def keyframe_score(proj):
     """키프레임 후보마다 등장 캐릭터 원본과의 DINOv2 유사도를 매긴다 (별도 프로세스에서 실행).
     CHAR_CHECK면 SAM2로 캐릭터를 하나씩 찾아 원본과 비교해 가장 낮은 값을 점수로 쓰고(컷 전환이라 CUT_CHAR_SIM_MIN으로 엄격하게),
-    두 캐릭터가 합쳐졌는지·같은 캐릭터가 두 번 나왔는지 본다 (kf_chars.json). SAM2로 보는 후보는 limit장까지 (KF_SCORE_BATCH)."""
+    두 캐릭터가 합쳐졌는지·같은 캐릭터가 두 번 나왔는지 본다 (kf_chars.json)."""
     import checks
 
     embed, checker = _dino(), None
@@ -3360,9 +3346,6 @@ def keyframe_score(proj, limit=KF_SCORE_BATCH):
         if who not in refs:
             refs[who] = embed([ref_image(proj, who)])
         if CHAR_CHECK and not detail(s):  # 부분 클로즈업은 캐릭터 전체를 찾을 수 없다 (화면 전체 유사도로 줄만 세운다)
-            if limit <= 0:
-                return  # 나머지는 다음 프로세스에서
-            new, limit = new[:limit], limit - len(new[:limit])
             checker = checker or _checker(embed)
             found = _load(d / "kf_chars.json") or {}
             crefs = char_refs(proj, who)
@@ -3410,6 +3393,9 @@ def flicker(frames):
     return float(diffs.max() / (np.median(diffs) + 1))
 
 
+DINO_BATCH = 16
+
+
 def _dino():
     """DINOv2 이미지 임베딩 함수. torch를 올리므로 별도 프로세스(_sub)에서만 쓴다."""
     import torch
@@ -3419,10 +3405,14 @@ def _dino():
     proc = AutoImageProcessor.from_pretrained(DINO_MODEL)
     model = AutoModel.from_pretrained(DINO_MODEL).to(device).eval()
 
-    def embed(images):
-        with torch.no_grad():
-            out = model(**proc(images=images, return_tensors="pt").to(device)).pooler_output
-        return torch.nn.functional.normalize(out, dim=-1)
+    def embed(images):  # 늘 DINO_BATCH장씩 (모자라면 마지막 그림으로 채운다): 묶음 크기가 매번 다르면 MPS 메모리가 크기마다 쌓였다
+        outs = []
+        for i in range(0, len(images), DINO_BATCH):
+            chunk = list(images[i:i + DINO_BATCH])
+            with torch.no_grad():
+                out = model(**proc(images=chunk + chunk[-1:] * (DINO_BATCH - len(chunk)), return_tensors="pt").to(device)).pooler_output
+            outs.append(out[:len(chunk)])
+        return torch.nn.functional.normalize(torch.cat(outs), dim=-1)
 
     return embed
 
@@ -4253,14 +4243,12 @@ def bg_mask_todo(proj, scenes):
     return todo
 
 
-def bg_masks(proj, limit=KF_SCORE_BATCH):
+def bg_masks(proj):
     """배경을 흐릴 영상마다 처음·가운데·끝 프레임의 캐릭터 영역(SAM2 find → wholes)을 합쳐 bgmask.npz로 (별도 프로세스).
-    SAM2 메모리가 그림마다 쌓여(KF_SCORE_BATCH) 프로세스마다 limit장까지만 본다. 한 프레임도 못 찾으면 흐리지 않는다(전부 캐릭터)."""
+    한 프레임도 못 찾으면 흐리지 않는다(전부 캐릭터)."""
     scenes = _load(proj / "manifest.json")["scenes"]
     n_chars, checker = len(characters(proj)), None
     for s in bg_mask_todo(proj, scenes):
-        if limit < 3:
-            return  # 나머지는 다음 프로세스에서
         clip = scene_dir(proj, s["id"]) / "clip.mp4"
         w, h, _ = grade.probe(clip)
         frames = grade.read_frames(clip, w, h)
@@ -4271,7 +4259,6 @@ def bg_masks(proj, limit=KF_SCORE_BATCH):
             if r["masks"][0] is not None:
                 whole = checker.wholes(r["frame"], r["masks"][:1])[0]
                 union = whole if union is None else union | whole
-        limit -= 3
         np.savez_compressed(scene_dir(proj, s["id"]) / BG_MASK, mask=union if union is not None else np.ones((h, w), bool),
                             key=clip.stat().st_mtime_ns)
 
@@ -4478,10 +4465,8 @@ def compose(proj, quality=None):
     title, logo = brand(proj, "title"), brand(proj, "logo")
     title_end = title_span(proj) if title else 0.0
     used, inputs, parts = set(), [], []
-    while n := len(bg_mask_todo(proj, scenes)):  # 배경을 흐릴 영상의 캐릭터 영역 (SAM2, 프로세스마다 몇 장씩)
+    if bg_mask_todo(proj, scenes):  # 배경을 흐릴 영상의 캐릭터 영역 (SAM2)
         _sub("bgmask", proj)
-        if len(bg_mask_todo(proj, scenes)) >= n:
-            raise RuntimeError("배경 흐림용 캐릭터 영역(bgmask)을 하나도 만들지 못했습니다.")
     graded = grade_clips(proj, scenes)  # 생성 영상 후보정 (키프레임에 맞추기). 같은 배경 색 맞추기도 후보정한 영상으로 잰다
     fixes = color_fixes(proj, scenes)
     half = round(overlays.TRANS_SEC / 2 * FPS)  # 겹치는 전환에서 컷 앞뒤로 늘리는 프레임
