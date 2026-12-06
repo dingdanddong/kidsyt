@@ -1960,11 +1960,11 @@ says = ["퐁퐁이는 과자를 좋아해요", "엄마가 칫솔을 들고 오�
 _, solo = p.fix_story(talk, 6, 2, p.TALE_SHOT_MAX, says)
 assert [x["cast"] for x in solo] == [[1], [2], [1], [1], [1], [1]], solo
 assert [x["shot"] for x in solo] == [True, True, True, False, True, False]
-assert [(x["positions"], x["gaze"]) for x in solo] == [(["left"], "right"), (["right"], "left"), (["left"], "right"),
-                                                      (["left"], "right"), (["center"], "camera"), (["center"], "camera")]
+assert [x["positions"] for x in solo] == [["left"], ["right"], ["left"], ["left"], ["center"], ["center"]]
+assert all("gaze" not in x for x in solo)  # 몸 돌림 시선 문장은 퐁퐁이 귀 색을 뒤집어 넣지 않는다
 _, ins = p.fix_story(talk, 6, 2, p.TALE_SHOT_MAX, says, inserts=True)
 assert [x["cast"] for x in ins] == [[1], [2], [1], [], [1], [1]] and [x["shot"] for x in ins][3:] == [True, True, False]
-assert ins[3]["positions"] == [] and "gaze" not in ins[3] and ins[4]["gaze"] == "camera"  # 인서트 건너 앞 컷도 퐁퐁이라 상대 없음
+assert ins[3]["positions"] == [] and ins[4]["positions"] == ["center"]  # 인서트 건너 앞 컷도 퐁퐁이라 상대 없음
 assert [x["cast"] for x in p.fix_story(talk, 6, 2)[1]][:3] == [[1], [1, 2], [1, 2]]  # 동요는 그대로 여럿
 # 대사 씬은 화자 한 명 (LLM이 적은 번호·설명보다 먼저): 3번 씬은 LLM이 퐁퐁이를 먼저 적었어도 엄마 대사라 엄마
 assert [x["cast"] for x in p.fix_story(talk, 6, 2, p.TALE_SHOT_MAX, says, speakers=[None, 2, 2, None, None, None])[1]][:3] == \
@@ -1998,8 +1998,15 @@ real_ask3, p._ask = p._ask, (lambda *a: st3)
 p._plan_story(tm3, [(None, "a")], "x")
 p._ask = real_ask3
 assert [s.get("static") for s in tm3["scenes"]] == ["auto", True, "auto"]
-assert p.layout(["the fluffball"], [1], ["left"], "right") == ("The fluffball on the left side of the picture, its body turned "
-                                                              "three-quarters toward the right side of the picture, looking to the right.")
+assert p.layout(["the fluffball"], [1], ["left"]) == "The fluffball on the left side of the picture."
+# 동화 장면 문장의 좌우·몸 돌림 구절은 지우고 왼발·오른손 같은 말은 둔다 (2026-12 시험에서 LLM이 쓴 문장들)
+assert p.strip_sides("The fluffball stands in the bedroom, looking slightly to the left, with its head tilted.") == \
+    "The fluffball stands in the bedroom, with its head tilted."
+assert p.strip_sides("The fluffball stands, its body turned three-quarters toward the right, arms crossed.") == \
+    "The fluffball stands, arms crossed."
+assert p.strip_sides("The hero is positioned in the right side of the frame. It smiles.") == "It smiles."
+assert p.strip_sides("The fluffball raises its left paw and waves.") == "The fluffball raises its left paw and waves."
+assert "3/4" not in p.TALE_KEYFRAME_FIELD and "left, right, turned, facing" in p.TALE_KEYFRAME_FIELD
 assert "[]" in p.TALE_STORY_PROMPT.format(scenario="", total=1, n_chars=1, characters="", scene_list="", emotions="",
                                           inserts=p.TALE_INSERT)
 d = Path(tempfile.mkdtemp())

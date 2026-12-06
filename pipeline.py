@@ -1040,9 +1040,10 @@ DETAIL_SHOT = "extreme close-up"
 CAMERA_ANGLES = ["eye level", "low angle", "high angle"]
 POSITIONS = {"left": 0.2, "center": 0.5, "right": 0.8}  # 화면 가로 위치 → 가운데 x (영역 분할 띠 경계를 정한다)
 POSITION_WORDS = {"left": "on the left side", "center": "in the middle", "right": "on the right side"}
-# 동화 1인 컷의 시선 (face_off): 대화하는 두 캐릭터를 따로 그려도 서로 마주 보게 몸을 3/4쯤 돌린다. 정면(camera)은 문장 없음
-GAZE_WORDS = {"right": "its body turned three-quarters toward the right side of the picture, looking to the right",
-              "left": "its body turned three-quarters toward the left side of the picture, looking to the left"}
+# 동화 장면 문장에서 지우는 좌우·몸 돌림 구절. 몸을 3/4 돌려 마주 보게 하는 문장을 넣었더니 퐁퐁이 귀 색(왼쪽 복숭아, 오른쪽 보라)이
+# 6장 모두 뒤집혔다. 빼니 6/6, 기획 LLM에게 쓰지 말라고 해도 남는 구절이 있어 지운다 (2026-12 시험). 왼발·오른손 같은 말은 두고 방향만
+SIDE_WORDS = re.compile(r",?\s*[^,.]*\b(?:(?:to|toward|towards|on|in|at)\s+(?:the\s+)?(?:left|right)\b|three-quarters?|turned\s+(?:to|toward))"
+                        r"[^,.]*", re.I)
 # 동화에서 이동·사건이 시작되는 내레이션 (화장실로 달려갔어요, 그러던 어느 날, 갑자기): 앞 컷에 묶지 않고 새 컷 (fix_story)
 MOVE_KO = re.compile(r"갔|왔|달려|뛰어|도망|나타|숨었|숨어|갑자기|어느 날")
 
@@ -1386,8 +1387,8 @@ TALE_SCENE_PROMPT = """너는 어린이(만 3~7세)용 2D 애니메이션 동화
   캐릭터가 바뀐다."""
 
 TALE_KEYFRAME_FIELD = f"""- keyframe_prompt: 이 컷 첫 장면 이미지 프롬프트, 영어 2~3문장. 등장 캐릭터가 배경 속에서 이 씬의 행동을 막 시작한
-  자세: 내레이션이 말하는 장면이 그림 한 장으로도 보이게 몸 방향, 팔다리·머리 위치, 닿아 있는 물건을 쓴다.
-  캐릭터 얼굴이 화면 쪽으로 보이게 한다 (등장 캐릭터에 looking to the left/right가 있으면 몸을 그쪽으로 3/4쯤 돌리고 얼굴은 보이게).
+  자세: 내레이션이 말하는 장면이 그림 한 장으로도 보이게 팔다리·머리 위치, 닿아 있는 물건을 쓴다.
+  캐릭터 얼굴이 화면 쪽으로 보이게 한다. 왼쪽·오른쪽 방향과 몸을 돌리는 말(left, right, turned, facing)은 쓰지 않는다.
   {{face}} {{style}}"""
 # 인서트 컷을 켠 동화 (settings.json "insert_cuts"): 캐릭터 없이 물건·장소만 보여 주는 컷도 받는다 (TALE_STORY_PROMPT의 characters)
 TALE_INSERT = " 캐릭터 없이 물건·장소만 보여 주는 인서트 컷은 빈 목록 [] (내레이션이 물건·장소를 말할 때만, 드물게)."
@@ -1685,13 +1686,18 @@ def mentioned(text, names):
     return [k for _, k in sorted((low.find(n.lower()), k) for k, n in enumerate(names, 1) if n.lower() in low)]
 
 
-def layout(names, who, positions=None, gaze=None):
+def strip_sides(text):
+    """장면 문장에서 좌우·몸 돌림 구절을 지운다 (SIDE_WORDS). 문장이 통째로 지워져 남는 마침표·쉼표와 그 앞 공백도 정리한다."""
+    text = re.sub(r"(^|[.!?])\s*[.,]", r"\1", SIDE_WORDS.sub("", text))
+    return re.sub(r"\s+([.,])", r"\1", text).strip()
+
+
+def layout(names, who, positions=None):
     """캐릭터는 늘 번호순으로 화면 왼쪽부터 선다. 컷이 바뀌어도 자리가 같아야 아이가 헷갈리지 않는다 (180도 규칙).
-    positions(씬 그래프, who 순서의 left·center·right)가 있으면 자리도 적는다. 혼자면 자리만 (동화 1인 컷은 시선 gaze도)."""
+    positions(씬 그래프, who 순서의 left·center·right)가 있으면 자리도 적는다. 혼자면 자리만."""
     if positions and len(positions) == len(who):
         spots = [f"{names[k - 1]} {POSITION_WORDS[pos]}" for k, pos in zip(who, positions)]
-        look = f", {GAZE_WORDS[gaze]}" if gaze in GAZE_WORDS else ""
-        return (f"{spots[0][0].upper()}{spots[0][1:]} of the picture{look}." if len(who) == 1
+        return (f"{spots[0][0].upper()}{spots[0][1:]} of the picture." if len(who) == 1
                 else "From left to right: " + ", ".join(spots) + ".")
     return "From left to right: " + ", ".join(names[k - 1] for k in who) + "." if len(who) > 1 else ""
 
@@ -1794,8 +1800,8 @@ def fix_story(raw, n_scenes, n_chars, shot_max=SHOT_MAX, lines=None, inserts=Fal
 
 
 def face_off(out):
-    """동화 1인 컷의 자리·시선 (180도 규칙). 같은 장소에서 바로 앞 1인 컷(없으면 뒤 컷)에 다른 캐릭터가 나오면 대화로 보고,
-    번호가 작은 쪽은 왼쪽에 서서 오른쪽을, 큰 쪽은 오른쪽에 서서 왼쪽을 본다 (따로 그려도 마주 본다). 그 밖은 가운데에서 정면.
+    """동화 1인 컷의 자리 (180도 규칙). 같은 장소에서 바로 앞 1인 컷(없으면 뒤 컷)에 다른 캐릭터가 나오면 대화로 보고,
+    번호가 작은 쪽은 왼쪽, 큰 쪽은 오른쪽에 선다. 그 밖은 가운데. 시선(몸 돌림) 문장은 귀 색을 뒤집어 넣지 않는다 (SIDE_WORDS).
     컷 안 씬은 컷 첫 씬과 같은 자리 (컷 첫 그림을 고쳐 그린다). 인서트 컷(캐릭터 없음)은 건너뛰고 그 앞뒤를 잇는다."""
     starts = [i for i, f in enumerate(out) if f["shot"]]
     cuts = [out[a:b] for a, b in zip(starts, starts[1:] + [len(out)])]
@@ -1805,9 +1811,9 @@ def face_off(out):
         # ponytail: 바로 앞(없으면 뒤) 1인 컷 하나만 본다. 셋이 번갈아 나오면 두 명이 같은 쪽에 설 수 있다 (그때는 대화 상대를 콘티에서 받는다)
         mate = next((d[0]["cast"][0] for d in solo[max(j - 1, 0):j] + solo[j + 1:j + 2]
                      if d[0]["location"] == loc and d[0]["cast"][0] != k), None)
-        pos, gaze = ("center", "camera") if mate is None else ("left", "right") if k < mate else ("right", "left")
+        pos = "center" if mate is None else "left" if k < mate else "right"
         for f in c:
-            f["positions"], f["gaze"] = [pos], gaze
+            f["positions"] = [pos]
 
 
 # 어떤 몸에도 있는 부위(몸통·머리)로 하는 느린 동작. 예전 기본값(hops, spins around once)은 모든 씬이 뛰고 도는 원인이 됐다
@@ -2010,10 +2016,10 @@ def _plan_story(m, chars, scenario, views=None, inserts=False):
     story, per_scene = fixed
     m["story"] = story
     for s, f in zip(scenes, per_scene):
-        for k in ("keyframe_prompt", "keyframe_cast", "spots", "motion_prompt", "pace", "gaze"):  # 콘티가 바뀌었으니 프롬프트는 새로 쓴다
+        for k in ("keyframe_prompt", "keyframe_cast", "spots", "motion_prompt", "pace"):  # 콘티가 바뀌었으니 프롬프트는 새로 쓴다
             s.pop(k, None)
         s.update(f, background=story["locations"][f["location"] - 1],
-                 layout=layout(story["characters"], f["cast"], f["positions"], f.get("gaze")))
+                 layout=layout(story["characters"], f["cast"], f["positions"]))
         if tale_mode and s.get("static") is not True:  # 사람이 편집기에서 고른 정지 컷(True)은 그대로 둔다
             if auto_still(f, per_scene[s["id"] - 1] if s["id"] else None):
                 s["static"] = "auto"
@@ -2061,8 +2067,7 @@ def _plan_scene(s, m, scenario, views=None, style=STYLE):
         emotions=emotion_names(s, names) or "-",
         background=s["background"],
         cast=", ".join(names[k - 1] + (f" ({pos})" if pos else "") for k, pos in
-                       zip(s["cast"], s.get("positions") or [None] * len(s["cast"])))
-             + (f", {GAZE_WORDS[s['gaze']]}" if s.get("gaze") in GAZE_WORDS else ""),
+                       zip(s["cast"], s.get("positions") or [None] * len(s["cast"]))),
         camera=s.get("camera") or "-",
         pace=PACE[pace(s)][0],
         moves=moves_text(m, s["cast"]) or "-",
@@ -2077,6 +2082,8 @@ def _plan_scene(s, m, scenario, views=None, style=STYLE):
         out = _ask(ask, schema, 8192)
         if "motion_prompt" in out:  # 카메라는 고정이라 LLM이 쓴 카메라 문장은 지운다 (지우고 남는 게 없으면 그대로 둔다)
             out["motion_prompt"] = CAMERA_SENT.sub("", out["motion_prompt"]).strip() or out["motion_prompt"]
+        if tale_mode and "keyframe_prompt" in out:
+            out["keyframe_prompt"] = strip_sides(out["keyframe_prompt"])
         if not (why := prompt_problems([out.get(k, "") for k in keys], out.get("motion_prompt", ""), lyric, tale_mode)):
             break
         print(f"씬 {s['id'] + 1} 프롬프트에 {why}이 있어 "
@@ -4402,7 +4409,7 @@ def stop(proj):
 
 
 PLAN_FIELDS = ("description", "background", "keyframe_prompt", "keyframe_cast", "motion_prompt", "shot", "location", "cast",
-               "layout", "camera", "positions", "gaze", "emotions", "pace", "overlay_text", "effect", "transition", "keyframe_prompt_ko",
+               "layout", "camera", "positions", "emotions", "pace", "overlay_text", "effect", "transition", "keyframe_prompt_ko",
                "motion_prompt_ko", "edited", "memo", "memo_id", "start_override", "end_override",
                "characters", "link", "bg", "spots")  # characters·link는 예전 형식
 
@@ -4798,7 +4805,7 @@ def set_scene_prompts(proj, i, bg=None, situation=None):
             s.pop(k, None)
         if (who := mentioned(s["keyframe_prompt"], names)) != s.get("cast"):
             s["cast"] = who
-            for k in ("positions", "gaze", "emotions", "layout"):
+            for k in ("positions", "emotions", "layout"):
                 s.pop(k, None)
     new_shots = [t for t in scenes[max(i, 1):i + 2] if not is_shot(t) and t.get("cast") != scenes[t["id"] - 1].get("cast")]
     for t in new_shots:
