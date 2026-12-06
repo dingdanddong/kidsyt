@@ -2289,4 +2289,8 @@ assert abs(np.abs(p.level(y, p.TALE_LUFS - 6)).max() - 0.1 * 10 ** (6 / 20)) < 1
 assert abs(np.abs(p.level(y, p.TALE_LUFS + 6)).max() - 0.1 / 10 ** (6 / 20)) < 1e-3
 assert np.abs(p.level(y * 9, p.TALE_LUFS - 12)).max() <= 0.98 + 1e-6 and np.abs(p.level(y, p.TALE_LUFS - 40)).max() < 0.41
 
+# 미디엄 샷은 화면에 들어오는 몸(허리 위)을 적는다
+assert p.camera_text({"camera": "medium shot, eye level"}).startswith("Camera: medium shot, eye level, framed from the waist up")
+assert p.camera_text({"camera": "full shot, eye level"}) == "Camera: full shot, eye level."
+
 print("ok")

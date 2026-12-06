@@ -1777,11 +1777,19 @@ def fix_emotions(raw_chars, raw_emotions, who):
     return [got.get(k, first) for k in who]
 
 
+# 샷 크기만 적으면(Camera: medium shot) 그림 모델이 전신을 그렸다. 화면에 무엇이 들어오고 나가는지 적으니 캐릭터가 조금 커졌지만
+# 6장 중 대부분은 아직 발까지 보였다 (2026-12 시험. 배경 판을 50%로 더 가깝게 잘라 넣어도 방을 다시 넓게 그렸다, 학습 그림이 대부분 전신).
+# 허리 위를 확실히 하려면 키프레임을 잘라 키워야 한다 (남은 일)
+FRAMING = {"medium shot": "framed from the waist up: the head and upper body fill most of the frame, and the legs and feet are out of "
+                          "the frame"}
+
+
 def camera_text(s):
     """씬 그래프의 카메라 → 키프레임 프롬프트 문장 (예전 기획은 없음)."""
     if detail(s):
         return f"Camera: {s['camera']}, only one part of the character's body fills the whole frame."
-    return f"Camera: {s['camera']}." if s.get("camera") else ""
+    frame = FRAMING.get(str(s.get("camera", "")).split(",")[0].strip())
+    return f"Camera: {s['camera']}" + (f", {frame}." if frame else ".") if s.get("camera") else ""
 
 
 def detail(s):
