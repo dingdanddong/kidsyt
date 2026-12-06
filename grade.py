@@ -18,7 +18,10 @@
 --up: 후보정한 프레임을 Real-ESRGAN realesr-animevideov3(BSD-3, 4배)로 키운 뒤 높이 UP_H로 줄인다. lanczos + cas보다 선이 단단하다
 (키프레임보다 날카롭다는 것을 알고 고름). 4:4:4로 써서 색 경계를 지킨다 (최종은 어차피 4:2:0이지만 경계 오차 −11%).
 
-실행: python grade.py <원본 영상> <결과 영상> [시작 그림] [끝 그림] [--up]  (pipeline.grade_clips가 씬마다 따로 띄운다)
+--blur <영역.npz> <세기>: 캐릭터 영역(조금 넓혀서) 밖을 모든 프레임에서 흐린다 (동화 미디엄·클로즈업의 배경, 세기는 원본 영상 크기
+기준 픽셀이라 키운 만큼 키운다). 확대 뒤에 흐려야 확대 모델이 흐린 배경을 다시 날카롭게 하지 않는다.
+
+실행: python grade.py <원본 영상> <결과 영상> [시작 그림] [끝 그림] [--up] [--blur 영역.npz 세기]  (pipeline.grade_clips가 씬마다 따로 띄운다)
 """
 
 import hashlib
@@ -216,7 +219,26 @@ def write_frames(frames, path, fps):
     raise RuntimeError(f"후보정 영상을 쓰지 못했습니다: {path}")
 
 
-def grade_clip(src, dst, start_image=None, end_image=None, g=GRADE, up=False):
+BLUR_GROW = 0.03  # 배경을 흐릴 때 캐릭터 영역을 화면 높이의 이만큼 넓힌다 (털·움직인 앞발까지)
+
+
+def blur_background(frames, mask, radius):
+    """[N, H, W, 3] uint8의 캐릭터 영역(mask, 아무 크기) 밖을 radius로 흐린다. 경계는 부드럽게."""
+    from PIL import ImageFilter
+
+    h, w = frames.shape[1:3]
+    m = Image.fromarray(np.asarray(mask, np.uint8) * 255).resize((w, h), Image.NEAREST)
+    a = np.asarray(m.filter(ImageFilter.MaxFilter(2 * round(BLUR_GROW * h / 2) + 1)).filter(ImageFilter.GaussianBlur(4 * h / 704)),
+                   np.float32)[..., None] / 255
+    out = np.empty_like(frames)
+    for i, f in enumerate(frames):
+        blurred = np.asarray(Image.fromarray(f).filter(ImageFilter.GaussianBlur(radius)), np.float32)
+        out[i] = (f * a + blurred * (1 - a) + 0.5).astype(np.uint8)
+    return out
+
+
+def grade_clip(src, dst, start_image=None, end_image=None, g=GRADE, up=False, blur=None):
+    """blur: (캐릭터 영역 mask, 세기) 또는 None."""
     w, h, fps = probe(src)
     frames = read_frames(src, w, h)
     labs = [image_lab(x, w, h) if x else None for x in (start_image, end_image)]
@@ -229,14 +251,21 @@ def grade_clip(src, dst, start_image=None, end_image=None, g=GRADE, up=False):
         except (OSError, RuntimeError, ImportError) as e:  # 모델을 못 받거나 못 올려도 후보정한 영상은 쓴다 (합성이 lanczos로 키운다)
             print(f"확대 모델을 쓰지 못해 후보정만 합니다 ({src}): {type(e).__name__} {e}", file=sys.stderr)
             ok = False
+    if blur is not None:
+        out = blur_background(out, blur[0], blur[1] * out.shape[1] / h)
     write_frames(out, dst, fps)
     return ok
 
 
 if __name__ == "__main__":
     try:
-        args = [x for x in sys.argv[1:] if x != "--up"]
-        if not grade_clip(*(args[:2] + [x or None for x in args[2:4]]), up="--up" in sys.argv):
+        argv = sys.argv[1:]
+        blur = None
+        if "--blur" in argv:
+            i = argv.index("--blur")
+            blur, argv = (np.load(argv[i + 1])["mask"], float(argv[i + 2])), argv[:i] + argv[i + 3:]
+        args = [x for x in argv if x != "--up"]
+        if not grade_clip(*(args[:2] + [x or None for x in args[2:4]]), up="--up" in sys.argv, blur=blur):
             sys.exit(3)  # 확대만 실패: pipeline이 이번에만 쓰고 다음 실행에서 다시 만든다
     except (StopIteration, AttributeError, ValueError, subprocess.CalledProcessError, RuntimeError, OSError) as e:
         sys.exit(f"후보정 실패 ({sys.argv[1]}): {type(e).__name__} {e}")  # 읽을 수 없는 영상: pipeline이 원본을 쓴다

@@ -2293,4 +2293,41 @@ assert np.abs(p.level(y * 9, p.TALE_LUFS - 12)).max() <= 0.98 + 1e-6 and np.abs(
 assert p.camera_text({"camera": "medium shot, eye level"}).startswith("Camera: medium shot, eye level, framed from the waist up")
 assert p.camera_text({"camera": "full shot, eye level"}) == "Camera: full shot, eye level."
 
+
+# 동화 1인 미디엄: 고른 키프레임을 허리 위로 잘라 키운다. 상자는 캐릭터 맨 위 조금 위부터 키의 66%까지, 화면 비율, 캐릭터 가운데
+cm = np.zeros((100, 200), bool); cm[10:96, 80:120] = True  # 줄인 크기 (그림은 2배): 키 170
+x0, y0, x1, y1 = p.medium_box(cm, 400, 200)
+assert abs((y1 - y0) - 0.72 * 170) < 1e-6 and abs((x1 - x0) / (y1 - y0) - 2) < 1e-6 and abs((x0 + x1) / 2 - 199) < 1 and abs(y0 - (20 - 0.06 * 170)) < 1e-6
+tiny = np.zeros((100, 200), bool); tiny[40:50, 95:105] = True  # 작은 캐릭터: 2배까지만
+assert abs(p.medium_box(tiny, 400, 200)[3] - p.medium_box(tiny, 400, 200)[1] - 100) < 1e-6
+d = Path(tempfile.mkdtemp())
+(d / "scenes/000").mkdir(parents=True)
+Image.new("RGB", (p.W, p.H), (200, 0, 0)).save(d / "scenes/000/keyframe.png")
+ImageDraw.Draw(im := Image.open(d / "scenes/000/keyframe.png")).rectangle((0, 0, 99, 99), fill=(0, 0, 200)); im.save(d / "scenes/000/keyframe.png")
+p._save(d / "scenes/000/kf_qa.json", {"crop": [0, 0, 200, 110]})
+real_up, p.grade.upscale = p.grade.upscale, lambda fr, out_h: np.stack([np.asarray(Image.fromarray(x).resize((round(x.shape[1] * out_h / x.shape[0]), out_h))) for x in fr])
+p.keyframe_crops(d)
+kf = Image.open(d / "scenes/000/keyframe.png")
+assert kf.size == (p.W, p.H) and kf.getpixel((10, 10))[2] > 150 and p._load(d / "scenes/000/kf_qa.json")["cropped"]  # 파란 모서리가 커졌다
+mt = (d / "scenes/000/keyframe.png").stat().st_mtime_ns
+p.keyframe_crops(d)
+assert (d / "scenes/000/keyframe.png").stat().st_mtime_ns == mt  # 한 번만
+p.grade.upscale = real_up
+# 배경 흐림: 동화 1인 미디엄·클로즈업만, 캐릭터 영역(bgmask.npz)이 없거나 영상이 바뀌면 다시
+p.set_setting(d, "mode", "tale")
+mid, wide, two = ({"id": 0, "cast": [1], "camera": "medium shot, eye level"}, {"id": 0, "cast": [1], "camera": "full shot"},
+                  {"id": 0, "cast": [1, 2], "camera": "medium shot"})
+assert [p.bg_blur(d, x) for x in (mid, wide, two)] == [p.BG_BLUR["medium shot"], None, None] and p.BG_BLUR["medium shot"] == 3.0
+(d / "scenes/000/clip.mp4").write_bytes(b"x")
+assert p.bg_mask_todo(d, [mid]) == [mid] and p.bg_mask_todo(d, [wide]) == []
+np.savez_compressed(d / "scenes/000" / p.BG_MASK, mask=np.ones((4, 4), bool), key=(d / "scenes/000/clip.mp4").stat().st_mtime_ns)
+assert p.bg_mask_todo(d, [mid]) == []
+g1 = p.graded_path(d, mid, [mid]); g0 = p.graded_path(d, wide, [wide])
+assert g1 != g0  # 흐림이 후보정 파일 이름에 들어간다
+# 후보정: 캐릭터 영역 밖만 흐린다 (안은 그대로)
+fr = np.zeros((2, 100, 200, 3), np.uint8); fr[:, :, ::2] = 255
+bm = np.zeros((50, 100), bool); bm[10:40, 10:40] = True
+bb = p.grade.blur_background(fr, bm, 2.0)
+assert (bb[:, 30:70, 30:70] == fr[:, 30:70, 30:70]).all() and bb[:, 60:95, 140:195].std() < 0.3 * fr[:, 60:95, 140:195].std()
+
 print("ok")

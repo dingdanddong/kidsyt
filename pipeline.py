@@ -3011,6 +3011,9 @@ def keyframes(proj):
                             next(job)  # VLM으로 고르고, 모두 미달이면 다음 차례를 기다린다
                         except StopIteration:
                             del jobs[k]
+                            q = _load(scene_dir(proj, k) / "kf_qa.json") or {}
+                            if q.get("crop") and not q.get("cropped"):  # 같은 컷의 다음 씬이 잘린 그림에서 이어지게 바로
+                                _sub("kfcrop", proj)
     finally:
         comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
 
@@ -3109,6 +3112,11 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
         qa["fallback"] = f"키프레임 후보 {len(scores)}개 모두 검수 미달 → 가장 근접한 후보를 썼습니다. 확인하세요."
         if guide := (qa["vlm"].get(picked.name) or {}).get("fix_guide_ko"):
             qa["fix_guide_ko"] = guide
+    mask_f = picked.with_suffix(".mask.npz")
+    if prev is None and (d / "plate.png").exists() and len(who) == 1 and mask_f.exists() \
+            and str(s.get("camera", "")).split(",")[0].strip() == "medium shot":  # 동화 1인 미디엄: 허리 위로 자를 곳 (keyframe_crops)
+        qa["crop"] = [round(v) for v in medium_box(np.load(mask_f)["mask"], *Image.open(picked).size)]
+        qa.pop("cropped", None)
     shutil.copy(picked, d / "keyframe.part.png")
     (d / "keyframe.part.png").rename(d / "keyframe.png")
     qa["selected"] = picked.name
@@ -3277,17 +3285,52 @@ def ear_problems(proj, who, names, chars, cand, ears):
 
 def ear_marks(checker, r, crefs, lr_refs):
     """캐릭터별 귀 검사 재료: SAM2에 다시 물어 귀까지 넣은 영역(Checker.wholes)으로 좌우 색 판정(checks.lr_verdict, 좌우가 같은
-    캐릭터는 None)과 귀 모양 질문(_keyframe의 ear_problems)에 보낼 머리 상자(원래 그림 좌표). 못 찾은 캐릭터는 뺀다."""
+    캐릭터는 None)과 귀 모양 질문(_keyframe의 ear_problems)에 보낼 머리 상자(원래 그림 좌표). 못 찾은 캐릭터는 뺀다.
+    → (캐릭터별 기록, 찾은 캐릭터 영역을 합친 mask(줄인 크기) 또는 None — 미디엄 키프레임을 허리 위로 자를 때 쓴다)"""
     import checks
 
-    out = {}
+    out, union = {}, None
     for (name, _), mask in zip(crefs, r["masks"]):
         if mask is None or name not in r["boxes"]:
             continue
         whole = checker.wholes(r["frame"], [mask])[0]
         out[name] = {"lr": checks.lr_verdict(r["frame"], whole, lr_refs[name]) if lr_refs[name] else None,
                      "head": [round(v * r["ratio"]) for v in checks.head_box(whole)]}
-    return out
+        union = whole if union is None else union | whole
+    return out, union
+
+
+# 동화 1인 미디엄 컷: 문장(FRAMING)·더 가까운 배경 판으로는 허리 위가 안 나와(그림 모델이 전신을 그렸다) 고른 키프레임을 캐릭터 영역
+# 기준으로 허리 위만 잘라 Real-ESRGAN으로 W×H로 키운다. 시험(미디엄 6장): 6/6 허리 위, 1.56~1.80배, 선명도 원래의 88~99%
+# (LANCZOS는 30~40%). 그 키프레임으로 만든 영상은 첫 프레임이 조금 부드럽지만 1080p 후보정 뒤 차이 4% (2026-12)
+CROP_TOP, CROP_WAIST, CROP_MAX_ZOOM = 0.06, 0.66, 2.0  # 머리 위 여백·자를 아래 끝 (캐릭터 키 대비), 최대 확대
+
+
+def medium_box(mask, w, h):
+    """허리 위 자르기 상자 (x0, y0, x1, y1), w×h 그림 좌표. mask(아무 크기)의 캐릭터 맨 위에서 키의 CROP_TOP 위부터 CROP_WAIST까지,
+    화면 비율대로 너비를 정하고 캐릭터를 가운데에. 확대가 CROP_MAX_ZOOM을 넘으면 그만큼만 (캐릭터가 작게 남는다)."""
+    ys, xs = np.nonzero(mask)
+    sy, sx = h / mask.shape[0], w / mask.shape[1]
+    y0, hc = ys.min() * sy, (ys.max() - ys.min()) * sy
+    ch = min(max((CROP_TOP + CROP_WAIST) * hc, h / CROP_MAX_ZOOM), h)
+    cw = ch * w / h
+    x = min(max(xs.mean() * sx - cw / 2, 0), w - cw)
+    y = min(max(y0 - CROP_TOP * hc, 0), h - ch)
+    return x, y, x + cw, y + ch
+
+
+def keyframe_crops(proj):
+    """고르면서 자를 상자를 적어 둔 키프레임(kf_qa.json "crop")을 잘라 Real-ESRGAN으로 W×H로 키운다 (별도 프로세스: torch)."""
+    for d in sorted((proj / "scenes").glob("*")):
+        qa = _load(d / "kf_qa.json") or {}
+        if not qa.get("crop") or qa.get("cropped") or not (d / "keyframe.png").exists():
+            continue
+        crop = np.asarray(Image.open(d / "keyframe.png").convert("RGB").crop(tuple(qa["crop"])))
+        Image.fromarray(grade.upscale(crop[None], out_h=H)[0]).resize((W, H), Image.LANCZOS).save(d / "keyframe.part.png")
+        (d / "keyframe.part.png").replace(d / "keyframe.png")
+        qa["cropped"] = True
+        _save(d / "kf_qa.json", qa)
+        print(f"키프레임 씬 {int(d.name) + 1}: 허리 위로 잘라 키움", flush=True)
 
 
 def kf_unscored(proj):
@@ -3328,7 +3371,10 @@ def keyframe_score(proj, limit=KF_SCORE_BATCH):
                     lr_refs[name] = checks.lr_reference(ref)
             for c in new:
                 r = checker.find(Image.open(c).convert("RGB"), crefs, CUT_CHAR_SIM_MIN)
-                found[c.name] = {"sims": r["sims"], "problems": r["problems"], "ears": ear_marks(checker, r, crefs, lr_refs)}
+                marks, union = ear_marks(checker, r, crefs, lr_refs)
+                found[c.name] = {"sims": r["sims"], "problems": r["problems"], "ears": marks}
+                if union is not None:
+                    np.savez_compressed(c.with_suffix(".mask.npz"), mask=union)
                 found[c.name]["problems"] += [f"{n}: 좌우 바뀜 (한쪽에만 있는 귀·무늬 색이 반대쪽에)" for n, e in found[c.name]["ears"].items()
                                               if e["lr"] == "flip"]
             _save(d / "kf_chars.json", found)
@@ -4172,6 +4218,8 @@ def graded_path(proj, s, scenes=None):
         return None
     key = [[f.stat().st_size, f.stat().st_mtime_ns] if f and f.exists() else None for f in (clip, *grade_refs(proj, s, scenes))]
     key += [grade.GRADE, grade.VERSION] + ([grade.UP_H] if UPSCALE else [])
+    if (blur := bg_blur(proj, s)) and (mask := scene_dir(proj, s["id"]) / BG_MASK).exists():
+        key += [blur, mask.stat().st_mtime_ns]
     return f"{GRADED}/{s['id']:03d}_{hashlib.sha1(json.dumps(key).encode()).hexdigest()[:12]}.mp4"
 
 
@@ -4179,6 +4227,53 @@ def grade_refs(proj, s, scenes=None):
     """후보정 목표 그림: (시작 그림, 끝 그림). 없는 것은 None (끝은 FLF로 고정한 씬만)."""
     start, end = start_image(proj, s, scenes), end_image(proj, s, scenes)
     return (start if start.exists() else None), (end if end and end.exists() else None)
+
+
+# 동화 1인 미디엄·클로즈업 컷의 배경 흐림 (후보정이 1080p로 키운 뒤, 이 세기는 영상 모델 크기 W×H 기준 픽셀). 배경 판·키프레임을
+# 흐려도 영상 모델이 1~2초 안에 다시 또렷하게 그려(선명도 0.78 → 1.91) 컷마다 초점이 맞춰지는 듯했다. 고른 영상의 처음·가운데·끝
+# 캐릭터 영역 밖을 모든 프레임에서 흐리니 영상 내내 일정했다 (2026-12 시험). 미디엄 3.0은 사용자가 영상을 보고 골랐다(1.5는 약함)
+BG_BLUR = {"medium shot": 3.0, "close-up": 4.0}
+BG_MASK = "bgmask.npz"
+
+
+def bg_blur(proj, s):
+    """씬 s 영상의 배경 흐림 세기 (동화 1인 미디엄·클로즈업만) 또는 None."""
+    if not tale(proj) or len(s.get("cast") or []) != 1 or detail(s):
+        return None
+    return BG_BLUR.get(str(s.get("camera", "")).split(",")[0].strip())
+
+
+def bg_mask_todo(proj, scenes):
+    """배경을 흐릴 씬 중 캐릭터 영역(bgmask.npz)이 없거나 영상이 바뀐 씬."""
+    todo = []
+    for s in scenes:
+        clip, f = scene_dir(proj, s["id"]) / "clip.mp4", scene_dir(proj, s["id"]) / BG_MASK
+        if bg_blur(proj, s) and clip.exists() and (not f.exists() or int(np.load(f)["key"]) != clip.stat().st_mtime_ns):
+            todo.append(s)
+    return todo
+
+
+def bg_masks(proj, limit=KF_SCORE_BATCH):
+    """배경을 흐릴 영상마다 처음·가운데·끝 프레임의 캐릭터 영역(SAM2 find → wholes)을 합쳐 bgmask.npz로 (별도 프로세스).
+    SAM2 메모리가 그림마다 쌓여(KF_SCORE_BATCH) 프로세스마다 limit장까지만 본다. 한 프레임도 못 찾으면 흐리지 않는다(전부 캐릭터)."""
+    scenes = _load(proj / "manifest.json")["scenes"]
+    n_chars, checker = len(characters(proj)), None
+    for s in bg_mask_todo(proj, scenes):
+        if limit < 3:
+            return  # 나머지는 다음 프로세스에서
+        clip = scene_dir(proj, s["id"]) / "clip.mp4"
+        w, h, _ = grade.probe(clip)
+        frames = grade.read_frames(clip, w, h)
+        checker = checker or _checker(_dino())
+        union = None
+        for f in (frames[0], frames[len(frames) // 2], frames[-1]):
+            r = checker.find(Image.fromarray(f), char_refs(proj, cast(s, n_chars)), CHAR_SIM_MIN)
+            if r["masks"][0] is not None:
+                whole = checker.wholes(r["frame"], r["masks"][:1])[0]
+                union = whole if union is None else union | whole
+        limit -= 3
+        np.savez_compressed(scene_dir(proj, s["id"]) / BG_MASK, mask=union if union is not None else np.ones((h, w), bool),
+                            key=clip.stat().st_mtime_ns)
 
 
 def grade_clips(proj, scenes):
@@ -4216,8 +4311,10 @@ def grade_clips(proj, scenes):
         if len(running) >= GRADE_JOBS:
             finish()
         part, refs = out[raw].replace(".mp4", ".part.mp4"), grade_refs(proj, scene_of[raw], scenes)
+        blur, mask = bg_blur(proj, scene_of[raw]), scene_dir(proj, scene_of[raw]["id"]) / BG_MASK
         running.append((raw, part, subprocess.Popen([sys.executable, str(Path(grade.__file__).resolve()), raw, part,
-                                                      *(str(f.resolve()) if f else "" for f in refs), *(["--up"] if UPSCALE else [])],
+                                                      *(str(f.resolve()) if f else "" for f in refs), *(["--up"] if UPSCALE else []),
+                                                      *(["--blur", str(mask.resolve()), str(blur)] if blur and mask.exists() else [])],
                                                      cwd=proj)))
     while running:
         finish()
@@ -4381,6 +4478,10 @@ def compose(proj, quality=None):
     title, logo = brand(proj, "title"), brand(proj, "logo")
     title_end = title_span(proj) if title else 0.0
     used, inputs, parts = set(), [], []
+    while n := len(bg_mask_todo(proj, scenes)):  # 배경을 흐릴 영상의 캐릭터 영역 (SAM2, 프로세스마다 몇 장씩)
+        _sub("bgmask", proj)
+        if len(bg_mask_todo(proj, scenes)) >= n:
+            raise RuntimeError("배경 흐림용 캐릭터 영역(bgmask)을 하나도 만들지 못했습니다.")
     graded = grade_clips(proj, scenes)  # 생성 영상 후보정 (키프레임에 맞추기). 같은 배경 색 맞추기도 후보정한 영상으로 잰다
     fixes = color_fixes(proj, scenes)
     half = round(overlays.TRANS_SEC / 2 * FPS)  # 겹치는 전환에서 컷 앞뒤로 늘리는 프레임
@@ -5058,4 +5159,4 @@ if __name__ == "__main__":
         signal.signal(signal.SIGTERM, lambda *_: sys.exit("중지됨"))
         run(proj, sys.argv[4] if sys.argv[3:4] == ["--until"] else None)
     else:
-        {"align": align, "score": score, "kfscore": keyframe_score}[cmd](proj)
+        {"align": align, "score": score, "kfscore": keyframe_score, "kfcrop": keyframe_crops, "bgmask": bg_masks}[cmd](proj)
