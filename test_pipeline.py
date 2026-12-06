@@ -2268,4 +2268,16 @@ assert p.ear_problems(d, [1], ["the pup"], [(d / "pup.png", "")], d / "cand.png"
 assert answers == [] and p.ear_problems(d, [1], ["the pup"], [(d / "pup.png", "")], d / "cand.png", {}) == []
 p.ear_shapes = real_ear
 
+
+# 하품·웃음은 몸짓 예를 들어 다시 묻고, 깔깔·하하는 활짝 웃음 힌트 (동요 가사·동화 내레이션)
+assert "yawn" in p.RETRY_NOTE and "laugh" in p.RETRY_NOTE
+assert p.emotion_hint("퐁퐁이가 깔깔 웃었어요") == "beaming(활짝 웃음)" and "beaming" in p.lyric_hint("하하 웃어요")
+assert p.emotion_hint("퐁퐁이는 칫솔을 들었어요") == ""
+# 캐릭터 설명에 없는 몸 부위: 'no visible tail'은 없는 것, 'a long tail'은 있는 것. 다시 물어도 남으면 그 구절을 지운다
+pup_desc = "A fluffy round animal with floppy ears and it has no visible tail."
+assert p.missing_parts("The fluffball stands, its tail wagging gently.", [pup_desc]) == ["tail"]
+assert p.missing_parts("The germ swishes its tail.", [pup_desc, "A germ with two horns and a long tail."]) == []
+assert p.missing_parts("The fluffball waves both paws.", [pup_desc]) == []
+assert p.drop_parts("The fluffball stands, tail wagging gently. It smiles.", ["tail"]) == "The fluffball stands. It smiles."
+
 print("ok")

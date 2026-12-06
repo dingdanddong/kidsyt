@@ -1118,6 +1118,7 @@ LYRIC_HINTS = [
     (r"심호흡|후후|숨을", "숨을 크게 들이쉬며 가슴을 부풀렸다가 천천히 내쉰다", "calm"),
     (r"똑똑|노크|두드려", "손등으로 문을 똑똑 두드린다", "curious"),
     (r"안녕|반가워|바이바이", "한 손을 들어 천천히 흔든다", "happy"),
+    (r"깔깔|하하|호호|까르르|낄낄|웃음이 터", "어깨를 들썩이며 눈웃음 짓는다", "beaming"),  # 깔깔 웃음에 신남을 골랐다 (2026-12 시험)
     (r"축하", "두 손을 들어 박수를 친다", "excited"),
     (r"잘했|성공|최고|멋쟁이|해냈", "가슴을 펴고 박수를 친다", "proud"),
     (r"빨개|부끄|수줍", "두 손으로 볼을 감싼다", "shy"),
@@ -1225,7 +1226,8 @@ STORY_PROMPT = """너는 유아(만 1~5세)용 동요 2D 애니메이션 연출�
 조건
 - 시나리오의 줄거리와 분위기를 따르고, 장면이 그 씬의 가사 내용과 맞게 한다.
 - 신나는 노래라도 동작은 느리고 또렷하게 짠다. 빠르게 뛰어다니거나 쉴 새 없이 바뀌는 장면은 유아가 따라가지 못한다.
-- description에 노래하기·말하기·웃음소리 같은 입 동작과 따옴표 대사·소리를 쓰지 않는다. 노래·인사·소리를 말하는 가사는
+- description에 노래하기·말하기·웃음소리·하품 같은 입 동작과 따옴표 대사·소리를 쓰지 않는다 (하품 → 두 팔을 위로 뻗으며 눈을 감는다,
+  웃음 → 어깨를 들썩이며 눈웃음 짓는다). 노래·인사·소리를 말하는 가사는
   춤·손 흔들기·몸 흔들기 같은 몸동작으로 쓴다 (다음 단계가 이 설명을 보고 영상 프롬프트를 쓴다).
 - 아이에게 무섭거나 위험한 장면은 넣지 않는다.
 - 캐릭터 설명에 있는 배경 표현(흰 배경, 배경 없음 등)은 원본 사진에 대한 설명일 뿐이니 무시한다."""
@@ -1348,8 +1350,8 @@ TALE_STORY_PROMPT = """너는 어린이(만 3~7세)용 2D 애니메이션 동화
 
 조건
 - 줄거리와 내레이션 순서를 그대로 따르고, 내레이션에 없는 사건이나 인물을 지어내지 않는다.
-- description에 말하기·노래하기·웃음소리 같은 입 동작과 따옴표 대사를 쓰지 않는다. 인사·대답·부르기는 손 흔들기·고개 끄덕이기
-  같은 몸짓으로 쓴다 (내레이터가 대신 읽는다).
+- description에 말하기·노래하기·웃음소리·하품 같은 입 동작과 따옴표 대사를 쓰지 않는다. 인사·대답·부르기는 손 흔들기·고개 끄덕이기
+  같은 몸짓으로 쓴다 (내레이터가 대신 읽는다). 하품은 두 팔을 위로 뻗으며 눈을 감는 몸짓, 웃음은 어깨를 들썩이며 눈웃음 짓는 몸짓으로 쓴다.
 - 빙글 돌기·뒤돌기는 쓰지 않는다 (아이가 캐릭터 얼굴을 계속 볼 수 있어야 한다).
 - 아이에게 무섭거나 위험한 장면은 넣지 않는다. 공룡도 다정하고 귀엽게 보인다.
 - 캐릭터 설명에 있는 배경 표현(흰 배경, 배경 없음 등)은 원본 사진에 대한 설명일 뿐이니 무시한다."""
@@ -1441,9 +1443,13 @@ JUMP = re.compile(r"\b(?:hop(?:s|ping)?|jump(?:s|ing)?|leap(?:s|ing)?)\b", re.I)
 # 카메라 문장: 카메라는 고정이라(CAMERA_STILL) LLM이 쓴 카메라 움직임 문장은 지운다 (다시 묻지 않는다)
 CAMERA_SENT = re.compile(r"(?:^|(?<=[.!?])\s+)[^.!?]*\bcamera\b[^.!?]*[.!?]?", re.I)
 PLAN_TRIES = 3  # 금지 표현이 든 씬 프롬프트를 다시 요청하는 횟수. 끝내 들어 있으면 그대로 쓰고 로그에 남긴다
-RETRY_NOTE = "\n\n앞 답에 {why}이 있었다. 그 낱말 없이 다시 써라 (입 동작은 몸동작으로, 빠른·도는 동작은 얼굴이 보이는 느린 동작으로)."
+# 하품·웃음 장면은 '몸동작으로'만 말하면 yawns·laughs·grin을 3번 다시 써서 5씬이 남았다 (2026-12 시험). 바꿔 쓸 몸짓을 예로 든다
+RETRY_NOTE = ("\n\n앞 답에 {why}이 있었다. 그 낱말 없이 다시 써라 (입 동작은 몸동작으로: yawn → stretches both arms up with eyes "
+              "closed, laugh·grin → shoulders shake with joy and eyes curve into happy crescents. 빠른·도는 동작은 얼굴이 보이는 느린 "
+              "동작으로. 캐릭터 설명에 없는 몸 부위는 빼라).")
 STORY_RETRY = ("\n\n앞 답의 description에 쓰면 안 되는 표현이 있었다: {bad}. 이 씬들의 description을 가사가 말하는 몸동작 하나로 "
-               "다시 써라 (노래·말·소리 → 몸 흔들기·손 흔들기 같은 몸동작, 가만히 서서 둘러보기 → 무언가를 하는 동작, 빠른 동작 → "
+               "다시 써라 (노래·말·소리 → 몸 흔들기·손 흔들기 같은 몸동작, 하품 → stretches both arms up with eyes closed, 웃음 → shoulders "
+               "shake with joy and eyes curve into happy crescents, 가만히 서서 둘러보기 → 무언가를 하는 동작, 빠른 동작 → "
                "천천히 하는 동작, 돌기 → 얼굴이 보이는 동작).")
 
 
@@ -1475,6 +1481,13 @@ def scene_lines(s, lines):
         if sec >= LYRIC_MIN:
             out.append((ln["text"].strip(), sec, ln["start"] >= s["start"] - 0.05))
     return out
+
+
+def emotion_hint(text):
+    """동화 내레이션 한 줄의 표정 힌트 (LYRIC_HINTS의 표정만, 처음 맞는 것): 'beaming(활짝 웃음)'. 없으면 "".
+    몸동작은 동요 가사용이라 동화에는 표정만 알린다."""
+    emo = next((e for pattern, _, e in LYRIC_HINTS if e and re.search(pattern, text or "")), None)
+    return f"{emo}({EMOTIONS[emo]['ko']})" if emo else ""
 
 
 def lyric_hint(text):
@@ -1686,10 +1699,34 @@ def mentioned(text, names):
     return [k for _, k in sorted((low.find(n.lower()), k) for k, n in enumerate(names, 1) if n.lower() in low)]
 
 
-def strip_sides(text):
-    """장면 문장에서 좌우·몸 돌림 구절을 지운다 (SIDE_WORDS). 문장이 통째로 지워져 남는 마침표·쉼표와 그 앞 공백도 정리한다."""
-    text = re.sub(r"(^|[.!?])\s*[.,]", r"\1", SIDE_WORDS.sub("", text))
+def drop_clauses(text, clause):
+    """clause(구절 정규식)에 맞는 구절을 지운다. 문장이 통째로 지워져 남는 마침표·쉼표와 그 앞 공백도 정리한다."""
+    text = re.sub(r"(^|[.!?])\s*[.,]", r"\1", clause.sub("", text))
     return re.sub(r"\s+([.,])", r"\1", text).strip()
+
+
+def strip_sides(text):
+    """장면 문장에서 좌우·몸 돌림 구절을 지운다 (SIDE_WORDS)."""
+    return drop_clauses(text, SIDE_WORDS)
+
+
+# 캐릭터 설명에 없는데 기획 LLM이 쓰는 몸 부위. 'tail wagging'을 쓰자 꼬리 없는 퐁퐁이에게 꼬리가 생겼다 (S7 6장 모두, 2026-12 시험).
+# 퐁퐁이 설명은 'it has no visible tail'이라 낱말만 보면 안 되고, 바로 앞 세 낱말의 부정(no·without·not)을 본다
+BODY_PARTS = {"tail": r"tails?", "wings": r"wings?", "horns": r"horns?", "antennae": r"antenna[es]?"}
+NEGATION = re.compile(r"\b(?:no|not|without|never|lacks?|lacking)\b", re.I)
+
+
+def missing_parts(text, descs):
+    """text에 나오는데 등장 캐릭터 설명(descs) 어디에도 있다고 하지 않은 몸 부위 이름들."""
+    def has(desc, rx):
+        return any(not NEGATION.search(" ".join(desc[:mt.start()].split()[-3:])) for mt in re.finditer(rf"\b(?:{rx})\b", desc, re.I))
+    return [name for name, rx in BODY_PARTS.items() if re.search(rf"\b(?:{rx})\b", text, re.I) and not any(has(d, rx) for d in descs)]
+
+
+def drop_parts(text, parts):
+    """몸 부위(missing_parts) 낱말이 든 구절을 지운다 (다시 물어도 남을 때)."""
+    rx = "|".join(BODY_PARTS[p] for p in parts)
+    return drop_clauses(text, re.compile(rf",?\s*[^,.]*\b(?:{rx})\b[^,.]*", re.I))
 
 
 def layout(names, who, positions=None):
@@ -1866,7 +1903,7 @@ def plan(proj):
             _save(proj / "manifest.json", m)
         for s in scenes:
             if needs_plan(s):  # 빠진 프롬프트만 받는다 (이 기능 전에 기획한 이어지는 씬은 시작 장면만)
-                _plan_scene(s, m, scenario, views, STYLE)
+                _plan_scene(s, m, scenario, views, STYLE, [desc for _, desc in chars])
                 _save(proj / "manifest.json", m)
                 print(f"기획 {s['id'] + 1}/{len(scenes)}: {s['description']}"
                       + (f" [{emotion_names(s, m['story']['characters'])}]" if s.get("emotions") else ""), flush=True)
@@ -1976,8 +2013,10 @@ def _plan_story(m, chars, scenario, views=None, inserts=False):
 
     def tale_line(s):  # 5. 2.6초: 트리케라톱스는 뿔로 커다란 공을 굴려 주었어요. [1/2]
         part = s.get("part") or [1, 1]
+        hint = emotion_hint(s.get("lyrics"))
         return (f"{s['id'] + 1}. {s['end'] - s['start']:.1f}초: {s.get('lyrics') or '(내레이션 없음)'}"
-                + (f" [{part[0]}/{part[1]}]" if part[1] > 1 else "") + (f" (대사: {s['speaker']}번 캐릭터)" if s.get("speaker") else ""))
+                + (f" [{part[0]}/{part[1]}]" if part[1] > 1 else "") + (f" (대사: {s['speaker']}번 캐릭터)" if s.get("speaker") else "")
+                + (f" → 표정 힌트: {hint}" if hint else ""))
 
     tale_mode = m.get("mode") == "tale"
     prompt = (TALE_STORY_PROMPT if tale_mode else STORY_PROMPT).format(
@@ -2027,8 +2066,9 @@ def _plan_story(m, chars, scenario, views=None, inserts=False):
                 s.pop("static", None)
 
 
-def _plan_scene(s, m, scenario, views=None, style=STYLE):
-    """한 씬의 키프레임 프롬프트(새 컷만)·움직임 프롬프트를 받아 s에 넣는다. views: 씬별 가사 (lyric_views)."""
+def _plan_scene(s, m, scenario, views=None, style=STYLE, descs=None):
+    """한 씬의 키프레임 프롬프트(새 컷만)·움직임 프롬프트를 받아 s에 넣는다. views: 씬별 가사 (lyric_views).
+    descs: 캐릭터 설명 (번호순). 주면 설명에 없는 몸 부위(missing_parts)를 다시 묻고, 그래도 남으면 그 구절을 지운다."""
     scenes, names = m["scenes"], m["story"]["characters"]
     views = views or lyric_views(scenes, [])
     view = views[s["id"]]
@@ -2084,11 +2124,17 @@ def _plan_scene(s, m, scenario, views=None, style=STYLE):
             out["motion_prompt"] = CAMERA_SENT.sub("", out["motion_prompt"]).strip() or out["motion_prompt"]
         if tale_mode and "keyframe_prompt" in out:
             out["keyframe_prompt"] = strip_sides(out["keyframe_prompt"])
-        if not (why := prompt_problems([out.get(k, "") for k in keys], out.get("motion_prompt", ""), lyric, tale_mode)):
+        parts = missing_parts(" ".join(out.get(k, "") for k in keys), [descs[k - 1] for k in s["cast"]]) if descs and s.get("cast") else []
+        why = ", ".join(x for x in (prompt_problems([out.get(k, "") for k in keys], out.get("motion_prompt", ""), lyric, tale_mode),
+                                    f"캐릭터 설명에 없는 몸 부위({', '.join(parts)})" if parts else "") if x)
+        if not why:
             break
         print(f"씬 {s['id'] + 1} 프롬프트에 {why}이 있어 "
-              + ("다시 요청합니다" if t + 1 < PLAN_TRIES else f"{PLAN_TRIES}번 모두 남아 그대로 씁니다. 확인하세요"), flush=True)
+              + ("다시 요청합니다" if t + 1 < PLAN_TRIES else f"{PLAN_TRIES}번 모두 남아 그대로 씁니다 (없는 몸 부위 구절은 지웁니다). 확인하세요"),
+              flush=True)
         ask = prompt + RETRY_NOTE.format(why=why)
+    if parts:
+        out = {k: drop_parts(v, parts) if k in keys else v for k, v in out.items()}
     if "motion_prompt" in out:
         out["motion_prompt"] = soften(out["motion_prompt"])  # 다시 물어도 남은 빠른 말
     s.update({k: unquote(v) for k, v in out.items()})
