@@ -392,6 +392,8 @@ p.llm, p._ask = (lambda model: contextlib.nullcontext()), (lambda prompt, schema
 plan = p.narration_plan(d, ["안녕.", "짠!"])  # 문장 수가 안 맞으면 다시 묻는다
 assert plan["tones"] == ["밝게", "놀라서"] and plan["music"] == "soft piano, celesta" and len(asked) == 2
 assert "1. 안녕.\n2. 짠!" in asked[0] and "킥킥" in asked[0] and "속삭" not in "".join(p.NARRATION_TONES)
+# 화남·분노는 대본에 적을 때만 (기획 LLM에는 보이지 않는다). 태그는 시험한 한국어 그대로
+assert "화남" not in asked[0] and "분노" not in asked[0] and p.tone_tag("분노") == "[분노]" and "화남" in p.NARRATION_TONES
 assert p.narration_plan(d, ["안녕.", "짠!"])["tones"] == ["밝게", "놀라서"] and len(asked) == 2  # 같은 대본·줄거리면 다시 묻지 않는다
 p._ask = lambda *a: (_ for _ in ()).throw(RuntimeError("ollama 꺼짐"))
 assert p.narration_plan(d, ["새 문장."]) ["tones"] == [p.TONE_DEFAULT] and p.bgm_prompt(d) == p.BGM_DEFAULT  # 실패해도 멈추지 않는다

@@ -634,7 +634,7 @@ assert qa["selected"] == "c0_1.mp4" and qa["fast"].startswith("동작이 빠른 
 p._save(sd / "qa.json", {"attempt": 0, "vlm": {}})
 p._save(sd / "scores.json", {"c0_0.mp4": {"dino": 0.1, "flicker": 1}})
 stills, real_still = [], p.still_clip
-p.still_clip = lambda kf, out, frames, end=None: (stills.append(out.name), out.write_text("still"))
+p.still_clip = lambda kf, out, frames, end=None, move=None: (stills.append(out.name), out.write_text("still"))
 p.judge(d, s)
 qa = p._load(sd / "qa.json")
 assert p.CLIP_TRIES == 2 and p.SEEDS == 1 and qa["attempt"] == 1 and stills == [] and "fallback" not in qa, qa
@@ -923,6 +923,26 @@ p._ffmpeg = lambda *a, **kw: (args.append(a), Path(a[-1]).write_text("x"))
 p.still_clip(d / "scenes/000/keyframe.png", d / "x.mp4", 97, d / "scenes/001/keyframe.png")
 assert "xfade" in " ".join(args[0]) and args[0].count("-loop") == 2 and (d / "x.mp4").exists()
 p._ffmpeg = real
+# 정지 컷 카메라 워크 (구도 규칙, 시작·끝 부드럽게): 왼쪽 자리 미디엄은 오른쪽으로 이동 → 밝아지는 가로 그라데이션에서 끝 화면이 더 밝다.
+# 정지 컷·후보정 파일은 BT.709로 쓰고 표시한다
+cam = lambda c, cast=(1,), pos=("center",), em=None: {"camera": f"{c}, eye level", "cast": list(cast), "positions": list(pos), "emotions": em}  # noqa: E731
+assert [p.still_move(cam("close-up")), p.still_move(cam("full shot")), p.still_move(cam("medium shot", pos=("left",))),
+        p.still_move(cam("medium shot", pos=("right",))), p.still_move(cam("medium shot")), p.still_move(cam("medium shot", cast=()))] == \
+    ["zoom_in_slow", "zoom_in", "pan_right", "pan_left", "zoom_out", "zoom_in"]
+sd = Path(tempfile.mkdtemp())
+Image.fromarray(np.tile(np.linspace(0, 255, p.W).astype(np.uint8), (p.H, 1))).convert("RGB").save(sd / "g.png")
+p.still_clip(sd / "g.png", sd / "pan.mp4", 9, move="pan_right")
+fr = p.grade.read_frames(sd / "pan.mp4", p.W, p.H)
+info = _sp.run(["ffmpeg", "-hide_banner", "-i", str(sd / "pan.mp4")], capture_output=True, text=True).stderr
+assert len(fr) == 9 and fr[0].mean() + 10 < fr[-1].mean() and "bt709" in info, (len(fr), fr[0].mean(), fr[-1].mean())
+p.grade.write_frames(np.asarray(Image.open(sd / "g.png"))[None].repeat(2, 0), sd / "gr.mp4", "24")
+assert "bt709" in _sp.run(["ffmpeg", "-hide_banner", "-i", str(sd / "gr.mp4")], capture_output=True, text=True).stderr
+# 동화 정지 컷 자동 배정: 새 장소 첫 풀샷·활짝 웃음/졸림 클로즈업·인서트는 정지 컷, 이어지는 미디엄은 AI 영상
+assert p.auto_still({**cam("full shot"), "shot": True, "location": 1}, None)
+assert not p.auto_still({**cam("full shot"), "shot": True, "location": 1}, {"location": 1})
+assert p.auto_still({**cam("close-up", em=["sleepy"]), "shot": False, "location": 1}, {"location": 1})
+assert not p.auto_still({**cam("medium shot", em=["grumpy"]), "shot": True, "location": 1}, {"location": 1})
+assert p.auto_still({**cam("medium shot", cast=()), "shot": True, "location": 1}, {"location": 1})
 
 # comfy(): 끝 프레임 없이 i2v_ref.json을 돌리면 그 불러오기 노드와 입력을 뺀다
 real = (p.httpx, p._ffmpeg)
@@ -1418,6 +1438,8 @@ assert all(e is None or e in p.EMOTIONS for _, _, e in p.LYRIC_HINTS)
 assert p.fix_emotions([2, 1], ["excited", "effort"], [1, 2]) == ["effort", "excited"]
 assert p.fix_emotions([1, 2], ["effort", "angry"], [1, 2]) == ["effort", "effort"] and p.fix_emotions([1], [], [1]) is None
 assert not any(k in p.EMOTIONS for k in ("angry", "scared", "crying"))  # 무서운 표정은 고를 수 없다
+# 퐁퐁이 LoRA가 학습한 표정 4종. 입을 벌린 활짝 웃음도 움직임 문장에는 입 말이 없다 (영상 모델이 입을 움직여 이를 그리지 않게)
+assert {"grumpy", "neutral", "sleepy", "beaming"} <= set(p.EMOTIONS) and not p.MOUTH.search(p.EMOTIONS["beaming"]["mood"])
 assert all(not p.MOUTH.search(v["face"].replace("mouth", "")) and "teeth" not in v["face"] for v in p.EMOTIONS.values())
 # 콘티: 장면 설명에 입 동작·정지·돌기가 있으면 어느 씬인지 알려 주며 다시 묻고, 끝내 남으면 가장 적은 답을 쓴다. 표정은 번호순으로
 names2 = ["the pup", "the poop"]
@@ -1515,16 +1537,18 @@ note = p.expression_note(d, es)
 assert "the pup: 눈을 꼭 감고 볼이 빨갛게 부푼 힘주는 얼굴" in note and "깨짐이 아니다" in note
 assert p.expression_note(d, {**es, "emotions": None}) == "" and p.expression_note(d, {**es, "camera": "extreme close-up"}) == ""
 
-# 동화 모드: 문장마다 씬 하나 (첫 씬은 0초부터, 마지막은 끝까지), SCENE_MAX보다 긴 문장은 같은 길이로 나누고 part로 표시
+# 동화 모드: 문장마다 씬 하나 (첫 씬은 0초부터, 마지막은 끝까지), TALE_SCENE_MAX(4.2초)보다 긴 문장은 같은 길이로 나누고 part로 표시.
+# 12fps로 한 번에 53프레임 이하 (마지막 5.0초 문장도 둘로)
 d = Path(tempfile.mkdtemp())
 p._save(d / "align.json", {"duration": 16.0, "lines": [{"text": "가", "start": 0.8, "end": 3.5}, {"text": "나", "start": 4.2, "end": 10.0},
                                                        {"text": "다", "start": 11.0, "end": 14.8}]})
 p.split_tale(d)
 tm = p._load(d / "manifest.json")
-assert tm["mode"] == "tale" and [s["lyrics"] for s in tm["scenes"]] == ["가", "나", "나", "다"]
-assert [(s["start"], s["end"]) for s in tm["scenes"]] == [(0.0, 4.2), (4.2, 7.6), (7.6, 11.0), (11.0, 16.0)]
-assert [s["part"] for s in tm["scenes"]] == [[1, 1], [1, 2], [2, 2], [1, 1]]
-assert all(s["end"] - s["start"] <= p.SCENE_MAX for s in tm["scenes"])
+assert tm["mode"] == "tale" and [s["lyrics"] for s in tm["scenes"]] == ["가", "나", "나", "다", "다"]
+assert [(s["start"], s["end"]) for s in tm["scenes"]] == [(0.0, 4.2), (4.2, 7.6), (7.6, 11.0), (11.0, 13.5), (13.5, 16.0)]
+assert [s["part"] for s in tm["scenes"]] == [[1, 1], [1, 2], [2, 2], [1, 2], [2, 2]]
+assert all(s["end"] - s["start"] <= p.TALE_SCENE_MAX for s in tm["scenes"])
+assert all(p.gen_frames(p.scene_frames(s, p.GEN_FPS)) <= 53 for s in tm["scenes"])
 assert not p.tale(d)
 p.set_setting(d, "mode", "tale")
 assert p.tale(d)
@@ -1612,12 +1636,41 @@ assert len(list((d / p.TTS_DIR).glob("*.mp3"))) == 4
 calls.clear()
 (d / "lyrics.txt").write_text("하나예요.\n[놀라서] 두울이에요.\n셋이에요.\n[happily]넷이에요.\n")
 assert p.lyric_lines(d) == ["하나예요.", "두울이에요.", "셋이에요.", "넷이에요."]
-assert p.script_lines(d)[1] == ("놀라서", "두울이에요.") and p.script_lines(d)[3] == ("happily", "넷이에요.")
+assert p.script_lines(d)[1] == (None, "놀라서", "두울이에요.") and p.script_lines(d)[3] == (None, "happily", "넷이에요.")
 p.narrate(d)
 assert [c[3]["text"] for c in calls] == ["[surprised] 두울이에요.", "[happily] 넷이에요."], [c[3]["text"] for c in calls]
 assert [x["tone"] for x in p._load(d / "align.json")["lines"]] == ["밝게", "놀라서", "궁금하게", "happily"]
 assert [x["planned"] for x in p._load(d / "align.json")["lines"]] == [True, False, True, False]  # 대본에 적은 말투는 기획 말투가 아니다
 assert "두울이에요." not in p._load(d / "narration_plan.json")["read"] or p._load(d / "narration_plan.json")["read"]["두울이에요."] != "놀라서"
+# 캐릭터 대사: [이름 | 말투]·[이름]은 화자(이름 또는 그 일부). 그 캐릭터 목소리(고르지 않았으면 내레이터)로 읽고,
+# 앞뒤 문장 이어 읽기는 같은 화자끼리만. 씬에 화자를 붙이고, 자막에는 표시 없이. 없거나 둘에 걸리는 화자는 멈춘다
+(d / "characters").mkdir()
+for k, nm in ((1, "퐁퐁이"), (2, "퐁퐁이 엄마")):
+    Image.new("RGB", (8, 8)).save(d / "characters" / f"{k}.png")
+    (d / "characters" / f"{k}.name").write_text(nm)
+p._save(d / "characters/2.voice", {"id": "v2", "name": "엄마 목소리", "owner": None})
+before = (d / "lyrics.txt").read_text()
+(d / "lyrics.txt").write_text("하나예요.\n[엄마 | 다정하게] 퐁퐁아, 양치하자.\n[퐁퐁이|신나게] 싫어요!\n[엄마] 이가 아파요.\n")
+assert p.script_lines(d) == [(None, None, "하나예요."), (2, "다정하게", "퐁퐁아, 양치하자."), (1, "신나게", "싫어요!"),
+                             (2, None, "이가 아파요.")]
+calls.clear()
+p.narrate(d)
+tts = {c[3]["text"].split("] ")[-1]: c for c in calls if "/text-to-speech/" in c[1]}
+assert tts["퐁퐁아, 양치하자."][1] == "/text-to-speech/v2" and tts["싫어요!"][1] == "/text-to-speech/v1"
+assert not {"previous_text", "next_text"} & set(tts["퐁퐁아, 양치하자."][3]) and "next_text" not in tts["하나예요."][3]
+p.split_tale(d)
+assert [s.get("speaker") for s in p._load(d / "manifest.json")["scenes"]] == [None, 2, 1, 2]
+assert p.lyric_lines(d) == ["하나예요.", "퐁퐁아, 양치하자.", "싫어요!", "이가 아파요."]
+assert p.speaker_of("퐁퐁이", {1: "퐁퐁이", 2: "퐁퐁이 엄마"}) == 1
+for bad in ("[할머니 | 다정하게] 안녕.", "[퐁퐁 | 신나게] 안녕."):
+    (d / "lyrics.txt").write_text(bad)
+    try:
+        p.script_lines(d)
+        raise AssertionError(bad)
+    except RuntimeError as e:
+        assert "화자" in str(e), e
+shutil.rmtree(d / "characters")
+(d / "lyrics.txt").write_text(before)
 # 사람이 녹음한 내레이션으로 바꾸면(invalidate song) TTS 표시를 지워 녹음을 정렬한다
 p.invalidate(d, {"song"})
 assert not (d / p.NARRATION_META).exists() and not (d / "align.json").exists()
@@ -1675,8 +1728,8 @@ except RuntimeError as e:
 p.httpx, p.eleven_key, p.narration_plan = real_httpx, real_key, real_plan
 # 목소리만 바꾼 뒤 실행: 씬 시간만 새 내레이션에 맞추고, 지금 영상보다 RETIME_SLACK 넘게 길어진 씬만 영상을 다시 만든다
 d = Path(tempfile.mkdtemp())
-old = {"duration": 12.0, "lines": [{"text": "가", "start": 0.8, "end": 3.0}, {"text": "나", "start": 3.8, "end": 6.5},
-                                   {"text": "다", "start": 7.2, "end": 10.8}]}
+old = {"duration": 10.6, "lines": [{"text": "가", "start": 0.8, "end": 3.0}, {"text": "나", "start": 3.6, "end": 6.0},
+                                   {"text": "다", "start": 6.6, "end": 9.8}]}  # 동화 씬 4.2초 이하
 p._save(d / "align.json", old)
 p.split_tale(d)
 rm = p._load(d / "manifest.json")
@@ -1687,20 +1740,20 @@ for s_ in rm["scenes"]:
         (p.scene_dir(d, s_["id"]) / f).write_text("x")
 rm["retime"], rm["lyric_times"] = True, {"0": [1, 2]}
 p._save(d / "manifest.json", rm)
-new = {"duration": 13.5, "lines": [{"text": "가", "start": 0.8, "end": 3.3}, {"text": "나", "start": 4.0, "end": 8.0},
-                                   {"text": "다", "start": 8.7, "end": 12.3}]}
+new = {"duration": 11.8, "lines": [{"text": "가", "start": 0.8, "end": 3.3}, {"text": "나", "start": 3.8, "end": 7.2},
+                                   {"text": "다", "start": 7.8, "end": 11.0}]}
 p._save(d / "align.json", new)
 p.retime_tale(d)
 rm = p._load(d / "manifest.json")
-assert [(s_["start"], s_["end"]) for s_ in rm["scenes"]] == [(0.0, 4.0), (4.0, 8.7), (8.7, 13.5)]
+assert [(s_["start"], s_["end"]) for s_ in rm["scenes"]] == [(0.0, 3.8), (3.8, 7.8), (7.8, 11.8)]
 assert [s_["description"] for s_ in rm["scenes"]] == ["장면0", "장면1", "장면2"] and "retime" not in rm and "lyric_times" not in rm
-# 씬0 3.8→4.0초(그대로 씀), 씬1 3.4→4.7초(늘어남: 다시), 씬2 4.8→4.8초(그대로). 다시 만드는 씬도 키프레임은 둔다
+# 씬0 3.6→3.8초(그대로 씀), 씬1 3.0→4.0초(늘어남: 다시), 씬2 4.0→4.0초(그대로). 다시 만드는 씬도 키프레임은 둔다
 assert [(p.scene_dir(d, i) / "clip.mp4").exists() for i in range(3)] == [True, False, True]
 assert (p.scene_dir(d, 1) / "keyframe.png").exists() and not (p.scene_dir(d, 1) / "qa.json").exists()
 # 문장 나누기가 달라지면(긴 문장이 둘로) 씬 분할부터 다시
 rm["retime"] = True
 p._save(d / "manifest.json", rm)
-p._save(d / "align.json", {"duration": 15.2, "lines": [{"text": "가", "start": 0.8, "end": 3.3},
+p._save(d / "align.json", {"duration": 14.6, "lines": [{"text": "가", "start": 0.8, "end": 3.3},
                                                        {"text": "나", "start": 4.0, "end": 9.8}, {"text": "다", "start": 10.5, "end": 15}]})
 p.retime_tale(d)
 rm = p._load(d / "manifest.json")
@@ -1898,6 +1951,57 @@ assert "keyframe_cast" not in s0 and "spots" not in s0 and p.needs_cast(s0)
 # 컷 안 씬을 고치면 그 씬만 다시 (뒤 씬은 컷 첫 그림에서 그려 상관없다). 컷 첫 씬을 고치면 컷 끝까지
 same = {"scenes": [{"scene": i, "location": 1, "characters": [1], "description": "x"} for i in range(1, 7)]}
 assert [x["shot"] for x in p.fix_story(same, 6, 1, p.TALE_SHOT_MAX)[1]] == [True, False, False, False, True, False]
+# 동화 1인 컷: 씬마다 먼저 적은 한 명, 빈 목록(인서트)은 켰을 때만, 이동 문장의 첫 씬은 새 컷(같은 문장 둘째 씬은 이어 감).
+# 같은 장소에서 번갈아 나오면 번호 작은 쪽은 왼쪽에서 오른쪽을, 큰 쪽은 오른쪽에서 왼쪽을 본다. 대화 상대가 없으면 가운데 정면
+talk = {"characters": ["the fluffball", "the bunny"], "locations": ["a living room"], "scenes": [
+    {"scene": i, "location": 1, "characters": c, "description": "x"} for i, c in enumerate([[1], [2, 1], [1, 2], [], [1], [1]], 1)]}
+says = ["퐁퐁이는 과자를 좋아해요", "엄마가 칫솔을 들고 오면", "퐁퐁이는 싫다고 했어요", "칫솔이 반짝", "화장실로 달려갔어요",
+        "화장실로 달려갔어요"]
+_, solo = p.fix_story(talk, 6, 2, p.TALE_SHOT_MAX, says)
+assert [x["cast"] for x in solo] == [[1], [2], [1], [1], [1], [1]], solo
+assert [x["shot"] for x in solo] == [True, True, True, False, True, False]
+assert [(x["positions"], x["gaze"]) for x in solo] == [(["left"], "right"), (["right"], "left"), (["left"], "right"),
+                                                      (["left"], "right"), (["center"], "camera"), (["center"], "camera")]
+_, ins = p.fix_story(talk, 6, 2, p.TALE_SHOT_MAX, says, inserts=True)
+assert [x["cast"] for x in ins] == [[1], [2], [1], [], [1], [1]] and [x["shot"] for x in ins][3:] == [True, True, False]
+assert ins[3]["positions"] == [] and "gaze" not in ins[3] and ins[4]["gaze"] == "camera"  # 인서트 건너 앞 컷도 퐁퐁이라 상대 없음
+assert [x["cast"] for x in p.fix_story(talk, 6, 2)[1]][:3] == [[1], [1, 2], [1, 2]]  # 동요는 그대로 여럿
+# 대사 씬은 화자 한 명 (LLM이 적은 번호·설명보다 먼저): 3번 씬은 LLM이 퐁퐁이를 먼저 적었어도 엄마 대사라 엄마
+assert [x["cast"] for x in p.fix_story(talk, 6, 2, p.TALE_SHOT_MAX, says, speakers=[None, 2, 2, None, None, None])[1]][:3] == \
+    [[1], [2], [2]]
+# 가상 멀티카메라: 배경 판을 구도별로 잘라 W×H로. 미디엄은 캐릭터 쪽(왼쪽 자리 → 판의 왼쪽), 클로즈업은 더 좁고 더 흐리게, 와이드는 그대로
+pd = Path(tempfile.mkdtemp())
+Image.fromarray(np.tile(np.linspace(0, 255, p.W).astype(np.uint8), (p.H, 1))).convert("RGB").save(pd / "grad.png")
+Image.fromarray(np.random.default_rng(0).integers(0, 256, (p.H, p.W, 3), dtype=np.uint8)).save(pd / "noise.png")
+avg = lambda f: float(np.asarray(Image.open(f))[:, :, 0].mean())  # noqa: E731
+assert p.crop_plate(pd / "grad.png", pd / "o.png", "full shot, eye level", "left") == pd / "grad.png"
+for pos, lo, hi in (("left", 80, 95), ("center", 120, 135), ("right", 160, 175)):
+    out = p.crop_plate(pd / "grad.png", pd / f"{pos}.png", "medium shot, eye level", pos)
+    assert Image.open(out).size == (p.W, p.H) and lo < avg(out) < hi, (pos, avg(out))
+sharp = lambda f: float(np.abs(np.diff(np.asarray(Image.open(f).convert("L"), dtype=float), axis=1)).mean())  # noqa: E731
+med, cu = (p.crop_plate(pd / "noise.png", pd / f"{c}.png", f"{c}, eye level", "center") for c in ("medium shot", "close-up"))
+ins = p.crop_plate(pd / "noise.png", pd / "ins.png", "full shot, eye level", "center", insert=True)
+assert sharp(cu) < sharp(ins) < sharp(med) < sharp(pd / "noise.png") and Image.open(ins).size == (p.W, p.H)
+# 번호를 0부터 세어도 장면 설명에 먼저 나온 캐릭터를 쓴다 (2단계 시험: 25씬이 설명과 다른 캐릭터)
+zero = {"characters": ["the fluffball", "the bunny"], "locations": ["a room"], "scenes": [
+    {"scene": 1, "location": 1, "characters": [0], "description": "the fluffball waves"},
+    {"scene": 2, "location": 1, "characters": [1], "description": "the bunny nods at the fluffball"}]}
+assert [x["cast"] for x in p.fix_story(zero, 2, 2, p.TALE_SHOT_MAX, ["a", "b"])[1]] == [[1], [2]]
+# 콘티가 동화 정지 컷을 'auto'로 표시한다 (첫 풀샷·졸림 클로즈업). 사람이 고른 정지 컷(True)은 그대로
+tm3 = {"mode": "tale", "scenes": [{"id": i, "start": 2.0 * i, "end": 2.0 * i + 2, "lyrics": t} for i, t in enumerate("가나다")]}
+tm3["scenes"][1]["static"] = True
+st3 = {"characters": ["the fluffball"], "locations": ["a room"], "scenes": [
+    {"scene": 1, "location": 1, "characters": [1], "description": "the fluffball waves", "camera_shot": "full shot"},
+    {"scene": 2, "location": 1, "characters": [1], "description": "the fluffball nods", "camera_shot": "medium shot"},
+    {"scene": 3, "location": 1, "characters": [1], "description": "the fluffball rests", "camera_shot": "close-up", "emotions": ["sleepy"]}]}
+real_ask3, p._ask = p._ask, (lambda *a: st3)
+p._plan_story(tm3, [(None, "a")], "x")
+p._ask = real_ask3
+assert [s.get("static") for s in tm3["scenes"]] == ["auto", True, "auto"]
+assert p.layout(["the fluffball"], [1], ["left"], "right") == ("The fluffball on the left side of the picture, its body turned "
+                                                              "three-quarters toward the right side of the picture, looking to the right.")
+assert "[]" in p.TALE_STORY_PROMPT.format(scenario="", total=1, n_chars=1, characters="", scene_list="", emotions="",
+                                          inserts=p.TALE_INSERT)
 d = Path(tempfile.mkdtemp())
 (d / "characters").mkdir()
 Image.new("RGB", (8, 8)).save(d / "characters/1.png")
@@ -1987,7 +2091,7 @@ tone = (0.5 * np.sin(2 * np.pi * 440 * np.arange(round(0.20 * sr)) / sr)).astype
 sig = np.concatenate([np.zeros(round(0.30 * sr), dtype="float32"), tone, np.zeros(round(0.30 * sr), dtype="float32")])
 sf.write(d / "fake_tts.wav", sig, sr)
 real_tts = (p.tts_line, p._pcm)
-p.tts_line = lambda proj, text, prev="", nxt="", tag="": (d / "fake_tts.wav", True)
+p.tts_line = lambda proj, text, prev="", nxt="", tag="", voice=None: (d / "fake_tts.wav", True)
 p._pcm = lambda path: sf.read(path, dtype="float32")[0]
 p.narrate(d)
 p.tts_line, p._pcm = real_tts

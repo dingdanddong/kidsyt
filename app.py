@@ -142,8 +142,8 @@ def save_slots(proj, slots):
 
     imgs, origs, walks, flats = [], [], [], []
     for c in slots:
-        # 걷는 방식·부르는 이름·키는 그대로 둔 캐릭터면 칸을 옮겨도 따라간다 (폴더를 다시 쓰기 전에 읽어 둔다). 바꾼 칸은 저장소 값
-        walks.append({ext: f.read_text() for ext in (".gait", ".nick", ".height")
+        # 걷는 방식·부르는 이름·키·대사 목소리는 그대로 둔 캐릭터면 칸을 옮겨도 따라간다 (폴더를 다시 쓰기 전에 읽어 둔다). 바꾼 칸은 저장소 값
+        walks.append({ext: f.read_text() for ext in (".gait", ".nick", ".height", ".voice")
                       if c["old"] and (f := Path(c["old"]).with_suffix(ext)).exists()})
         # 2D 기준 그림·후보도 따라간다 (가사만 고쳐 저장해도 지워져, 사진 캐릭터는 후보를 다시 만들고 다시 골라야 했다)
         old = Path(c["old"]) if c["old"] else None
@@ -182,9 +182,10 @@ def eleven_voices():
     return p.eleven_voices()
 
 
-def voice_picker(key, current=None):
+def voice_picker(key, current=None, label="내레이션 목소리 (ElevenLabs)", narrator=False):
     """동화 내레이션 목소리 (ElevenLabs): 내 계정 목소리 + 공유 라이브러리 한국어 목소리(많이 쓰인 순). 고르면 미리 듣기.
-    키가 없거나 API 오류면 이유를 보여 주고 지금 값을 그대로 돌려준다. → {"id", "name", "owner"} 또는 None"""
+    키가 없거나 API 오류면 이유를 보여 주고 지금 값을 그대로 돌려준다. → {"id", "name", "owner"} 또는 None
+    narrator: 캐릭터 대사 목소리 칸. 맨 앞에 '내레이터 목소리 그대로'(None)를 둔다."""
     try:
         voices = eleven_voices()
     except (RuntimeError, httpx.HTTPError) as e:
@@ -192,11 +193,14 @@ def voice_picker(key, current=None):
         return current
     if current and current.get("id") not in [v["id"] for v in voices]:
         voices = [{**current, "label": f"{current.get('name') or current['id']} (지금 목소리)", "preview": None}] + voices
+    if narrator:
+        voices = [{"id": None, "label": "내레이터 목소리 그대로", "preview": None}] + voices
     ids = [v["id"] for v in voices]
-    i = st.selectbox("내레이션 목소리 (ElevenLabs)", range(len(voices)), format_func=lambda i: voices[i]["label"], key=key,
-                     index=ids.index(current["id"]) if current and current.get("id") in ids else None, placeholder="목소리 고르기",
+    i = st.selectbox(label, range(len(voices)), format_func=lambda i: voices[i]["label"], key=key,
+                     index=ids.index(current["id"]) if current and current.get("id") in ids else 0 if narrator else None,
+                     placeholder="목소리 고르기",
                      help="공유 라이브러리 목소리는 처음 쓸 때 내 계정 목소리에 추가된다 (요금제마다 목소리 수 한도가 있다)", filter_mode=None)
-    if i is None:
+    if i is None or voices[i]["id"] is None:
         return None
     if voices[i].get("preview"):
         st.audio(voices[i]["preview"])
@@ -204,7 +208,11 @@ def voice_picker(key, current=None):
 
 
 TONE_HELP = ("문장 앞에 [신나게]처럼 말투를 적으면 그대로 읽습니다. 말투: " + ", ".join(p.NARRATION_TONES)
-             + ". 적지 않은 문장은 실행할 때 기획 LLM이 줄거리를 보고 고릅니다 (유아 동화 구연)")
+             + " (화남·분노는 대본에 적은 대사에만 씁니다). 적지 않은 문장은 실행할 때 기획 LLM이 줄거리를 보고 고릅니다 (유아 동화 구연). "
+             "캐릭터 대사는 [엄마 | 다정하게]처럼 화자(캐릭터 이름 또는 그 일부)를 적으면 그 캐릭터 목소리로 읽고 그 캐릭터 한 명이 화면에 나옵니다. "
+             "대사 목소리는 수정 화면의 캐릭터 칸에서 고릅니다")
+INSERT_LABEL = "인서트 컷 허용 (캐릭터 없이 물건·장소만 보여 주는 컷)"
+INSERT_HELP = "동화는 한 컷에 캐릭터 한 명만 나온다. 켜면 내레이션이 물건·장소를 말할 때 캐릭터 없는 컷도 쓴다. 바꾸면 기획부터 다시 한다"
 
 
 def tone_caption(proj):
@@ -243,10 +251,11 @@ with st.sidebar:
         name = st.text_input("이름", key=f"name_{fv}")
         scenario = st.text_area("줄거리" if tale else "시나리오", placeholder="어떤 내용의 영상인지: 줄거리, 분위기, 배경 등",
                                 key=f"scenario_{fv}")
-        voice = None
+        voice, inserts = None, False
         if tale:
             lyrics = st.text_area("내레이션 대본 (한 줄에 한 문장)", height=200, key=f"lyrics_{fv}", help=TONE_HELP)
             voice = voice_picker(f"voice_{fv}", p.ELEVEN_VOICE)
+            inserts = st.checkbox(INSERT_LABEL, key=f"insert_{fv}", help=INSERT_HELP)
             song = st.file_uploader("녹음한 내레이션 (선택: 넣으면 목소리 대신 이 녹음을 쓴다)", type=["mp3", "wav", "m4a", "flac"],
                                     key=f"song_{fv}")
         else:
@@ -283,6 +292,8 @@ with st.sidebar:
                     p.set_setting(proj, "mode", "tale")
                     if voice:
                         p.set_setting(proj, "voice", voice)
+                    if inserts:
+                        p.set_setting(proj, "insert_cuts", True)
                 save_slots(proj, chars)
                 st.session_state.update(select_next=name, form_v=fv + 1, n_chars=1)
                 st.rerun()
@@ -375,8 +386,10 @@ with st.sidebar:
             scenario = st.text_area("줄거리" if tale else "시나리오", (proj / "scenario.txt").read_text(),
                                     key=f"e_scenario_{project}_{ev}")
             cur_voice, voice = p.tale_voice(proj), None
+            cur_inserts = inserts = p.settings(proj).get("insert_cuts", False)
             if tale:
                 voice = voice_picker(f"e_voice_{project}_{ev}", cur_voice)
+                inserts = st.checkbox(INSERT_LABEL, cur_inserts, key=f"e_insert_{project}_{ev}", help=INSERT_HELP)
             st.caption(narration_caption(proj) if tale else "음원")
             if any(proj.glob("song.*")):
                 st.audio(str(p.song(proj)))
@@ -390,6 +403,10 @@ with st.sidebar:
                 with st.container(border=True):
                     st.markdown(f"**캐릭터 {k}**")
                     c = char_slot(f"e_{project}_{ev}_{slot['id']}", slot, old_desc.get(slot["old"], ""))
+                    if tale:  # 대본에 [이 캐릭터 이름 | 말투]로 적은 대사를 읽는 목소리
+                        old_v = p._load(Path(slot["old"]).with_suffix(".voice")) if slot["old"] else None
+                        c.update(old_voice=old_v, voice=voice_picker(f"e_cvoice_{project}_{ev}_{slot['id']}", old_v,
+                                                                     "대사 목소리 (ElevenLabs)", narrator=True))
                     if st.button("캐릭터 삭제", key=f"e_del_{project}_{ev}_{slot['id']}"):
                         st.session_state.slots.remove(slot)
                         st.rerun()
@@ -408,7 +425,9 @@ with st.sidebar:
                 changed.add("lyrics")
             if tale and voice and voice.get("id") != (cur_voice or {}).get("id"):
                 changed.add("voice")
-            if (scenario.strip() != (proj / "scenario.txt").read_text().strip()
+            if tale and any((c.get("voice") or {}).get("id") != (c.get("old_voice") or {}).get("id") for c in edited):
+                changed.add("voice")  # 캐릭터 대사 목소리: 그 캐릭터 대사만 다시 읽는다 (tts/에 저장한 문장은 그대로)
+            if (scenario.strip() != (proj / "scenario.txt").read_text().strip() or inserts != cur_inserts
                     or [(c["old"], c["desc"], c["lib"]) for c in edited]
                     != [(str(p.char_main(proj, k)), desc, p.char_name(proj, k)) for k, (_, desc) in enumerate(chars, 1)]):
                 changed.add("plan")
@@ -424,7 +443,7 @@ with st.sidebar:
                     redo = ("목소리가 바뀌어 **내레이션만** 다시 읽고 씬 시간을 맞춥니다. 기획·키프레임·영상은 그대로 두고, "
                             f"길어져 영상이 모자란 씬({p.RETIME_SLACK}초 넘게)만 다시 만듭니다.")
                 else:
-                    redo = ("줄거리·캐릭터가 바뀌어 **기획부터** 다시 합니다 (내레이션·씬 분할은 그대로: 대본을 고치지 않으면 다시 읽지 않습니다)."
+                    redo = ("줄거리·캐릭터·인서트 컷 설정이 바뀌어 **기획부터** 다시 합니다 (내레이션·씬 분할은 그대로: 대본을 고치지 않으면 다시 읽지 않습니다)."
                             if tale else "시나리오·캐릭터가 바뀌어 **기획부터** 다시 합니다 (분리·정렬·씬 분할은 그대로).")
                 if m and changed != {"voice"}:
                     n = len(m["scenes"])
@@ -450,7 +469,14 @@ with st.sidebar:
                         (proj / f"song{Path(song.name).suffix.lower()}").write_bytes(song.getvalue())
                     if "voice" in changed:
                         p.set_setting(proj, "voice", voice)
+                    if inserts != cur_inserts:
+                        p.set_setting(proj, "insert_cuts", inserts)
                     save_slots(proj, edited)
+                    for k, c in enumerate(edited, 1) if tale else []:  # 대사 목소리 (save_slots가 옮긴 예전 값 위에)
+                        if c.get("voice"):
+                            p._save(proj / "characters" / f"{k}.voice", c["voice"])
+                        else:
+                            (proj / "characters" / f"{k}.voice").unlink(missing_ok=True)
                     st.session_state.update(editing=None, edit_v=ev + 1)
                     st.rerun()
             if cancel.button("취소", width="stretch"):

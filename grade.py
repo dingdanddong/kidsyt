@@ -38,7 +38,8 @@ GRADE = {"strength": 1.0, "L_gain": (0.5, 1.4), "L_shift": 15.0, "ab_gain": (0.6
 # 3: 대비 한도 0.7 → 0.5 (씬 12개 중 10개가 0.7에 걸려 대비 +13%가 남았다) + 어두운 쪽 맞추기 + 4:4:4
 # 4: 확대 뒤 넓은 면의 색을 확대 전으로 (모델이 평균 +3, 밝은 면은 최대 +8 밝고 초록 쪽으로 밀었다)
 # 5: 어두운 쪽 맞추기 경계 (최소 폭 10, 기울기 0.5~3, 켜짐/꺼짐 없음)
-VERSION = 5  # 계산이 바뀌면 올린다 (예전 후보정 파일을 다시 만든다). 2: 참고 영상 값 고정 → 키프레임에 맞추기
+# 6: 후보정 파일을 BT.709로 쓰고 표시 (한 프로젝트 안에서 예전 파일과 섞여 색이 튀지 않게 모두 다시 만든다)
+VERSION = 6  # 계산이 바뀌면 올린다 (예전 후보정 파일을 다시 만든다). 2: 참고 영상 값 고정 → 키프레임에 맞추기
 DARK_KNEE = 20.0  # 어두운 쪽 맞추기를 이어 붙이는 폭 (키프레임 어두운 밝기 + 이만큼, 최대 60)
 DARK_BAND = 10.0  # od(영상 어두운 쪽)에서 이어 붙이는 끝까지 최소 폭. 예전엔 od가 knee에 붙으면 절벽, 넘으면 통째로 꺼졌다 (한 프레임 튐)
 UP_H = 1080  # --up: 키운 뒤 높이 (1280×704 → 1964×1080, 합성이 양옆을 잘라 1920×1080)
@@ -201,12 +202,15 @@ def read_frames(path, w, h):
 
 
 def write_frames(frames, path, fps):
-    """합성 전용 중간 파일. x264는 4:4:4 (VideoToolbox는 4:2:0만)."""
+    """합성 전용 중간 파일. x264는 4:4:4 (VideoToolbox는 4:2:0만). BT.709로 바꾸고 표시한다: 표시가 없으면 합성이 BT.601로 읽어
+    모든 씬이 원본보다 조금 어둡고 초록빛이었다 (0~255에서 약 1.5, 2026-12 측정)."""
     h, w = frames.shape[1:3]
-    for enc in (["-c:v", "libx264", "-preset", "medium", "-crf", "12", "-pix_fmt", "yuv444p"],
-                ["-c:v", "h264_videotoolbox", "-b:v", "20M", "-pix_fmt", "yuv420p"]):
+    for enc, pix in ((["-c:v", "libx264", "-preset", "medium", "-crf", "12"], "yuv444p"),
+                     (["-c:v", "h264_videotoolbox", "-b:v", "20M"], "yuv420p")):
         p = subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", fps,
-                            "-i", "-", *enc, "-f", "mp4", str(path)], input=frames.tobytes())
+                            "-i", "-", "-vf", f"scale=out_color_matrix=bt709:out_range=tv,format={pix}", *enc,
+                            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-f", "mp4", str(path)],
+                           input=frames.tobytes())
         if p.returncode == 0:
             return
     raise RuntimeError(f"후보정 영상을 쓰지 못했습니다: {path}")
