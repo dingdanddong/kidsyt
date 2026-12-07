@@ -678,6 +678,9 @@ def runpod_script(name):
         (r"^SAVE_EVERY = \d+", "SAVE_EVERY = 250"),
         (r"^MAX_SAVES = \d+", "MAX_SAVES = 8"),
         (r"^AUTO_VRAM = (?:True|False)", "AUTO_VRAM = True"),
+        # Pod를 만들 때 넣은 환경 변수(HF_TOKEN)는 SSH로 띄운 학습에 안 보인다 (PID 1에만 있다. cleanup.py와 같은 방법으로 읽는다)
+        (r'^HF_TOKEN = ""', lambda m: 'HF_TOKEN = dict(x.split("=", 1) for x in open("/proc/1/environ").read().split("\\0") '
+                                     'if "=" in x).get("HF_TOKEN", "")'),
     ):
         code = re.sub(pat, repl, code, flags=re.M)
     return code
