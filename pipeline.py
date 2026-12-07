@@ -2925,7 +2925,10 @@ def _checker(embed):
 
 # 귀 모양 질문 (VLM). 기준 그림이나 '기준은 늘어진 귀' 같은 설명을 같이 주면 VLM이 그 말을 따라 116장 모두 '늘어진 귀'라고 답했다.
 # 머리 부분만 주고 모양만 물으면 고양이 귀로 바뀐 퐁퐁이를 잡았다. 머리핀(엄마)·돌아서 가려진 뒤쪽 귀를 '선 귀'로 착각해서 마지막 두 문장을
-# 넣었다 (2026-12 시험: 116장 중 고양이 귀 1장과 곰 인형을 캐릭터로 잡은 1장만 걸림). 기준 그림에도 같은 질문을 해 기대 모양을 정한다
+# 넣었다 (2026-12 시험: 116장 중 고양이 귀 1장과 곰 인형을 캐릭터로 잡은 1장만 걸림). 기준 그림에도 같은 질문을 해 기대 모양을 정한다.
+# 그래도 FLUX 3 그림에서는 머리 위로 눕거나 넘어간 귀와 초승달 머리핀을 '선 귀'로 읽어 맞는 그림 12/174장을 걸렀다. 그래서 귀마다 나눈
+# 모양은 쓰지 않고 이 질문에서는 귀 개수만 쓰고(귀 4개 오류), '고양이 귀가 있나'를 따로 묻는다 (CAT_EAR_PROMPT, 2026-12 시험 176장:
+# 진짜 오류 2/2, 잘못 거름 0/174)
 EAR_PROMPT = ("Look at the ears of this cartoon animal's head. How many ears can you see? For each visible ear, from the viewer's left to "
               "right, say whether it STANDS UP with a pointed triangular tip (like a cat) or HANGS DOWN softly beside the face (like a "
               "floppy-eared puppy). Hair clips, bows and other accessories are not ears. An ear that is partly hidden behind the head, with "
@@ -2933,24 +2936,35 @@ EAR_PROMPT = ("Look at the ears of this cartoon animal's head. How many ears can
               "clearly sticks up.")
 EAR_SCHEMA = {"type": "object", "properties": {"count": {"type": "integer"}, "ears": {"type": "array", "items": {
     "type": "string", "enum": ["stands_up_pointed", "hangs_down_floppy"]}}}, "required": ["count", "ears"]}
-EAR_KO = {"stands_up_pointed": "선 귀", "hangs_down_floppy": "늘어진 귀"}
+CAT_EAR_PROMPT = ("Look at this cartoon animal's head. Does it have any ear shaped like a cat's ear: a short triangle that stands straight up "
+                  "from the top of the head and ends in a sharp pointed tip? Long soft ears that hang down, lie flat on the head or are swept "
+                  "back do NOT count, and hair clips, crescent moons, stars, bows and other accessories are NOT ears.")
+CAT_EAR_SCHEMA = {"type": "object", "properties": {"cat_ear": {"type": "boolean"}}, "required": ["cat_ear"]}
 _ref_ears = {}
 
 
-def ear_shapes(img):
-    """머리 그림 → 보이는 귀의 모양 목록 (EAR_SCHEMA). 끝내 못 읽으면 None (검사하지 않는다)."""
+def _ask_vlm(img, prompt, schema, key):
+    """머리 그림에 질문 하나 → 답의 key 값. 끝내 못 읽으면 None."""
     for t in range(VLM_TRIES):
-        resp = ollama.chat(model=vlm_model(), messages=[{"role": "user", "content": EAR_PROMPT, "images": [_jpeg(img)]}], format=EAR_SCHEMA,
+        resp = ollama.chat(model=vlm_model(), messages=[{"role": "user", "content": prompt, "images": [_jpeg(img)]}], format=schema,
                            options={"temperature": 0 if t == 0 else 0.5, "num_predict": 256}, keep_alive=LLM_KEEP_ALIVE)
         try:
-            return list(json.loads(resp.message.content)["ears"])
+            return json.loads(resp.message.content)[key]
         except (ValueError, KeyError, TypeError):
             pass
     return None
 
 
+def ear_look(img):
+    """머리 그림 → {"count": 보이는 귀 개수, "cat": 고양이 귀가 있는지}. 끝내 못 읽으면 None (검사하지 않는다)."""
+    count = _ask_vlm(img, EAR_PROMPT, EAR_SCHEMA, "count")
+    cat = _ask_vlm(img, CAT_EAR_PROMPT, CAT_EAR_SCHEMA, "cat_ear")
+    return None if count is None or cat is None else {"count": count, "cat": cat}
+
+
 def ear_problems(proj, who, names, chars, cand, ears):
-    """후보의 캐릭터별 귀 모양이 기준 그림과 같은지 (ears: kf_chars.json의 머리 상자). 기준 그림에 귀가 없으면 묻지 않는다. → 문제 목록"""
+    """후보의 캐릭터별 귀가 기준 그림과 같은지 (ears: kf_chars.json의 머리 상자): 기준에 없는 고양이 귀가 있거나 귀가 기준보다 많으면 문제.
+    귀가 적은 건 보지 않는다 (고개를 돌리면 가려진다). 기준 그림에 귀가 없으면 묻지 않는다. → 문제 목록"""
     import checks
 
     out = []
@@ -2962,13 +2976,15 @@ def ear_problems(proj, who, names, chars, cand, ears):
         if (key := (str(path), path.stat().st_mtime)) not in _ref_ears:  # 기준 그림 머리(윗부분 절반)에 같은 질문
             ref = _on_white(path)
             x0, y0, x1, y1 = checks.content_box(ref)
-            _ref_ears[key] = ear_shapes(ref.crop((x0, y0, x1, y0 + (y1 - y0) // 2)))
+            _ref_ears[key] = ear_look(ref.crop((x0, y0, x1, y0 + (y1 - y0) // 2)))
         want = _ref_ears[key]
-        if not want:  # 귀가 없는 캐릭터 (칫솔·괴물) 또는 답을 못 읽음
+        if not want or not want["count"]:  # 귀가 없는 캐릭터 (칫솔·괴물) 또는 답을 못 읽음
             continue
-        got = ear_shapes(Image.open(cand).convert("RGB").crop(tuple(ears[name]["head"])))
-        if got and set(got) - set(want):
-            out.append(f"{name}: 귀 모양이 기준과 다름 ({'/'.join(EAR_KO[e] for e in got)}, 기준 {'/'.join(EAR_KO[e] for e in want)})")
+        got = ear_look(Image.open(cand).convert("RGB").crop(tuple(ears[name]["head"])))
+        if got and got["cat"] and not want["cat"]:
+            out.append(f"{name}: 귀 모양이 기준과 다름 (고양이처럼 선 뾰족한 귀)")
+        elif got and got["count"] > want["count"]:
+            out.append(f"{name}: 귀 모양이 기준과 다름 (귀 {got['count']}개, 기준 {want['count']}개)")
     return out
 
 

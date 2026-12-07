@@ -2214,22 +2214,24 @@ x0, y0, x1, y1 = checks.head_box(pmask)
 assert x0 < 25 and x1 > 175 and y0 <= 40 and 150 < y1 < 170  # 윗부분 45% + 여백
 
 
-# 귀 모양 (VLM): 기준 그림에 없는 모양의 귀가 나오면 문제. 기준 그림 답은 한 번만 묻고, 귀가 없는 캐릭터는 묻지 않는다
+# 귀 모양 (VLM): 기준에 없는 고양이 귀가 있거나 귀가 기준보다 많으면 문제. 기준 그림 답은 한 번만 묻고, 귀가 없는 캐릭터는 묻지 않는다
 d = Path(tempfile.mkdtemp())
 _pup().save(d / "pup.png"); _pup().save(d / "cand.png")
-answers, real_ear = [], p.ear_shapes
-p.ear_shapes = lambda img: answers.pop(0)
+answers, real_ear = [], p.ear_look
+p.ear_look = lambda img: answers.pop(0)
 p._ref_ears.clear()
-answers[:] = [["hangs_down_floppy", "hangs_down_floppy"], ["stands_up_pointed", "hangs_down_floppy"]]
-bad = p.ear_problems(d, [1], ["the pup"], [(d / "pup.png", "")], d / "cand.png", {"the pup": {"lr": "ok", "head": [0, 0, 200, 150]}})
-assert len(bad) == 1 and "귀 모양" in bad[0] and "선 귀" in bad[0], bad
-answers[:] = [["hangs_down_floppy"]]  # 기준 답은 캐시에서, 후보만 묻는다
-assert p.ear_problems(d, [1], ["the pup"], [(d / "pup.png", "")], d / "cand.png", {"the pup": {"lr": "ok", "head": [0, 0, 200, 150]}}) == []
+pup = lambda: p.ear_problems(d, [1], ["the pup"], [(d / "pup.png", "")], d / "cand.png", {"the pup": {"lr": "ok", "head": [0, 0, 200, 150]}})
+answers[:] = [{"count": 2, "cat": False}, {"count": 2, "cat": True}]
+assert (bad := pup()) and "고양이" in bad[0], bad
+answers[:] = [{"count": 4, "cat": False}]  # 기준 답은 캐시에서, 후보만 묻는다. 귀가 더 생김
+assert (bad := pup()) and "귀 4개, 기준 2개" in bad[0], bad
+answers[:] = [{"count": 1, "cat": False}]  # 고개를 돌려 한쪽 귀가 가려짐: 문제 아님
+assert pup() == []
 p._ref_ears.clear()
-answers[:] = [[]]  # 귀가 없는 캐릭터 (칫솔 용사): 후보는 묻지 않는다
+answers[:] = [{"count": 0, "cat": False}]  # 귀가 없는 캐릭터 (칫솔 용사): 후보는 묻지 않는다
 assert p.ear_problems(d, [1], ["the pup"], [(d / "pup.png", "")], d / "cand.png", {"the pup": {"lr": None, "head": [0, 0, 200, 150]}}) == []
 assert answers == [] and p.ear_problems(d, [1], ["the pup"], [(d / "pup.png", "")], d / "cand.png", {}) == []
-p.ear_shapes = real_ear
+p.ear_look = real_ear
 
 
 # 하품·웃음은 몸짓 예를 들어 다시 묻고, 깔깔·하하는 활짝 웃음 힌트 (동화 내레이션)
