@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 import tempfile
 from enum import Enum
 from pathlib import Path
@@ -29,7 +30,7 @@ cid = lib.train_id("뽀삐")  # 학습 이름(Kaggle·LoRA): id 뒤에 2d (예�
 lib.set_desc("뽀삐", "주황 강아지, 파란 목줄")  # 설명만 바뀌고 id(Kaggle·LoRA 이름)는 그대로
 assert lib.meta("뽀삐") == {"id": mid, "desc": "주황 강아지, 파란 목줄"}
 lib.set_desc("뽀삐", "주황 강아지")
-assert lib.trigger("뽀삐") == f"kds{mid}" and lib.lora_file("뽀삐") == f"kidsyt_{cid}.safetensors" and cid == mid + "2d"
+assert lib.trigger("뽀삐") == f"kds{mid}" and lib.lora_file("뽀삐") == f"kidsyt_{cid}_{p.LORA_MODEL}.safetensors" and cid == mid + "2d"
 assert lib.sdir("뽀삐") == lib.char_dir("뽀삐") / "2d" and lib.train_dir("뽀삐") == lib.char_dir("뽀삐") / "2d/training"
 assert lib.clean_name(' 뽀/삐. ') == "뽀삐"
 proj = tmp / "proj"
@@ -124,7 +125,7 @@ assert {i["no"]: i for i in lib.images("뽀삐")}["02"]["state"] == "uploaded" a
 # 노트북: 이 캐릭터의 이름·트리거 단어와 현재 프롬프트의 설명 글 (00 + 01~21)
 src = "".join("".join(c["source"]) for c in lib.notebook("뽀삐")["cells"])
 assert f'NAME = "{cid}"' in src and f'TRIGGER = "{lib.trigger("뽀삐")}"' in src
-assert '"00": "front view' in src and '"21": "medium shot' in src and '"99":' not in src
+assert '"00": "A 2D cartoon illustration' in src and 'full-body front view' in src and '"21": ' in src and 'medium shot' in src and '"99":' not in src
 
 # 학습 설정 파일: id가 '45e86782'처럼 소수로 읽힐 수 있는 글자여도 글자 그대로 들어가야 한다 (학습 도구가 YAML을 그렇게 읽는다)
 code = ["".join(c["source"]) for c in lib.notebook("뽀삐")["cells"] if c["cell_type"] == "code"]
@@ -356,8 +357,8 @@ try:
 except RuntimeError as e:
     assert "중간본이 남아 있지 않습니다" in str(e)
 
-# 화면의 이어서 학습 (예전 노트북으로 Kaggle이 끊은 학습): 실행 기록에서 마지막 저장 스텝을 찾아 그 중간본부터
-p._save(tmp / "library/뽀삐/2d/lora.json", {"state": "error", "kernel": f"me/kidsyt-train-{cid}", "run": 1, "message": "x"})
+# 화면의 이어서 학습: 실행 기록에서 마지막 저장 스텝을 찾아 그 중간본부터
+p._save(tmp / "library/뽀삐/2d/lora.json", {"state": "error", "model": p.LORA_MODEL, "kernel": f"me/kidsyt-train-{cid}", "run": 1, "message": "x"})
 api = FakeKaggle([finished])
 api.run, api.runs = 0, [killed, finished]  # 마지막 실행 = Kaggle이 끊은 실행
 with contextlib.redirect_stdout(io.StringIO()):
@@ -370,7 +371,7 @@ assert lib.JOB_TITLE["resume"]
 # 이어 맡긴 실행이 중간본을 남기기 전에 실패했으면 (한 주 GPU 한도가 끝난 뒤 등): 그 실행이 이어받으려던 중간본(올릴 때 남긴 사본)에서 다시
 # Kaggle에서 노트북을 지웠어도 같다 (같은 이름으로 새로 올린다)
 for last in ({"statuses": [E]}, {"statuses": [E], "gone": True}):  # 마지막 실행: 결과 파일도 저장 기록도 없다 / 노트북을 지웠다
-    p._save(tmp / "library/뽀삐/2d/lora.json", {"state": "error", "kernel": f"me/kidsyt-train-{cid}", "run": 3, "resumed_from": 2500})
+    p._save(tmp / "library/뽀삐/2d/lora.json", {"state": "error", "model": p.LORA_MODEL, "kernel": f"me/kidsyt-train-{cid}", "run": 3, "resumed_from": 2500})
     api = FakeKaggle([finished])
     api.run, api.runs = 0, [last, finished]
     with contextlib.redirect_stdout(io.StringIO()):
@@ -420,9 +421,9 @@ class FakeRunPod:
                 (dst / "samples").mkdir(parents=True)
                 (dst / "samples/s.jpg").write_text("x")
             elif "*" in f:
-                (dst / f"{cid}_000003500.safetensors").write_text("mid-lora")
+                (dst / f"{cid}_000002500.safetensors").write_text("mid-lora")
             elif f.endswith("_progress.json"):
-                (dst / f).write_text(json.dumps({"step": 4000 if self.done else 3500, "steps": 4000, "done": self.done}))
+                (dst / f).write_text(json.dumps({"step": 3000 if self.done else 2500, "steps": 3000, "done": self.done}))
             else:
                 (dst / f).write_text("rp-lora")
         else:  # 올리기: scp -r <옵션> -P <포트> <파일들> root@<ip>:<경로>
@@ -431,23 +432,36 @@ class FakeRunPod:
 
 
 lib.RUNPOD_SSH = tmp / "runpod/key"
+real_hf_paths, old_hf_env = lib.HF_TOKEN_PATHS, os.environ.pop("HF_TOKEN", None)
+hf_file = tmp / "hf_token"
+lib.HF_TOKEN_PATHS = (hf_file,)
+# HF_TOKEN이 없으면 Pod를 빌리기 전에 바로 멈춘다
+rp = FakeRunPod()
+try:
+    lib.train_runpod("뽀삐", rp=rp.api, sh=rp.sh, sleep=lambda s: None)
+    raise AssertionError("HF_TOKEN 없이 실행되면 안 된다")
+except RuntimeError as e:
+    assert "HF_TOKEN" in str(e) and not rp.calls, (e, rp.calls)
+hf_file.write_text("hf_test\n")
+assert lib.hf_ready() and lib.hf_token() == "hf_test"
 # 48GB GPU가 RTX 4090(24GB)보다 앞선다
 assert lib.RUNPOD_GPUS[:3] == ["NVIDIA L40S", "NVIDIA RTX A6000", "NVIDIA A40"] and lib.RUNPOD_GPUS[-1] == "NVIDIA GeForce RTX 4090"
-# 끊긴 학습(Kaggle 노트북을 지운 경우 포함): 로컬 사본의 마지막 중간본부터
-p._save(tmp / "library/뽀삐/2d/lora.json", {"state": "error", "run": 1, "resumed_from": 2500, "message": "x"})
+# 끊긴 학습(같은 FLUX 3 모델, Kaggle 노트북을 지운 경우 포함): 로컬 사본의 마지막 중간본부터
+p._save(tmp / "library/뽀삐/2d/lora.json", {"state": "error", "model": p.LORA_MODEL, "run": 1, "resumed_from": 2500, "message": "x"})
 rp = FakeRunPod(full=1)  # 첫 종류(L40S)가 다 빌려졌으면 다음 종류로
 with contextlib.redirect_stdout(io.StringIO()) as printed:
     lib.train_runpod("뽀삐", rp=rp.api, sh=rp.sh, sleep=lambda s: None)
 assert lib.RUNPOD_API == "https://api.runpod.io/v2"  # v1(rest.runpod.io)은 2026-11-15에 없어졌다
 assert rp.body["image"] == lib.RUNPOD_IMAGE and rp.body["gpu"] == {"id": lib.RUNPOD_GPUS[1], "count": 1} and rp.body["ports"] == ["22/tcp"]
 assert [c for c in rp.calls if c[0] == "POST"] == [("POST", "/pods")] * 2 and "gpuTypeIds" not in rp.body
-assert rp.body["env"] == {"PUBLIC_KEY": "ssh-ed25519 AAA kidsyt"}
+assert rp.body["env"] == {"PUBLIC_KEY": "ssh-ed25519 AAA kidsyt", "HF_TOKEN": "hf_test"}
 (data, to_data), (resume, to_resume), (script, to_script) = rp.ups
 assert to_data == "/workspace/input/" and {"00.png", "18.txt", *(i["path"].name for i in lib.images("뽀삐"))} == {f.name for f in data[0].iterdir()}
 assert [f.name for f in resume] == [f"{cid}_000002500.safetensors", "optimizer.pt"] and to_resume == "/workspace/input/resume/"
 code = script[0].read_text()
 assert "/kaggle/" not in code and '"/workspace/input"' in code and "TIME_LIMIT_H = 8.0" in code and f'NAME = "{cid}"' in code
-assert all(s in code for s in ("STEPS = 4000", "ALPHA = 16", "SAVE_EVERY = 500", "MAX_SAVES = 8", "AUTO_VRAM = True"))
+assert all(s in code for s in ("STEPS = 3000", "ALPHA = 32", "SAVE_EVERY = 250", "MAX_SAVES = 8", "AUTO_VRAM = True",
+                               '"arch": "flux3"', '"qtype": "convrot8"', '"timestep_type": "shift"'))
 start = next(c for c in rp.cmds if "nohup" in c)  # 학습이 끝나면 결과를 받아 갈 시간을 두고 Pod가 스스로 지운다
 assert "timeout 9h python -u train.py" in start and "sleep 3600; python cleanup.py" in start
 # 백그라운드는 nohup 하나만 ('cd … && nohup … &'이면 & 가 줄 전체에 걸려 SSH가 학습이 끝날 때까지 안 돌아온다: 실제 Pod에서 겪음)
@@ -455,9 +469,9 @@ assert start.startswith("nohup bash -c 'cd /workspace; ") and start.endswith("< 
 assert script[1].name == "cleanup.py" and "podTerminate" in script[1].read_text()
 compile(script[1].read_text(), "cleanup.py", "exec")
 info = lib.lora("뽀삐")
-assert info["state"] == "done" and info["run"] == 2 and info["resumed_from"] == 2500 and "pod" not in info and "partial" not in info, info
+assert info["state"] == "done" and info["model"] == p.LORA_MODEL and info["run"] == 2 and info["resumed_from"] == 2500 and "pod" not in info and "partial" not in info, info
 assert (p.COMFY_LORAS / lib.lora_file("뽀삐")).read_text() == "rp-lora" and (tmp / "library/뽀삐/2d/samples/s.jpg").exists()
-assert (tmp / f"library/뽀삐/2d/runpod/output/output/{cid}/{cid}_000003500.safetensors").read_text() == "mid-lora"
+assert (tmp / f"library/뽀삐/2d/runpod/output/output/{cid}/{cid}_000002500.safetensors").read_text() == "mid-lora"
 assert rp.calls.count(("DELETE", "/pods/pod1")) == 1 and "모델 받는 중" in printed.getvalue()
 
 # 다 끝난 캐릭터는 처음부터. Pod 안에서 학습이 실패하면 실행 기록 끝을 알리고 Pod를 지운다
@@ -485,11 +499,14 @@ assert rp.calls.count(("DELETE", "/pods/pod1")) == 1 and lib.lora("뽀삐")["sta
 assert lib.lora("뽀삐")["message"] == "중지됨"
 
 # 요금 상한 안에 끝나지 않으면 마지막 중간본을 쓰고 알린다
-p._save(tmp / "library/뽀삐/2d/lora.json", {"state": "done"})
+p._save(tmp / "library/뽀삐/2d/lora.json", {"state": "done", "model": p.LORA_MODEL})
 rp = FakeRunPod(done=False)
 with contextlib.redirect_stdout(io.StringIO()):
     lib.train_runpod("뽀삐", rp=rp.api, sh=rp.sh, sleep=lambda s: None)
-assert lib.lora("뽀삐")["partial"] == "3500/4000스텝" and lib.lora("뽀삐")["state"] == "done"
+assert lib.lora("뽀삐")["partial"] == "2500/3000스텝" and lib.lora("뽀삐")["state"] == "done"
+lib.HF_TOKEN_PATHS = real_hf_paths
+if old_hf_env is not None:
+    os.environ["HF_TOKEN"] = old_hf_env
 
 # 예전 2D로 만든 학습 이미지(화풍 표시 없음)는 없는 것으로 보고 다시 만든다. 기준 그림을 바꾸면 학습 이미지를 지운다
 d = lib.train_dir("뽀삐")
@@ -523,8 +540,8 @@ assert started[0][-2:] == ["images", "뽀삐"] and lib.job_log("뽀삐")[0] == "
 
 # 키프레임 LoRA: 모델을 불러오는 노드 뒤에 LoRA를 차례로 붙이고, 모델을 쓰던 노드는 마지막 LoRA를 쓴다
 wf = p._add_loras(json.loads((p.WORKFLOWS / "keyframe.json").read_text()), [("a.safetensors", 0.6), ("b.safetensors", 0.8)])
-guider = next(v for v in wf.values() if v["class_type"] == "CFGGuider")["inputs"]
-chain, k = [], guider["model"][0]
+sampler = next(v for v in wf.values() if v["class_type"] == "KSampler")["inputs"]
+chain, k = [], sampler["model"][0]
 while wf[k]["class_type"] == "LoraLoaderModelOnly":
     chain.append((wf[k]["inputs"]["lora_name"], wf[k]["inputs"]["strength_model"]))
     k = wf[k]["inputs"]["model"][0]

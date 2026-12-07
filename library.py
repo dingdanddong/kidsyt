@@ -58,6 +58,21 @@ JOB_TITLE = {"base": "== 2D 기준 그림 후보를 만듭니다", "images": "==
 RUNPOD_API = "https://api.runpod.io/v2"
 RUNPOD_KEY = Path.home() / ".runpod/api_key"  # console.runpod.io → Settings → API Keys에서 만든 키
 RUNPOD_SSH = Path.home() / ".runpod/kidsyt_ed25519"  # Pod 접속용 SSH 키 (처음 쓸 때 만든다)
+HF_TOKEN_PATHS = (Path.home() / ".cache/huggingface/token", Path.home() / ".huggingface/token")
+
+
+def hf_token():
+    """Hugging Face 토큰 (환경 변수 HF_TOKEN, 없으면 ~/.cache/huggingface/token·~/.huggingface/token). FLUX 3 모델 다운로드에 필요."""
+    if t := os.environ.get("HF_TOKEN", "").strip():
+        return t
+    for f in HF_TOKEN_PATHS:
+        if f.exists() and (t := f.read_text().strip()):
+            return t
+    return ""
+
+
+def hf_ready():
+    return bool(hf_token())
 RUNPOD_IMAGE = "runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04"  # 공식 PyTorch 템플릿 (SSH 포함). 학습 도구는 노트북이 따로 설치
 # 48GB GPU 우선(1024 멀티 해상도·비양자화 bf16), 모두 매진이면 24GB(RTX 4090)로 폴백. Blackwell(RTX 5090 등)은 노트북이 설치하는
 # CUDA 12.6 torch가 못 쓴다 (v2는 GPU 종류를 하나만 받아서 앞쪽부터 하나씩 시도한다)
@@ -203,11 +218,11 @@ def trigger(name):
 
 
 def lora_file(name):
-    return f"kidsyt_{train_id(name)}.safetensors"
+    return f"kidsyt_{train_id(name)}_{p.LORA_MODEL}.safetensors"
 
 
 def lora(name):
-    """2D 학습 기록 (library/<이름>/2d/lora.json). 프로젝트가 쓰는 LoRA는 예전 2D 학습도 보는 pipeline.lib_lora."""
+    """2D 학습 기록 (library/<이름>/2d/lora.json). 프로젝트가 쓰는 LoRA는 현재 모델(FLUX 3)만 보는 pipeline.lib_lora."""
     return p._load(sdir(name) / "lora.json") or {}
 
 
@@ -378,7 +393,7 @@ def notebook(name):
     nb, sp = json.loads(NOTEBOOK.read_text()), spec()
     rows = ([("00", sp["base_caption"])] if sp.get("base_caption") else []) + [(it["no"], it["caption"]) for it in sp["items"]]
     caps = "CAPTIONS = {  # training/prompts.json의 번호별 설명 글\n" + "".join(
-        f'    "{no}": "{cap}",\n' for no, cap in rows) + "}\n"
+        f'    "{no}": {json.dumps(cap, ensure_ascii=False)},\n' for no, cap in rows) + "}\n"
     for c in nb["cells"]:
         src = "".join(c["source"])
         src = re.sub(r'^NAME = "[^"]*"', f'NAME = "{train_id(name)}"', src, flags=re.M)
@@ -514,7 +529,7 @@ def _install(name, out, info, save):
     shutil.rmtree(d / "samples", ignore_errors=True)  # 학습 중 만든 확인용 그림
     if (samples := out / "output" / c / "samples").exists():
         shutil.copytree(samples, d / "samples")
-    save(state="done", file=lora_file(name), trigger=trigger(name), message="")
+    save(state="done", file=lora_file(name), trigger=trigger(name), model=p.LORA_MODEL, message="")
     print(f"== 학습 완료: {lora_file(name)} (트리거 단어 {trigger(name)})"
           + (f" · {info['partial']} 중간본" if info.get("partial") else ""), flush=True)
 
@@ -557,8 +572,8 @@ def train(name, api=None, sleep=time.sleep, resume=False):
         if info.get("state") not in ("queued", "running"):
             ck = None
             if resume:
-                if not info.get("kernel"):
-                    raise RuntimeError("이어서 할 Kaggle 학습 기록이 없습니다. Kaggle로 학습이나 RunPod로 학습을 누르세요.")
+                if not info.get("kernel") or info.get("model") != p.LORA_MODEL:
+                    raise RuntimeError("이어서 할 현재 모델(FLUX 3) Kaggle 학습 기록이 없습니다. Kaggle로 학습이나 RunPod로 학습을 누르세요.")
                 print("Kaggle에서 마지막 중간본을 찾습니다", flush=True)
                 ck = _resume_ck(api, info, cid, work)
                 if not ck:
@@ -566,7 +581,7 @@ def train(name, api=None, sleep=time.sleep, resume=False):
                                        "있다). Kaggle로 학습(처음부터)이나 RunPod로 학습을 누르세요. 이제 노트북이 12시간 전에 스스로 멈춰 중간본을 남깁니다.")
             run = info.get("run", 1) + 1 if ck else 1
             info.clear()
-            save(started=time.strftime("%Y-%m-%d %H:%M"), style="2d", run=run, resumed_from=ck[0] if ck else 0)
+            save(started=time.strftime("%Y-%m-%d %H:%M"), style="2d", model=p.LORA_MODEL, run=run, resumed_from=ck[0] if ck else 0)
             launch(ck)
         while True:
             state = _wait(api, info, save, sleep)
@@ -653,14 +668,14 @@ def _sh(args):
 
 
 def runpod_script(name):
-    """학습 노트북의 코드 칸을 이어 붙인 스크립트. 경로를 Pod에 맞추고, Kaggle 12시간·T4 설정을 RunPod(22장·48GB 우선·VRAM 자동 분기)에 맞춘다."""
+    """학습 노트북의 코드 칸을 이어 붙인 스크립트. 경로를 Pod에 맞추고, Kaggle 12시간·T4 설정을 RunPod(48GB 우선·VRAM 자동 분기)에 맞춘다."""
     code = "\n\n".join("".join(c["source"]) for c in notebook(name)["cells"] if c["cell_type"] == "code")
     code = code.replace("/kaggle/input", f"{RUNPOD_DIR}/input").replace("/kaggle/working", f"{RUNPOD_DIR}/working")
     for pat, repl in (
         (r"^TIME_LIMIT_H = [\d.]+", f"TIME_LIMIT_H = {float(RUNPOD_HOURS)}"),
-        (r"^STEPS = \d+", "STEPS = 4000"),
-        (r"^ALPHA = \d+", "ALPHA = 16"),
-        (r"^SAVE_EVERY = \d+", "SAVE_EVERY = 500"),
+        (r"^STEPS = \d+", "STEPS = 3000"),
+        (r"^ALPHA = \d+", "ALPHA = 32"),
+        (r"^SAVE_EVERY = \d+", "SAVE_EVERY = 250"),
         (r"^MAX_SAVES = \d+", "MAX_SAVES = 8"),
         (r"^AUTO_VRAM = (?:True|False)", "AUTO_VRAM = True"),
     ):
@@ -700,8 +715,12 @@ def train_runpod(name, rp=None, sh=None, sleep=time.sleep):
 
     try:
         if not (info.get("state") == "running" and info.get("pod")):  # 새로 시작
+            tok = hf_token()
+            if not tok:
+                raise RuntimeError("Hugging Face 토큰(HF_TOKEN)이 없습니다. https://huggingface.co/black-forest-labs/flux-3-image-klein-base "
+                                   "약관 동의 후 토큰을 ~/.cache/huggingface/token 에 저장하거나 HF_TOKEN 환경 변수를 설정하세요.")
             ck = None
-            if info.get("state") == "error":  # 끊긴 학습: 마지막 중간본부터 (Kaggle에서 찾고, 없으면 로컬 사본)
+            if info.get("state") == "error" and info.get("model") == p.LORA_MODEL:  # 같은 모델의 끊긴 학습만 마지막 중간본부터
                 try:
                     kapi = kaggle_api() if info.get("kernel") else None
                 except RuntimeError:
@@ -711,13 +730,13 @@ def train_runpod(name, rp=None, sh=None, sleep=time.sleep):
             if stale := info.get("pod"):  # 준비하다 끊긴 Pod가 남아 있으면 지운다
                 rp("DELETE", f"/pods/{stale}")
             info.clear()
-            save(state="uploading", started=time.strftime("%Y-%m-%d %H:%M"), style="2d", run=run,
+            save(state="uploading", started=time.strftime("%Y-%m-%d %H:%M"), style="2d", model=p.LORA_MODEL, run=run,
                  resumed_from=ck[0] if ck else 0)
             if not RUNPOD_SSH.exists():
                 RUNPOD_SSH.parent.mkdir(parents=True, exist_ok=True)
                 sh(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "kidsyt", "-f", str(RUNPOD_SSH)])
             body = {"name": f"kidsyt-train-{cid}", "image": RUNPOD_IMAGE, "cloud": "SECURE", "disk": 80, "ports": ["22/tcp"],
-                    "env": {"PUBLIC_KEY": Path(f"{RUNPOD_SSH}.pub").read_text().strip()}}
+                    "env": {"PUBLIC_KEY": Path(f"{RUNPOD_SSH}.pub").read_text().strip(), "HF_TOKEN": tok}}
             pod, why = None, []
             for gpu in RUNPOD_GPUS:  # 빌릴 수 있는 것이 없으면 다음 종류로
                 try:

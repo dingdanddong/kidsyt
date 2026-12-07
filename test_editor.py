@@ -208,7 +208,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     p.plan(d)  # 다 반영한 메모는 다시 묻지 않는다
 assert len(asked) == n_asked
 # 키프레임 프롬프트: 고치기는 원래 시작 그림을 고치라는 지시, 새 장면은 보통 키프레임 문장
-assert p.memo_text(s[2]).startswith("Edit the first reference image. kf0") and "Keep everything else" in p.memo_text(s[2])
+assert p.memo_text(s[2]).startswith("Edit <ref_image_0>. kf0") and "Keep everything else" in p.memo_text(s[2])
 assert p.memo_text(s[5]) == p.keyframe_text(s[5])
 
 # 키프레임: 메모 시작 그림은 그대로 쓰고, 고치기는 원래 시작 그림(base)을 첫 참조로 다시 그린다

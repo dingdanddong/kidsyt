@@ -12,10 +12,14 @@ KAGGLE_HELP = """**Kaggle API 키가 필요합니다** (처음 한 번)
 1. Kaggle 계정에서 휴대폰 인증 (GPU·인터넷을 쓰려면 필요)
 2. kaggle.com → 프로필 → Settings → API → **Generate New Token**으로 토큰을 만든다
 3. Mac 터미널에서: `mkdir -p ~/.kaggle && echo '토큰' > ~/.kaggle/access_token && chmod 600 ~/.kaggle/access_token`"""
-RUNPOD_HELP = ("RunPod에서 GPU(RTX 4090 등)를 시간 단위로 빌려 학습합니다 (3000스텝 몇 시간, 시간당 1달러 안팎). "
+RUNPOD_HELP = ("RunPod에서 GPU(L40S·A6000·RTX 4090 등)를 시간 단위로 빌려 FLUX 3 Klein Base LoRA를 학습합니다 (3000스텝, 250스텝마다 저장). "
                "끊긴 학습이 있으면 마지막 중간본부터 이어 하고, 끝나거나 실패하거나 중지하면 빌린 Pod를 지웁니다. "
                "처음 한 번: console.runpod.io에서 잔액을 충전하고 Settings → API Keys에서 키를 만든 뒤, Mac 터미널에서 "
                "`mkdir -p ~/.runpod && echo '키' > ~/.runpod/api_key && chmod 600 ~/.runpod/api_key`")
+HF_HELP = """**Hugging Face 토큰이 필요합니다** (FLUX 3 Image Klein 약관 동의 모델)
+1. [black-forest-labs/flux-3-image-klein-base](https://huggingface.co/black-forest-labs/flux-3-image-klein-base) 및 [flux-3-image-klein-comfy](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy)에서 약관 동의
+2. Hugging Face Settings → Access Tokens에서 읽기 토큰 생성
+3. Mac 터미널에서: `mkdir -p ~/.cache/huggingface && echo '토큰' > ~/.cache/huggingface/token && chmod 600 ~/.cache/huggingface/token`"""
 HEIGHT_HELP = ("다른 캐릭터와 같이 나올 때의 크기. 기준 1 (예: 퐁퐁이 1, 퐁퐁이 엄마 1.3, 작은 충치 괴물 0.8). 둘 이상 나오는 컷은 "
                "캐릭터마다 따로 그려 이 비율대로 붙입니다")
 GAIT_HELP = ("두 발: 사람처럼 서서 걷고 뛴다 (퐁퐁이). 네 발: 강아지·공룡처럼. 영상 모델은 캐릭터 설명을 보지 않아서, 걷거나 뛰는 "
@@ -152,14 +156,11 @@ def render():
                 + (f" ({info['resumed_from']}스텝부터)" if info.get("resumed_from") else "")
                 + (f" · {info['updated']}" if info.get("updated") else ""))
         right.markdown(f"**{kind}** " + text + (f" · [{where}에서 보기]({info['url']})" if info.get("url") else ""))
-        legacy = not lib.lora(name)  # 예전 2D 학습 (캐릭터 폴더 바로 아래 lora.json)
         if state == "done":
             right.success("이 캐릭터가 나오는 컷의 키프레임에 자동으로 적용됩니다 "
                           f"(`{info['file']}`, 트리거 단어 `{info['trigger']}`)"
-                          + (". 예전에 학습한 2D 학습입니다. 아래에서 2D 기준 그림을 고르고 다시 학습하면 바뀝니다"
-                             if legacy else "")
                           + (f". 끝까지 학습하지 못해 {info['partial']}까지 학습한 중간본입니다" if info.get("partial") else ""))
-        elif state == "error" and not legacy:
+        elif state == "error":
             right.error(info.get("message", ""))
             if info.get("kernel"):  # Kaggle 12시간 제한 등으로 끊긴 학습: 마지막 중간본에서 이어 한다
                 right.button("이어서 학습", type="primary", on_click=lib.start, args=(name, "resume"), disabled=running,
@@ -168,8 +169,11 @@ def render():
             if info.get("kernel") and (tail := lib.log_tail(name)):
                 with right.expander("Kaggle 실행 기록 (실패한 곳)", expanded=True):
                     st.code(tail, language=None)
-        elif not running and not legacy:  # 상태를 확인하던 프로세스가 끝났다 (서버 재시작 등). Kaggle 학습은 계속되고 있을 수 있다
+        elif not running:  # 상태를 확인하던 프로세스가 끝났다 (서버 재시작 등). 학습은 계속되고 있을 수 있다
             right.button("상태 다시 확인", on_click=lib.start, args=(name, "runpod" if where == "RunPod" else "train"))
+    elif (prev := lib.lora(name)) and prev.get("state") == "done" and prev.get("model") != p.LORA_MODEL:
+        right.warning(f"기존 FLUX.2 LoRA(`{prev.get('file', '')}`)는 FLUX 3와 호환되지 않아 적용되지 않습니다. "
+                      "아래 학습 이미지는 그대로 사용하여 FLUX 3로 다시 학습하세요.")
 
     base_section(name, running)
 
@@ -180,16 +184,18 @@ def render():
              args=(name, "images"),
              help=f"{kind} 기준 그림 한 장으로 {len(imgs)}장(각도·표정·동작)을 만듭니다. 유사도 {lib.SIM_MIN} 미만이면 최대 "
                   f"{lib.RETRIES}번 다시 만듭니다 (약 10~30분). {kind} 기준 그림을 먼저 고르세요")
-    trained = lib.lora(name).get("state") == "done"
+    trained = state == "done"
     b.button("Kaggle로 다시 학습" if trained else "Kaggle로 학습", type="primary", width="stretch",
              disabled=running or bool(missing) or not lib.kaggle_ready(), on_click=lib.start, args=(name, "train"),
-             help="학습 이미지를 Kaggle에 올려 무료 GPU(T4)에서 처음부터 학습합니다 (3000스텝 약 37시간, 12시간씩 이어서). "
+             help="학습 이미지를 Kaggle에 올려 무료 GPU(T4)에서 처음부터 학습합니다 (3000스텝, 12시간씩 이어서). "
                   "브라우저를 닫아도 계속됩니다")
-    r.button("RunPod로 학습", width="stretch", disabled=running or bool(missing) or not lib.runpod_ready(),
+    r.button("RunPod로 학습", width="stretch", disabled=running or bool(missing) or not lib.runpod_ready() or not lib.hf_ready(),
              on_click=lib.start, args=(name, "runpod"), help=RUNPOD_HELP)
     if c.button("중지", width="stretch", disabled=not running):
         p.stop(d)
         st.rerun()
+    if not lib.hf_ready():
+        st.info(HF_HELP)
     if not lib.kaggle_ready():
         st.info(KAGGLE_HELP)
     if low and not trained:

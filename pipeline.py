@@ -48,10 +48,9 @@ WORKFLOWS = ROOT / "workflows"  # ComfyUI에서 API 형식으로 내보낸 keyfr
 LIBRARY = ROOT / "library"  # 캐릭터 저장소: 여러 프로젝트가 같이 쓰는 캐릭터·학습 이미지·LoRA (library.py)
 COMFY_LORAS = ROOT.parent / "ComfyUI/models/loras"  # setup.sh가 ComfyUI를 이 폴더 옆에 설치한다
 # 키프레임 후보: 컷마다 KF_N장(시드만 다르게) 만들어 검수하고, 모두 미달이면 KF_ROUNDS번까지 다시 만든다.
-# 학습을 마친 캐릭터는 LoRA(KF_LORA) + 원본 참조로 그린다. 예전엔 후보마다 조합(LoRA 0.6 + 참조, 0.8 참조 없음, 참조만)을 달리했는데,
-# VLM이 모두 같은 점수를 줘 원본을 베끼는 '참조만'이 늘 뽑혀 학습을 안 썼고, 참조 없는 LoRA는 귀가 뾰족해지고 목도리·별이 사라졌다.
-# LoRA + 참조는 참조만과 같거나 원본에 더 가까웠다 (2026-11 시험). LoRA는 Base 모델로 학습해 4스텝 모델에 거는 것이라 1.0은 너무 세다.
-KF_LORA, KF_N = 0.6, 3
+# 학습을 마친 캐릭터는 LoRA(KF_LORA) + 원본 참조로 그린다. FLUX 3 Image Klein은 Base에서 학습한 LoRA를 Distilled(16스텝)에 얹어 쓰며,
+# BFL 공식 권장 세기(0.75, 범위 0.5~1.0)를 기본값으로 둔다.
+KF_LORA, KF_N = 0.75, 3
 KF_ROUNDS = 3
 # 컷마다 다른 모델·조합이 뽑히면 같은 장소인데 색감·선이 달라지고 소품(들고 있는 별)이 생겼다 사라졌다 했다. 그래서 나머지 컷은
 # 첫 컷에서 고른 후보의 시드에서 이어 간다 (kf_lock). 후보끼리는 시드를 1씩 달리한다 (모두 같으면 똑같은 그림이 된다)
@@ -1413,16 +1412,18 @@ def with_gait(proj, chars):
             for k, (f, desc) in enumerate(chars, 1)]
 
 
+LORA_MODEL = "flux3"  # FLUX 3 Image Klein LoRA만 적용 (예전 FLUX.2-4B LoRA는 아키텍처가 달라 호환 불가)
+
+
 def lib_lora(name):
-    """저장소 캐릭터의 2D 학습 기록 (없으면 {}): library/<이름>/2d/lora.json. 3D 화풍을 넣기 전에 2D로 학습한 예전 기록
-    (library/<이름>/lora.json에 화풍 표시가 없음)도 2D 학습으로 본다. 화풍 표시가 3d인 기록은 쓰지 않는다 (3D 화풍은 지웠다)."""
+    """저장소 캐릭터의 현재 모델(FLUX 3) 2D 학습 기록 (없으면 {}): library/<이름>/2d/lora.json.
+    예전 FLUX.2-4B 학습(model 표시 없음)이나 3D 학습은 호환되지 않아 쓰지 않는다."""
     info = _load(LIBRARY / name / "2d" / "lora.json") or {}
-    old = _load(LIBRARY / name / "lora.json") or {}
-    return info or (old if old.get("style") in (None, "2d") else {})
+    return info if info.get("model") == LORA_MODEL else {}
 
 
 def char_lora(proj, k):
-    """캐릭터 k가 2D 학습을 마친 저장소 캐릭터면 (LoRA 파일 이름, 트리거 단어), 아니면 None (참조 그림만으로 그린다)."""
+    """캐릭터 k가 현재 모델(FLUX 3) 2D 학습을 마친 저장소 캐릭터면 (LoRA 파일 이름, 트리거 단어), 아니면 None (참조 그림만으로 그린다)."""
     name = char_name(proj, k)
     info = lib_lora(name) if name else {}
     return (info["file"], info["trigger"]) if info.get("state") == "done" else None
@@ -2199,15 +2200,16 @@ def _users(wf, k):
 
 
 def _ref_branch(wf):
-    """{{IMAGE}}를 읽는 노드, 그 노드부터 ReferenceLatent 앞까지(불러오기·크기 조정·인코딩) 노드들, 그 ReferenceLatent들."""
+    """{{IMAGE}}를 읽는 노드, 그 노드부터 ReferenceMultiLatent 앞까지 노드들, 그 ReferenceMultiLatent 노드."""
     load = next(k for k, v in wf.items() if v["inputs"].get("image") == "{{IMAGE}}")
     branch, refs, todo = [], [], [load]
     while todo:
         k = todo.pop()
         branch.append(k)
         for j in _users(wf, k):
-            if wf[j]["class_type"] == "ReferenceLatent":
-                refs.append(j)
+            if wf[j]["class_type"] == "ReferenceMultiLatent":
+                if j not in refs:
+                    refs.append(j)
             elif j not in branch and j not in todo:
                 todo.append(j)
     return load, branch, refs
@@ -2230,30 +2232,23 @@ def _clone(src, dst, nodes, ids, load, image):
 
 
 def _add_refs(wf, n):
-    """참조 이미지를 n장 받게 워크플로를 늘린다 (FLUX.2 다중 참조: ReferenceLatent를 이미지마다 하나씩 이어 붙인다).
-    {{IMAGE}}를 읽는 노드부터 ReferenceLatent 앞까지(불러오기·크기 조정·인코딩)를 이미지마다 복제해 {{IMAGE2}}, {{IMAGE3}}…을
-    읽게 하고, 기존 ReferenceLatent 뒤마다 새 ReferenceLatent를 끼운다."""
+    """참조 이미지를 n장 받게 워크플로를 바꾼다 (FLUX 3 다중 참조: ReferenceMultiLatent의 images.image0, image1…에 연결).
+    n=0이면 LoadImage~ReferenceMultiLatent를 빼고 긍정·부정 조건을 바로 샘플러에 잇는다."""
     load, branch, refs = _ref_branch(wf)
-    if n == 0:  # 참조 없이: ReferenceLatent를 쓰던 노드가 그 앞 conditioning을 쓰게 하고, 불러오기~인코딩·ReferenceLatent를 뺀다
-        for r in refs:
-            for j in _users(wf, r):
-                wf[j]["inputs"] = {a: wf[r]["inputs"]["conditioning"] if isinstance(x, list) and x[0] == r else x
-                                   for a, x in wf[j]["inputs"].items()}
+    r = refs[0]
+    if n == 0:
+        pos, neg = wf[r]["inputs"]["positive"], wf[r]["inputs"].get("negative") or wf[r]["inputs"]["positive"]
+        for j in _users(wf, r):
+            wf[j]["inputs"] = {a: (pos if x[1] == 0 else neg) if isinstance(x, list) and x[0] == r else x
+                               for a, x in wf[j]["inputs"].items()}
         for k in branch + refs:
             del wf[k]
         return wf
-    tail = {r: r for r in refs}
+    src, out = wf[r]["inputs"]["images.image0"]
     ids = _new_ids(wf)
     for i in range(2, n + 1):
         new = _clone(wf, wf, branch, ids, load, f"{{{{IMAGE{i}}}}}")
-        for r in refs:
-            rid, latent = next(ids), wf[r]["inputs"]["latent"]
-            for j in _users(wf, tail[r]):  # 지금 꼬리를 쓰던 노드가 새 노드를 쓰게 한다
-                wf[j]["inputs"] = {a: [rid, x[1]] if isinstance(x, list) and x[0] == tail[r] else x
-                                   for a, x in wf[j]["inputs"].items()}
-            wf[rid] = {"class_type": "ReferenceLatent",
-                       "inputs": {"conditioning": [tail[r], 0], "latent": [new[latent[0]], latent[1]]}}
-            tail[r] = rid
+        wf[r]["inputs"][f"images.image{i - 1}"] = [new[src], out]
     return wf
 
 
@@ -2429,7 +2424,7 @@ def soft_light(text):
 # characters/flat_cands/<k>_<n>.png. 저장소 캐릭터는 저장소에서 고른 2D 기준 그림(library/<이름>/2d/base.png)을 가져온다.
 BASE_CANDS = 4  # 후보 수 (시드만 다르게)
 BASE_W, BASE_H = 1024, 1024
-FLAT_PROMPT = ("Turn the character in the reference image into a 2D cartoon character drawing. Keep its design exactly the same: "
+FLAT_PROMPT = ("Turn the character in <ref_image_0> into a 2D cartoon character drawing. Keep its design exactly the same: "
                "body shape, proportions (head, body and leg size), colors, patterns and every item it wears or holds. Do not add "
                f"anything it does not have. {STYLE} Simple flat shading. Front view, standing still, calm expression, full "
                "body, centered. Plain pure white background, no floor and no shadow on the ground. Only this one character.")
@@ -2614,7 +2609,7 @@ def closer(s, scenes):
 def close_text(s, names):
     """closer 씬의 카메라 문장 (컷 첫 키프레임보다 훨씬 가까이). 둘 이상이면 모두 가슴 위까지."""
     who = [names[k - 1] for k in s["cast"]] if names and "cast" in s else names or []
-    near = "eye level. The camera is much closer than in the first reference image"
+    near = "eye level. The camera is much closer than in <ref_image_0>"
     if len(who) == 1:
         return f"Camera: close-up shot, {near}: {who[0]}'s head and upper body fill most of the frame."
     if who:
@@ -2623,34 +2618,42 @@ def close_text(s, names):
     return f"Camera: close-up shot, {near}."
 
 
+def _keep_chars_ref(s, names, face=False):
+    who = [names[k - 1] for k in s["cast"]] if names and "cast" in s else names or []
+    tail = " (only the pose and the facial expression change)." if face else "."
+    if who:
+        refs = ", ".join(f"{w} exactly as in <ref_image_{i}>" for i, w in enumerate(who, 1))
+        return f"Keep {refs}: same shape, colors, outfit and accessories{tail}"
+    return f"Keep every character exactly as in its reference image: same shape, colors, outfit and accessories{tail}"
+
+
 def anchor_text(s, names=None, gaits=None, close=False):
-    """이어지는 씬의 키프레임 프롬프트: 컷 첫 키프레임(첫 참조 이미지)을 고쳐 그린다. 장소·빛·색감·구도·화풍은 그대로,
-    자세·표정(콘티의 emotions)·위치만 바꾼다. 캐릭터 생김새는 캐릭터 원본(나머지 참조)대로: 원본은 웃는 얼굴이라, 표정이 정해진 씬은
+    """이어지는 씬의 키프레임 프롬프트: 컷 첫 키프레임(<ref_image_0>)을 고쳐 그린다. 장소·빛·색감·구도·화풍은 그대로,
+    자세·표정(콘티의 emotions)·위치만 바꾼다. 캐릭터 생김새는 캐릭터 원본(<ref_image_1>…)대로: 원본은 웃는 얼굴이라, 표정이 정해진 씬은
     자세와 표정만은 원본을 따르지 말라고 적는다 (그러지 않으면 원본의 웃는 얼굴로 되돌아간다). close(closer)면 구도는 그대로 두지 않고
     카메라를 가까이 한다."""
     bg = s.get("background", "").strip().rstrip(".")
     face = expression_text(s, names)
     return " ".join(x for x in (
-        "Edit the first reference image.", _clean_kf(s["keyframe_prompt"], bg) if bg else s["keyframe_prompt"],
+        "Edit <ref_image_0>.", _clean_kf(s["keyframe_prompt"], bg) if bg else s["keyframe_prompt"],
         gait_text(s, names, gaits, s["keyframe_prompt"]), face,
-        "Keep the same place, background, lighting, colors and art style as the first reference image. " + close_text(s, names)
+        "Keep the same place, background, lighting, colors and art style as <ref_image_0>. " + close_text(s, names)
         if close else
-        "Keep the same place, background, lighting, colors, camera framing and art style as the first reference image.",
-        "Keep every character exactly as in its own reference image: same shape, colors, outfit and accessories"
-        + (" (only the pose and the facial expression change)." if face else "."),
+        "Keep the same place, background, lighting, colors, camera framing and art style as <ref_image_0>.",
+        _keep_chars_ref(s, names, bool(face)),
         s.get("layout"), NO_TEXT) if x)
 
 
 def memo_text(s, names=None, gaits=None):
-    """편집기 메모 구간 첫 씬의 키프레임 프롬프트. 지금 장면 고치기: 원래 시작 그림(첫 참조)을 메모대로 고친다 (나머지는 그대로).
+    """편집기 메모 구간 첫 씬의 키프레임 프롬프트. 지금 장면 고치기: 원래 시작 그림(<ref_image_0>)을 메모대로 고친다 (나머지는 그대로).
     새 장면 그리기: 메모로 쓴 장면을 처음부터 그린다 (keyframe_text, 새 컷처럼 표정·걷는 방식 문장도)."""
     if (s.get("memo") or {}).get("mode") != "edit":
         return keyframe_text(s, names, gaits)
     bg = s.get("background", "").strip().rstrip(".")
     return " ".join(x for x in (
-        "Edit the first reference image.", _clean_kf(s["keyframe_prompt"], bg) if bg else s["keyframe_prompt"],
-        "Keep everything else the same as in the first reference image.",
-        "Keep every character exactly as in its own reference image: same shape, colors, outfit and accessories.",
+        "Edit <ref_image_0>.", _clean_kf(s["keyframe_prompt"], bg) if bg else s["keyframe_prompt"],
+        "Keep everything else the same as in <ref_image_0>.",
+        _keep_chars_ref(s, names),
         NO_TEXT) if x)
 
 
@@ -2734,8 +2737,8 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
     # 고쳐 그리는 씬(prev)은 그 그림이 생김새를 잡아 모두 걸어도 번지지 않았다 (2026-11 시험: 퐁퐁이+엄마, 퐁퐁이+칫솔 용사). 따로 그리기는 자기 것만
     on = [k for k in who if loras[k]] if len(who) == 1 or prev else []
     has_lora = bool(on) or (paste and any(loras.values()))
-    # lock 첫 칸은 모델 이름. 예전에 Qwen으로 고른 첫 컷의 시드는 이어 가지 않는다
-    base = lock[3] if lock and lock[0] == "klein" else qa.setdefault("seed", random.randrange(2**31))
+    # lock 첫 칸은 모델 이름. 예전 FLUX.2(klein)·Qwen으로 고른 첫 컷의 시드는 이어 가지 않는다
+    base = lock[3] if lock and lock[0] == LORA_MODEL else qa.setdefault("seed", random.randrange(2**31))
     # 학습한 캐릭터가 있으면 LoRA + 원본 참조, 없으면 참조만. 따로 그리기는 캐릭터마다 자기 LoRA(PASTE_LORA) + 자기 참조
     plan = [((PASTE_LORA if paste else KF_LORA) if has_lora else None, True)] * KF_N
     picked = None
@@ -2745,14 +2748,14 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
         for i, (strength, lora_ref) in enumerate(plan):
             c, seed = d / f"kf{r}_{i}.png", base + r * len(plan) + i
             qa["variants"][c.name] = "따로 그려 붙이기" if paste else kf_variant_label(strength, lora_ref)
-            qa.setdefault("recipes", {})[c.name] = ["klein", strength, lora_ref, seed]
+            qa.setdefault("recipes", {})[c.name] = [LORA_MODEL, strength, lora_ref, seed]
             if c.exists():
                 continue
             if paste:
                 _keyframe_paste(proj, s, chars, names, bg, loras, c, seed)
                 continue
             refs = [_on_white(chars[k - 1][0]) for k in who]
-            base_img = [Image.open(prev).convert("RGB")] if prev else []  # 이어지는 씬: 컷 첫 키프레임이 첫 참조
+            base_img = [Image.open(prev).convert("RGB")] if prev else []  # 이어지는 씬: 컷 첫 키프레임이 첫 참조(<ref_image_0>)
             refs = base_img + refs
             walk = gaits(proj)
             prompt = restyle((memo_text(s, names, walk) if s.get("memo") else anchor_text(s, names, walk, close) if prev else keyframe_text(s, names, walk))
@@ -2760,13 +2763,14 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
             if STYLE not in prompt:  # 기획 LLM이 화풍을 빠뜨리거나 사람이 고친 상황 프롬프트면 화풍이 없다
                 prompt += " " + STYLE
             prompt += "".join(f" {names[k - 1] if names else 'The character'} is {loras[k][1]}." for k in on)
-            if bg and refs:
+            if not prev and who:
+                char_refs = ", ".join(f"{names[k - 1] if names else f'character {k}'} as in <ref_image_{idx}>"
+                                      for idx, k in enumerate(who))
+                prompt += f" Draw {char_refs} (same shape, colors, outfit and accessories)."
+            if bg:
+                bg_idx = len(refs)
                 refs.append(Image.open(bg).convert("RGB"))
-                prompt += (" Use the last reference image only for the place, background and art style."
-                           " Draw the characters only from the other reference images.")
-            elif bg:  # 캐릭터 없는 장면: 참조는 배경 한 장뿐
-                refs.append(Image.open(bg).convert("RGB"))
-                prompt += " Use the reference image only for the place, background and art style."
+                prompt += f" Use <ref_image_{bg_idx}> only for the place, background and art style."
             comfy("keyframe.json", refs, c, loras=[(loras[k][0], strength) for k in on], prompt=prompt,
                   seed=seed, width=W, height=H)
         _save(d / "kf_qa.json", qa)
@@ -2827,16 +2831,16 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
 # 붙이고, LoRA 없이 그림 고치기로 그림자·빛만 다듬는다. 한 번에 그리면 LoRA를 한 캐릭터 것만 걸 수 있는데 그림 전체에 걸려 생김새가
 # 비슷한 다른 캐릭터에 번졌다 (퐁퐁이 엄마 목도리에 퐁퐁이 별, 씬 8 후보 3장 모두). 따로 그려 붙이니 3장 모두 맞고 크기도 정확했다.
 # 서로 닿는 장면(안기·건네기)은 따로 그려서 약하다
-PASTE_LORA = 0.6
+PASTE_LORA = 0.75
 PASTE_H = {"close": 1.1, "medium": 0.8, "full": 0.55}  # 키 1 캐릭터의 크기 (화면 높이 대비, 카메라별). ponytail: 어림값, 어긋나면 고친다
 PASTE_MAX, PASTE_FOOT = 0.85, 0.95  # full shot에서 가장 큰 캐릭터의 최대 크기, 발 높이
 PASTE_TOP = 0.02  # 머리 위 최소 여백 (화면 높이 대비)
-SOLO_PROMPT = ("{text} Full body, the whole character visible. Draw {name} exactly as in the reference image: same shape, colors, outfit "
+SOLO_PROMPT = ("{text} Full body, the whole character visible. Draw {name} exactly as in <ref_image_0>: same shape, colors, outfit "
                "and accessories. Plain pure white background, no floor and no shadow on the ground. Only this one character. {style} "
                "{no_text}")
 # 다듬기에 그 씬의 상황 문장을 넣는다: 캐릭터마다 혼자 그리면 서로를 몰라 건네기·안기 같은 닿는 동작이 없다. 상황을 알려 주니 다듬기가
 # 둘 사이에 칫솔을 그려 넣었다 (엄마가 퐁퐁이에게 칫솔 건네기: 알려 주지 않으면 0/3, 알려 주면 6/6, 캐릭터는 그대로)
-HARMONIZE_PROMPT = ("Edit the first reference image. Make it one natural picture of this scene: {scene} The characters stand in the "
+HARMONIZE_PROMPT = ("Edit <ref_image_0>. Make it one natural picture of this scene: {scene} The characters stand in the "
                     "place with soft contact shadows under their feet and the same light as the background. Keep every character "
                     "exactly as it is: same shape, size, position, face, colors, outfit and accessories; only the paws may move a little "
                     "to hold or touch what the scene says. Keep the background the same. {style} {no_text}")
@@ -2905,9 +2909,9 @@ def _keyframe_paste(proj, s, chars, names, bg, loras, out, seed):
     # LoRA 없는 캐릭터는 다듬기가 생김새를 바꿨다 (충치 괴물이 가늘고 비웃는 얼굴로): 그 원본만 함께 넣는다. LoRA 캐릭터까지 넣으면
     # 크기·자리가 더 바뀌고 한 캐릭터가 다른 캐릭터를 가렸다 (2026-11 시험: 최저 유사도 평균 합성 그림만 0.68, 모두 0.78, 이 방식 0.81)
     plain = [k for k in who if not loras.get(k)]
-    ref = (f" The other reference images show the original look of {', '.join(names[k - 1] for k in plain)}, in that order: keep "
-           f"{'that character' if len(plain) == 1 else 'each of them'} exactly as in its own reference image (same shape, colors, "
-           "outfit and accessories).") if plain else ""
+    ref = (" " + ", ".join(f"<ref_image_{i}> shows the original look of {names[k - 1]}" for i, k in enumerate(plain, 1))
+           + ": keep " + ("that character" if len(plain) == 1 else "each of them")
+           + " exactly as in its reference image (same shape, colors, outfit and accessories).") if plain else ""
     comfy("keyframe.json", [canvas] + [_on_white(chars[k - 1][0]) for k in plain], out,
           prompt=restyle(HARMONIZE_PROMPT.format(scene=scene, style=STYLE, no_text=NO_TEXT)) + ref, seed=seed, width=W, height=H)
 

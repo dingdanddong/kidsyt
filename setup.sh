@@ -14,8 +14,8 @@ UV=$(command -v uv || echo ~/.local/bin/uv)
 # ffmpeg: Homebrew 없이 imageio-ffmpeg 안의 바이너리(libass, videotoolbox 포함)를 .venv/bin/ffmpeg로 연결한다.
 ln -sf "$(.venv/bin/python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" .venv/bin/ffmpeg
 
-# ComfyUI (키프레임·영상): 이 폴더 옆 ../ComfyUI 에 설치하고, workflows/*.json이 쓰는 모델 파일을 받는다 (약 68GB).
-# 영역 분할(Hook LoRA)·ManualSigmas·Wan Animate 2 노드는 최신 ComfyUI에만 있다. 오래된 설치는 README의 '업데이트'대로 올린다.
+# ComfyUI (키프레임·영상): 이 폴더 옆 ../ComfyUI 에 설치하고, workflows/*.json이 쓰는 모델 파일을 받는다.
+# FLUX 3 Image Klein(ReferenceMultiLatent)·ManualSigmas·Wan Animate 2 노드는 ComfyUI 0.41.0 이상이 필요하다. 오래된 설치는 README의 '업데이트'대로 올린다.
 COMFY=../ComfyUI
 if [ ! -d "$COMFY" ]; then
   git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git "$COMFY"
@@ -27,12 +27,31 @@ ln -sfn "$PWD/comfy_nodes" "$COMFY/custom_nodes/kidsyt"
 "$UV" pip install --python "$COMFY/.venv/bin/python" torch torchvision torchaudio \
   -r "$COMFY/requirements.txt" -r "$COMFY/custom_nodes/ComfyUI-GGUF/requirements.txt"
 HF=https://huggingface.co
+if [ -z "${HF_TOKEN:-}" ]; then
+  for p in ~/.cache/huggingface/token ~/.huggingface/token; do
+    if [ -f "$p" ]; then
+      HF_TOKEN=$(tr -d '[:space:]' < "$p")
+      [ -n "$HF_TOKEN" ] && break
+    fi
+  done
+fi
 while read -r dest url; do
   f="$COMFY/models/$dest"
-  [ -f "$f" ] || { mkdir -p "$(dirname "$f")"; curl -L --fail -C - -o "$f.part" "$url"; mv "$f.part" "$f"; }
+  [ -f "$f" ] && continue
+  mkdir -p "$(dirname "$f")"
+  if [[ "$url" == *flux-3-image-klein* ]] && [ -z "${HF_TOKEN:-}" ]; then
+    echo "FLUX 3 Image Klein은 Hugging Face 약관 동의와 토큰이 필요합니다."
+    echo "1) https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy 에서 약관 동의"
+    echo "2) 토큰을 ~/.cache/huggingface/token 에 저장하거나 HF_TOKEN=... ./setup.sh 로 실행하세요."
+    exit 1
+  fi
+  auth=()
+  if [ -n "${HF_TOKEN:-}" ]; then auth=(-H "Authorization: Bearer $HF_TOKEN"); fi
+  curl -L --fail -C - "${auth[@]}" -o "$f.part" "$url"
+  mv "$f.part" "$f"
 done <<EOF
-diffusion_models/flux-2-klein-4b.safetensors $HF/black-forest-labs/FLUX.2-klein-4B/resolve/main/flux-2-klein-4b.safetensors
-text_encoders/qwen_3_4b.safetensors $HF/Comfy-Org/z_image_turbo/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors
+diffusion_models/flux3-image-klein-bf16.safetensors $HF/black-forest-labs/flux-3-image-klein-comfy/resolve/main/diffusion_models/flux3-image-klein-bf16.safetensors
+text_encoders/qwen3vl_4b_bf16.safetensors $HF/Comfy-Org/Qwen3-VL/resolve/main/text_encoders/qwen3vl_4b_bf16.safetensors
 vae/flux2-vae.safetensors $HF/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors
 unet/Wan2.2-TI2V-5B-Q8_0.gguf $HF/QuantStack/Wan2.2-TI2V-5B-GGUF/resolve/main/Wan2.2-TI2V-5B-Q8_0.gguf
 loras/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors $HF/Kijai/WanVideo_comfy/resolve/main/FastWan/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors

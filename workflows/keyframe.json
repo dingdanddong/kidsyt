@@ -2,15 +2,15 @@
  "1": {
   "class_type": "UNETLoader",
   "inputs": {
-   "unet_name": "flux-2-klein-4b.safetensors",
+   "unet_name": "flux3-image-klein-bf16.safetensors",
    "weight_dtype": "default"
   }
  },
  "2": {
   "class_type": "CLIPLoader",
   "inputs": {
-   "clip_name": "qwen_3_4b.safetensors",
-   "type": "flux2",
+   "clip_name": "qwen3vl_4b_bf16.safetensors",
+   "type": "flux3",
    "device": "default"
   }
  },
@@ -27,31 +27,6 @@
   }
  },
  "5": {
-  "class_type": "ImageScaleToTotalPixels",
-  "inputs": {
-   "image": [
-    "4",
-    0
-   ],
-   "upscale_method": "lanczos",
-   "megapixels": 1,
-   "resolution_steps": 16
-  }
- },
- "6": {
-  "class_type": "VAEEncode",
-  "inputs": {
-   "pixels": [
-    "5",
-    0
-   ],
-   "vae": [
-    "3",
-    0
-   ]
-  }
- },
- "7": {
   "class_type": "CLIPTextEncode",
   "inputs": {
    "clip": [
@@ -61,80 +36,39 @@
    "text": "{{PROMPT}}"
   }
  },
- "8": {
+ "6": {
   "class_type": "ConditioningZeroOut",
   "inputs": {
    "conditioning": [
-    "7",
+    "5",
     0
    ]
   }
  },
- "9": {
-  "class_type": "ReferenceLatent",
+ "7": {
+  "class_type": "ReferenceMultiLatent",
   "inputs": {
-   "conditioning": [
-    "7",
-    0
-   ],
-   "latent": [
-    "6",
-    0
-   ]
-  }
- },
- "10": {
-  "class_type": "ReferenceLatent",
-  "inputs": {
-   "conditioning": [
-    "8",
-    0
-   ],
-   "latent": [
-    "6",
-    0
-   ]
-  }
- },
- "11": {
-  "class_type": "CFGGuider",
-  "inputs": {
-   "model": [
-    "1",
-    0
-   ],
    "positive": [
-    "9",
+    "5",
     0
    ],
    "negative": [
-    "10",
+    "6",
     0
    ],
-   "cfg": 1
+   "vae": [
+    "3",
+    0
+   ],
+   "resolution": "resize",
+   "resolution.megapixels": 1,
+   "images.image0": [
+    "4",
+    0
+   ]
   }
  },
- "12": {
-  "class_type": "RandomNoise",
-  "inputs": {
-   "noise_seed": "{{SEED}}"
-  }
- },
- "13": {
-  "class_type": "KSamplerSelect",
-  "inputs": {
-   "sampler_name": "euler"
-  }
- },
- "14": {
-  "class_type": "Flux2Scheduler",
-  "inputs": {
-   "steps": 4,
-   "width": "{{WIDTH}}",
-   "height": "{{HEIGHT}}"
-  }
- },
- "15": {
+ "8": {
   "class_type": "EmptyFlux2LatentImage",
   "inputs": {
    "width": "{{WIDTH}}",
@@ -142,36 +76,38 @@
    "batch_size": 1
   }
  },
- "16": {
-  "class_type": "SamplerCustomAdvanced",
+ "9": {
+  "class_type": "KSampler",
   "inputs": {
-   "noise": [
-    "12",
+   "model": [
+    "1",
     0
    ],
-   "guider": [
-    "11",
+   "positive": [
+    "7",
     0
    ],
-   "sampler": [
-    "13",
-    0
-   ],
-   "sigmas": [
-    "14",
-    0
+   "negative": [
+    "7",
+    1
    ],
    "latent_image": [
-    "15",
+    "8",
     0
-   ]
+   ],
+   "seed": "{{SEED}}",
+   "steps": 16,
+   "cfg": 1,
+   "sampler_name": "euler",
+   "scheduler": "simple",
+   "denoise": 1
   }
  },
- "17": {
+ "10": {
   "class_type": "VAEDecode",
   "inputs": {
    "samples": [
-    "16",
+    "9",
     0
    ],
    "vae": [
@@ -180,14 +116,14 @@
    ]
   }
  },
- "18": {
+ "11": {
   "class_type": "SaveImage",
   "inputs": {
    "images": [
-    "17",
+    "10",
     0
    ],
-   "filename_prefix": "kidsyt/keyframe"
+   "filename_prefix": "kidsyt_kf"
   }
  }
 }

@@ -51,30 +51,30 @@ http://127.0.0.1:8188 에 항상 떠 있다. 모델은 작업할 때만 올라�
 - 로그: `~/Library/Logs/comfyui.log`
 - 다시 시작: `launchctl kickstart -k gui/$(id -u)/local.comfyui`
 - 업데이트: `cd ~/kidsyt/ComfyUI && git pull && ~/.local/bin/uv pip install --python .venv/bin/python -r requirements.txt` 후 다시 시작.
-  영역 분할(Hook LoRA, `ConditioningSetProperties`), `ManualSigmas`, Wan Animate 2(`WanAnimate2ToVideo`)는 최신 ComfyUI에만 있다
+  FLUX 3 Image Klein(`ReferenceMultiLatent`, `type: flux3`)은 **ComfyUI 0.41.0 이상**이 필요하다 (`ManualSigmas`, Wan Animate 2 포함)
 - 이 저장소의 노드: `comfy_nodes/`를 `custom_nodes/kidsyt`로 연결한다 (`./setup.sh`가 한다. 바꾸면 ComfyUI 다시 시작).
   참조 패널(`KidsytWanRefPanelLatent`), 토큰별 시간값(`KidsytWanTokenTimesteps`), Animate 2 GGUF 로더(`KidsytUnetLoaderGGUFType`).
   없으면 파이프라인이 알아채고 참조 패널 없이·뼈대 영상 없이 만든다 (로그에 남는다)
 - MPS 연산 오류가 나면 torch nightly로 바꾼다 (ComfyUI README의 Apple silicon 항목)
 - 모델 파일 위치: `models/diffusion_models`(GGUF는 `models/unet`), `models/text_encoders`, `models/vae`
 
-어떤 모델을 쓸지는 코드가 아니라 워크플로 파일이 정한다. 지금 들어 있는 것 (모두 Apache 2.0):
+어떤 모델을 쓸지는 코드가 아니라 워크플로 파일이 정한다. 지금 들어 있는 것 (키프레임 FLUX 3 Klein은 FLUX Kommunity License v1.0, 영상 Wan은 Apache 2.0):
 
 | 워크플로 | 모델 (`~/kidsyt/ComfyUI/models/`) | 바탕 |
 | --- | --- | --- |
-| `workflows/keyframe.json` | FLUX.2 klein 4B bf16 `diffusion_models/flux-2-klein-4b.safetensors`, `text_encoders/qwen_3_4b.safetensors`, `vae/flux2-vae.safetensors` | ComfyUI 템플릿 "FLUX.2 Klein 4B Distilled 이미지 편집" (4스텝) |
+| `workflows/keyframe.json` | FLUX 3 Image Klein Distilled bf16 `diffusion_models/flux3-image-klein-bf16.safetensors` (HF 약관 동의·`HF_TOKEN` 필요), `text_encoders/qwen3vl_4b_bf16.safetensors`, `vae/flux2-vae.safetensors` | ComfyUI 템플릿 "FLUX 3 Image Klein Distilled: Image Edit" (16스텝, cfg 1, euler/simple, `ReferenceMultiLatent`) |
 | `workflows/i2v.json` | Wan 2.2 TI2V 5B Q8_0 GGUF `unet/Wan2.2-TI2V-5B-Q8_0.gguf` + FastWan LoRA `loras/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors`, `text_encoders/umt5-xxl-encoder-Q8_0.gguf`, `vae/wan2.2_vae.safetensors` | ComfyUI 템플릿 "Wan 2.2 5B TI2V"에 FastWan(Apache 2.0, 증류) LoRA를 얹고, 샘플러를 FastWan 학습 방식(lcm, 시그마 1.0·0.9397·0.8452, 3스텝)으로. cfg `{{CFG}}`(1)·부정 프롬프트 `{{NEGATIVE}}`는 pipeline이 채운다 |
 | `workflows/i2v_ref.json` | 위와 같음 | `i2v.json` + 참조 패널 (`REF_PANEL`, 기본) + 화면·패널 사이 여백 `{{GUTTER}}` |
 | `workflows/animate.json` | Wan Animate 2 14B TURBO(증류) Q6_K GGUF `unet/Wan-Animate-2-14B-TURBO-Q6_K.gguf`, `clip_vision/clip_vision_h.safetensors`, `vae/Wan2_1_VAE_bf16.safetensors`, 텍스트 인코더는 위 umt5 | ComfyUI 템플릿 "Wan Animate 2 Distilled" (lcm 10스텝·cfg 1). 뼈대 영상을 올린 씬만 |
 
-템플릿 원본은 fp8 파일을 쓰는데, Mac(MPS)은 fp8 텐서를 아예 못 올려서 bf16·GGUF 파일로 바꿨다.
+템플릿 원본은 fp8/int8 파일을 쓰는데, Mac(MPS)은 fp8 텐서를 못 올려서 bf16·GGUF 파일로 바꿨다.
 ComfyUI는 `--bf16-unet`으로 띄운다. Mac 기본값(fp16)으로 Wan을 돌리면 값이 넘쳐 첫 프레임 뒤로 노이즈만 나온다.
 
 실측 (M5 Max, 1024×576, 4.3초=105프레임):
 
 | | 시간 |
 | --- | --- |
-| 키프레임 (FLUX.2 klein 4스텝) | 장당 약 12초 (첫 장은 로딩 포함 34초) |
+| 키프레임 (예전 FLUX.2 klein 4스텝) | 장당 약 12초 (첫 장은 로딩 포함 34초; FLUX 3 16스텝은 더 길어 8/12/16스텝 실측 비교 가능) |
 | 영상, 원본 템플릿 (20스텝·cfg 5) | 클립당 14분 48초 → 3분 곡 135회면 30시간 넘음 |
 | 영상, FastWan LoRA (4스텝·cfg 1, 1024×576) | 클립당 약 85초 (첫 클립 109초) → 3분 곡 약 3.2시간 |
 | 영상, FastWan 3스텝 (지금, 1280×704 + 참조 패널) | 81프레임(24fps) 146~160초 (예전 2D 12fps 41프레임은 83~91초) |
@@ -119,8 +119,8 @@ ComfyUI의 Wan 2.2는 시간값을 프레임 단위로만 줘서(mask를 화면 
 | `{{FRAMES}}` `{{FPS}}` | 영상만. 씬 길이 이상의 프레임 수 (`FRAME_STEP`·k+1), 24 |
 
 부정 프롬프트, 스텝 수, 모델 파일은 워크플로 안에 그대로 둔다.
-키프레임 워크플로는 참조 이미지를 한 장만 받게 만들어 두면 된다. 참조가 여러 장(컷에 나오는 캐릭터 각각 + 같은 장소의 앞 컷 키프레임)이면
-코드가 `{{IMAGE}}`를 읽는 노드부터 `ReferenceLatent` 앞까지를 장마다 복제하고 `ReferenceLatent`를 이어 붙인다 (FLUX.2 다중 참조 방식).
+키프레임 워크플로는 참조 이미지를 한 장만 받게 만들어 두면 된다. 참조가 여러 장(컷에 나오는 캐릭터 각각 + 같은 장소의 앞 컷 키프레임·배경 판)이면
+코드가 `{{IMAGE}}`를 읽는 노드를 장마다 복제해 `ReferenceMultiLatent`의 `images.image0`, `images.image1`…에 이어 붙인다 (FLUX 3 다중 참조 방식, 프롬프트에서 `<ref_image_0>`·`<ref_image_1>`…로 지칭).
 Mac에선 FP8/INT8을 못 쓰니 bf16·GGUF·MLX 버전을 쓴다.
 
 ### ElevenLabs (동화 내레이션, 선택)

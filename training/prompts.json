@@ -1,133 +1,133 @@
 {
- "common": "Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, patterns, materials and 2D cartoon look (flat solid colors, simple cel shading, clean uniform outlines, even soft lighting, minimal texture, children's animation style). Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Plain pure white background, no floor and no shadow on the ground.",
- "common_bg": "Draw the same character as in the reference image. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, patterns, materials and 2D cartoon look (flat solid colors, simple cel shading, clean uniform outlines, even soft lighting, minimal texture, children's animation style). Keep every item it wears exactly as in the reference image, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Even soft lighting, simple flat shadows, no light beams, no glow, no text.",
- "base_caption": "front view, standing, neutral expression, full body, white background",
+ "common": "Draw the same character as in <ref_image_0>. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, patterns, materials and 2D cartoon look (flat solid colors, simple cel shading, clean uniform outlines, even soft lighting, minimal texture, children's animation style). Keep every item it wears exactly as in <ref_image_0>, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Plain pure white background, no floor and no shadow on the ground.",
+ "common_bg": "Draw the same character as in <ref_image_0>. Keep its design exactly the same: body shape, proportions (head, body and leg size), colors, patterns, materials and 2D cartoon look (flat solid colors, simple cel shading, clean uniform outlines, even soft lighting, minimal texture, children's animation style). Keep every item it wears exactly as in <ref_image_0>, and do not add anything it does not have (no new clothes, accessories or body parts). Only this one character. Even soft lighting, simple flat shadows, no light beams, no glow, no text.",
+ "base_caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} standing in a centered full-body front view with a calm neutral expression against a plain solid white background.",
  "items": [
   {
    "no": "01",
    "group": "각도",
    "name": "정면",
    "prompt": "Front view, standing still, calm neutral expression, full body, centered, plain white background.",
-   "caption": "front view, standing, neutral expression, full body, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} standing still in a centered full-body front view with a calm neutral expression against a plain solid white background."
   },
   {
    "no": "02",
    "group": "각도",
    "name": "옆 (왼쪽 보기)",
    "prompt": "Side view, profile facing left, standing, full body, plain white background.",
-   "caption": "side view facing left, standing, full body, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} standing in a full-body side profile view facing left against a plain solid white background."
   },
   {
    "no": "03",
    "group": "각도",
    "name": "옆 (오른쪽 보기)",
    "prompt": "Side view, profile facing right, standing, full body, plain white background.",
-   "caption": "side view facing right, standing, full body, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} standing in a full-body side profile view facing right against a plain solid white background."
   },
   {
    "no": "04",
    "group": "각도",
    "name": "뒤",
    "prompt": "Back view, seen from behind, standing, full body, plain white background.",
-   "caption": "back view, standing, full body, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} standing in a full-body back view seen from behind against a plain solid white background."
   },
   {
    "no": "05",
    "group": "표정",
    "name": "얼굴 클로즈업",
    "prompt": "Close-up of the face, front view, calm neutral expression, plain white background.",
-   "caption": "close-up of the face, front view, neutral expression, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing a front-view close-up portrait of {TRIGGER} with a calm neutral expression against a plain solid white background."
   },
   {
    "no": "06",
    "group": "표정",
    "name": "미소",
    "prompt": "Close-up of the face and upper body, three-quarter view, smiling warmly with mouth closed, gentle cheerful eyes, plain white background.",
-   "caption": "close-up, three-quarter view, warm gentle smile, closed mouth, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing a three-quarter close-up portrait of {TRIGGER} with a warm gentle closed-mouth smile and cheerful eyes against a plain solid white background."
   },
   {
    "no": "07",
    "group": "표정",
    "name": "놀람",
    "prompt": "Close-up of the face and upper body, front view, surprised expression, wide eyes and small open mouth, plain white background.",
-   "caption": "close-up, front view, surprised expression, wide eyes, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing a front-view close-up portrait of {TRIGGER} with a surprised expression, wide open eyes, and a small open mouth against a plain solid white background."
   },
   {
    "no": "08",
    "group": "표정",
    "name": "슬픔",
    "prompt": "Close-up of the face and upper body, front view, a little sad expression with droopy eyes, plain white background.",
-   "caption": "close-up, front view, sad expression, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing a front-view close-up portrait of {TRIGGER} with a slightly sad expression and droopy eyes against a plain solid white background."
   },
   {
    "no": "09",
    "group": "표정",
    "name": "호기심",
    "prompt": "Close-up of the face and upper body, front view, curious expression with head tilted slightly, wide gentle eyes and closed mouth, plain white background.",
-   "caption": "close-up, front view, curious expression, head tilted, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing a front-view close-up portrait of {TRIGGER} tilting its head slightly with a curious expression, gentle wide eyes, and a closed mouth against a plain solid white background."
   },
   {
    "no": "10",
    "group": "동작",
    "name": "점프",
    "prompt": "Jumping happily in the air, three-quarter view, full body, plain white background.",
-   "caption": "jumping, three-quarter view, happy, full body, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} jumping happily in the air in a full-body three-quarter view with a cheerful expression against a plain solid white background."
   },
   {
    "no": "11",
    "group": "동작",
    "name": "걷기",
    "prompt": "Walking to the right, side view, full body, plain white background.",
-   "caption": "walking, side view facing right, full body, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} walking toward the right in a full-body side view against a plain solid white background."
   },
   {
    "no": "12",
    "group": "동작",
    "name": "달리기",
    "prompt": "Running fast to the left, side view, full body, plain white background.",
-   "caption": "running, side view facing left, full body, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} running energetically toward the left in a full-body side view against a plain solid white background."
   },
   {
    "no": "13",
    "group": "동작",
    "name": "앉기",
    "prompt": "Sitting on the ground, front view, relaxed, full body, plain white background.",
-   "caption": "sitting, front view, relaxed, full body, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} sitting comfortably on the ground in a relaxed full-body front view against a plain solid white background."
   },
   {
    "no": "14",
    "group": "동작",
    "name": "인사",
    "prompt": "Saying hello with a cheerful gesture using only body parts it already has, front view, full body, plain white background.",
-   "caption": "greeting, cheerful, front view, full body, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} standing in a full-body front view waving cheerfully in greeting against a plain solid white background."
   },
   {
    "no": "15",
    "group": "동작",
    "name": "볼 감싸기",
    "prompt": "Front view, standing naturally, raising both front paws gently up to cover its cheeks near its mouth, surprised and slightly worried expression with bright open eyes, full body, plain white background.",
-   "caption": "covering cheeks with both paws, front view, surprised expression, full body, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} standing in a full-body front view raising both front paws to cover its cheeks with a surprised and slightly worried expression against a plain solid white background."
   },
   {
    "no": "16",
    "group": "동작",
    "name": "가리키기",
    "prompt": "Three-quarter view facing right, standing, extending one front paw gently forward in a pointing or offering gesture while the other paw rests naturally at its side, warm calm smile with bright open eyes, full body, plain white background.",
-   "caption": "extending one paw forward, gesturing, three-quarter view facing right, standing, full body, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} standing in a full-body three-quarter view facing right while extending one front paw forward in a gentle pointing gesture against a plain solid white background."
   },
   {
    "no": "17",
    "group": "동작",
    "name": "앞으로 뻗기",
    "prompt": "Three-quarter view facing left, standing, reaching both empty front paws gently forward as if about to hold something or give a hug, gentle happy smile with bright open eyes, full body, plain white background.",
-   "caption": "reaching forward with both paws, three-quarter view facing left, standing, full body, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} standing in a full-body three-quarter view facing left while reaching both front paws gently forward with a happy smile against a plain solid white background."
   },
   {
    "no": "18",
    "group": "동작",
    "name": "숙여 보기",
    "prompt": "Three-quarter view facing left, leaning slightly forward while looking gently downward with bright open eyes, relaxed paws, full body, plain white background.",
-   "caption": "leaning forward slightly, looking down gently, three-quarter view facing left, full body, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} standing in a full-body three-quarter view facing left while leaning slightly forward and looking gently downward against a plain solid white background."
   },
   {
    "no": "19",
@@ -135,7 +135,7 @@
    "name": "실내 러그",
    "bg": true,
    "prompt": "Sitting comfortably on a simple soft pastel floor rug inside a bright cozy room with plain light cream walls and no clutter or props, three-quarter view, gentle happy smile with bright open eyes, full body, simple minimal flat 2D storybook background.",
-   "caption": "sitting on a rug, three-quarter view, full body, simple cozy indoor room background"
+   "caption": "A 2D children's storybook illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} sitting comfortably on a soft pastel floor rug in a full-body three-quarter view inside a simple cozy room with plain light cream walls."
   },
   {
    "no": "20",
@@ -143,7 +143,7 @@
    "name": "야외 잔디",
    "bg": true,
    "prompt": "Standing on a simple flat soft pastel green grassy meadow under a clear light blue sky with two small simple clouds, front three-quarter view, cheerful gentle smile with bright open eyes, full body, simple minimal flat 2D storybook background.",
-   "caption": "standing in a grassy meadow, three-quarter view, full body, simple outdoor sky background"
+   "caption": "A 2D children's storybook illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} standing in a full-body three-quarter view on a soft pastel green grassy meadow under a clear light blue sky with two small white clouds."
   },
   {
    "no": "21",
@@ -151,35 +151,35 @@
    "name": "실내 미디엄",
    "bg": true,
    "prompt": "Medium shot cropped from the waist up, gentle slight three-quarter view facing right, head tilted slightly with a curious gentle expression and bright open eyes, plain simple soft pastel blue-gray indoor wall background with no props, simple minimal flat 2D storybook background.",
-   "caption": "medium shot, three-quarter view facing right, curious expression, simple pastel blue-gray indoor wall background"
+   "caption": "A 2D children's storybook illustration with flat solid colors, clean uniform outlines, and even soft lighting showing {TRIGGER} in a waist-up medium shot in a three-quarter view facing right with a curious expression against a plain soft pastel blue-gray indoor wall background."
   },
   {
    "no": "22",
    "group": "표정",
    "name": "화남",
    "prompt": "Close-up of the face and upper body, front three-quarter view, cute grumpy angry expression with eyebrows furrowed inward, slightly puffed cheeks, and a small downturned pouting mouth, keeping a cute children's storybook look, plain white background.",
-   "caption": "close-up, three-quarter view, angry pouting expression, furrowed brows, puffed cheeks, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing a three-quarter close-up portrait of {TRIGGER} with a grumpy angry pouting expression, furrowed eyebrows, puffed cheeks, and a closed downturned mouth against a plain solid white background."
   },
   {
    "no": "23",
    "group": "표정",
    "name": "무표정",
    "prompt": "Close-up of the face and upper body, front view, completely blank deadpan neutral expression with relaxed flat eyes and a small straight horizontal closed mouth, no smile at all, plain white background.",
-   "caption": "close-up, front view, blank neutral deadpan expression, straight closed mouth, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing a front-view close-up portrait of {TRIGGER} with a completely blank neutral deadpan expression, relaxed flat eyes, and a straight horizontal closed mouth against a plain solid white background."
   },
   {
    "no": "24",
    "group": "표정",
    "name": "눈 감음",
    "prompt": "Close-up of the face and upper body, front view, both eyes gently and completely closed in soft downward curved lines, peaceful sleepy calm expression with a tiny relaxed closed mouth, plain white background.",
-   "caption": "close-up, front view, eyes closed, peaceful calm expression, closed mouth, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing a front-view close-up portrait of {TRIGGER} with both eyes gently closed in a peaceful calm sleepy expression and a relaxed closed mouth against a plain solid white background."
   },
   {
    "no": "25",
    "group": "표정",
    "name": "크게 웃음",
    "prompt": "Close-up of the face and upper body, front view, laughing joyfully with bright cheerful eyes and a wide open happy smiling mouth in simple cute 2D cartoon style with a small pink tongue and no realistic teeth, plain white background.",
-   "caption": "close-up, front view, laughing happily, wide open smiling mouth, white background"
+   "caption": "A 2D cartoon illustration with flat solid colors, clean uniform outlines, and even soft lighting showing a front-view close-up portrait of {TRIGGER} laughing joyfully with bright cheerful eyes and a wide open happy smiling mouth against a plain solid white background."
   }
  ]
 }

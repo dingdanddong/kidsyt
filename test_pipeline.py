@@ -196,33 +196,22 @@ assert p.size_text(two, chs, ["the fluffball", "the golden poop"]) == " The gold
 assert p.size_text({"cast": [2]}, chs, ["the fluffball", "the golden poop"]) == "" and p.size_text(two, chs, None) == ""
 assert p.size_text(two, [(None, "a"), (None, "b")], ["x", "y"]) == ""
 
-# 다중 참조: {{IMAGE}} 쪽 노드(불러오기·크기 조정·인코딩)를 이미지마다 복제하고 ReferenceLatent를 이어 붙인다
+# 다중 참조 (FLUX 3): {{IMAGE}} LoadImage를 이미지마다 복제해 ReferenceMultiLatent의 images.image0, image1, image2에 연결한다
 wf = p._add_refs(__import__("json").loads((p.WORKFLOWS / "keyframe.json").read_text()), 3)
 loads = sorted(v["inputs"]["image"] for v in wf.values() if v["class_type"] == "LoadImage")
 assert loads == ["{{IMAGE2}}", "{{IMAGE3}}", "{{IMAGE}}"], loads
-
-
-def chain(k):
-    """CFGGuider 입력에서 거꾸로 따라가며 참조 이미지 이름을 모은다."""
-    names = []
-    while wf[k]["class_type"] == "ReferenceLatent":
-        x = wf[k]["inputs"]["latent"][0]
-        while wf[x]["class_type"] != "LoadImage":
-            x = next(v[0] for v in wf[x]["inputs"].values() if isinstance(v, list))
-        names.append(wf[x]["inputs"]["image"])
-        k = wf[k]["inputs"]["conditioning"][0]
-    return names, wf[k]["class_type"]
-
-
-guider = next(v for v in wf.values() if v["class_type"] == "CFGGuider")["inputs"]
-assert chain(guider["positive"][0]) == (["{{IMAGE3}}", "{{IMAGE2}}", "{{IMAGE}}"], "CLIPTextEncode")
-assert chain(guider["negative"][0]) == (["{{IMAGE3}}", "{{IMAGE2}}", "{{IMAGE}}"], "ConditioningZeroOut")
-# 참조 0장(LoRA 캐릭터 혼자, 참조 없는 키프레임 후보): 불러오기~ReferenceLatent를 빼고 프롬프트 조건을 바로 쓴다
+rml = next(v for v in wf.values() if v["class_type"] == "ReferenceMultiLatent")["inputs"]
+assert [wf[rml[f"images.image{i}"][0]]["inputs"]["image"] for i in range(3)] == ["{{IMAGE}}", "{{IMAGE2}}", "{{IMAGE3}}"]
+sampler = next(v for v in wf.values() if v["class_type"] == "KSampler")["inputs"]
+assert wf[sampler["positive"][0]]["class_type"] == "ReferenceMultiLatent" and sampler["positive"][1] == 0
+assert wf[sampler["negative"][0]]["class_type"] == "ReferenceMultiLatent" and sampler["negative"][1] == 1
+assert all(x[0] in wf for v in wf.values() for x in v["inputs"].values() if isinstance(x, list))
+# 참조 0장(배경 단독 생성 등): LoadImage·ReferenceMultiLatent를 빼고 긍정·부정 조건을 KSampler에 바로 잇는다
 wf = p._add_refs(__import__("json").loads((p.WORKFLOWS / "keyframe.json").read_text()), 0)
-assert not any(v["class_type"] in ("LoadImage", "VAEEncode", "ReferenceLatent") for v in wf.values())
+assert not any(v["class_type"] in ("LoadImage", "ReferenceMultiLatent") for v in wf.values())
 assert all(x[0] in wf for v in wf.values() for x in v["inputs"].values() if isinstance(x, list))  # 끊긴 연결 없음
-guider = next(v for v in wf.values() if v["class_type"] == "CFGGuider")["inputs"]
-assert chain(guider["positive"][0]) == ([], "CLIPTextEncode") and chain(guider["negative"][0]) == ([], "ConditioningZeroOut")
+sampler = next(v for v in wf.values() if v["class_type"] == "KSampler")["inputs"]
+assert wf[sampler["positive"][0]]["class_type"] == "CLIPTextEncode" and wf[sampler["negative"][0]]["class_type"] == "ConditioningZeroOut"
 
 # 다시 만들기: 그 씬은 시작 이미지만 남기고, 뒤 씬은 모두 앞 씬 마지막 프레임에서 이어지므로 통째로 지운다
 d = Path(tempfile.mkdtemp())
@@ -321,11 +310,11 @@ p.keyframes(d)
 assert len(kfsubs) == 4, kfsubs
 assert all(p.STYLE in m[4] for m in made)  # 화풍 문장은 기획 LLM이 빠뜨려도 늘 붙는다 (2D 프로젝트가 3D로 나왔다)
 s0 = [m for m in made if m[0] == "000"]
-# 학습한 캐릭터는 후보 모두 LoRA 0.6 + 참조 (시드만 다르게)
-assert [(n, imgs, loras) for _, n, imgs, loras, _ in s0] == [(f"kf0_{i}.png", 1, [("pup.safetensors", 0.6)]) for i in range(3)], s0
+# 학습한 캐릭터는 후보 모두 LoRA 0.75 + 참조 (시드만 다르게)
+assert [(n, imgs, loras) for _, n, imgs, loras, _ in s0] == [(f"kf0_{i}.png", 1, [("pup.safetensors", p.KF_LORA)]) for i in range(3)], s0
 assert all("the pup is kdspup." in m[4] for m in s0)
 qa = p._load(d / "scenes/000/kf_qa.json")
-assert qa["selected"] == "kf0_0.png" and qa["variants"]["kf0_0.png"] == "LoRA 0.6 + 참조" and "fallback" not in qa
+assert qa["selected"] == "kf0_0.png" and qa["variants"]["kf0_0.png"] == f"LoRA {p.KF_LORA} + 참조" and "fallback" not in qa
 assert list(qa["vlm"]) == ["kf0_1.png", "kf0_0.png"] and (d / "scenes/000/keyframe.png").exists()
 # 학습한 캐릭터가 없는 컷: LoRA 없이 3장, 3회 모두 미달이면 가장 비슷한 것(0.6)을 쓰고 기록
 s1 = [m for m in made if m[0] == "001"]
@@ -336,9 +325,9 @@ assert len({seeds[k] for k in seeds if k[0] == "001"}) == 9  # 재생성까지 �
 # 다음 컷은 첫 컷에서 고른 후보의 시드에서 이어 간다
 s2 = [m for m in made if m[0] == "002"]
 base = seeds["000", "kf0_0.png"]
-assert [(n, imgs, loras) for _, n, imgs, loras, _ in s2] == [(f"kf0_{i}.png", 1, [("pup.safetensors", 0.6)]) for i in range(3)], s2
+assert [(n, imgs, loras) for _, n, imgs, loras, _ in s2] == [(f"kf0_{i}.png", 1, [("pup.safetensors", p.KF_LORA)]) for i in range(3)], s2
 assert [seeds["002", f"kf0_{i}.png"] for i in range(3)] == [base, base + 1, base + 2]
-# 배경 목록에서 그림을 고른 배경(공원)의 컷은 첫 컷부터 캐릭터 참조 + 그 그림 (마지막 참조는 장소만)
+# 배경 목록에서 그림을 고른 배경(공원)의 컷은 첫 컷부터 캐릭터 참조(<ref_image_0>) + 그 그림(<ref_image_1>은 장소만)
 made.clear()
 for i in (2, 3):
     shutil.rmtree(p.scene_dir(d, i))
@@ -349,15 +338,15 @@ assert not p.bgs_ready(d) and p.bgs_used(d) == [1, 2]
 (d / "backgrounds").mkdir()
 Image.new("RGB", (8, 8)).save(p.bg_image(d, 2))
 p.keyframes(d)
-assert [imgs for sc, _, imgs, _, _ in made if sc == "002"] == [2, 2, 2] and {m[3][0] for m in made} == {("pup.safetensors", 0.6)}
+assert [imgs for sc, _, imgs, _, _ in made if sc == "002"] == [2, 2, 2] and {m[3][0] for m in made} == {("pup.safetensors", p.KF_LORA)}
 s3 = [m for m in made if m[0] == "003"]
-assert [imgs for _, _, imgs, _, _ in s3] == [2, 2, 2] and "last reference image only for the place" in s3[1][4] and "other reference" in s3[1][4]
+assert [imgs for _, _, imgs, _, _ in s3] == [2, 2, 2] and "Use <ref_image_1> only for the place" in s3[1][4] and "<ref_image_0>" in s3[1][4]
 # 영상만 다시: 키프레임과 후보·기록은 남긴다
 (d / "scenes/000/clip.mp4").write_text("x")
 p.reset_scene(d, 0)
 assert sorted(f.name for f in (d / "scenes/000").iterdir()) == \
     ["keyframe.png", "kf0_0.png", "kf0_1.png", "kf0_2.png", "kf_qa.json", "kf_scores.json"]
-# 첫 컷에 학습 캐릭터가 없어 참조만으로 그렸어도 뒤 학습 캐릭터 컷은 LoRA 0.6 + 참조로 그리고, 시드는 첫 컷에서 고른 것에서 잇는다 (계획서 1-2)
+# 첫 컷에 학습 캐릭터가 없어 참조만으로 그렸어도 뒤 학습 캐릭터 컷은 LoRA + 참조로 그리고, 시드는 첫 컷에서 고른 것에서 잇는다 (계획서 1-2)
 d = Path(tempfile.mkdtemp())
 (d / "characters").mkdir()
 for k in (1, 2):
@@ -372,12 +361,12 @@ vlm.update({(f"{i:03d}", "kf0_1.png"): True for i in range(3)})
 p.keyframes(d)
 loras_of = lambda sc: [m[3] for m in made if m[0] == sc]  # noqa: E731
 assert loras_of("000") == [[]] * 3
-assert loras_of("001") == loras_of("002") == [[("pup.safetensors", 0.6)]] * 3, loras_of("001")
+assert loras_of("001") == loras_of("002") == [[("pup.safetensors", p.KF_LORA)]] * 3, loras_of("001")
 lock = p.kf_lock(d, p._load(d / "manifest.json")["scenes"])
-assert lock == ["klein", None, True, seeds["000", "kf0_1.png"]], lock
+assert lock == [p.LORA_MODEL, None, True, seeds["000", "kf0_1.png"]], lock
 assert [seeds[sc, f"kf0_{i}.png"] for sc in ("001", "002") for i in range(3)] == [lock[3] + i for i in range(3)] * 2
 # 둘 이상: 새 컷을 한 번에 그리면 LoRA 없음 (한 캐릭터 LoRA가 다른 캐릭터에 번졌다). 컷 첫 키프레임을 고쳐 그리는 이어지는 씬은
-# 학습한 캐릭터 모두 LoRA 0.6 + 트리거 (번지지 않았다)
+# 학습한 캐릭터 모두 LoRA + 트리거 (번지지 않았다)
 p.char_lora = lambda proj, k: (f"c{k}.safetensors", f"kds{k}")
 shutil.rmtree(d / "scenes")
 p._save(d / "manifest.json", {"story": {"characters": ["the pup", "the chick"]}, "scenes": [
@@ -388,7 +377,7 @@ sims.update({(f"{i:03d}", f"kf0_{j}.png"): 0.7 for i in range(2) for j in range(
 vlm.update({(f"{i:03d}", "kf0_0.png"): True for i in range(2)})
 p.keyframes(d)
 assert loras_of("000") == [[]] * 3 and not any("kds" in m[4] for m in made if m[0] == "000")
-assert loras_of("001") == [[("c1.safetensors", 0.6), ("c2.safetensors", 0.6)]] * 3, loras_of("001")
+assert loras_of("001") == [[("c1.safetensors", p.KF_LORA), ("c2.safetensors", p.KF_LORA)]] * 3, loras_of("001")
 assert all("the pup is kds1." in m[4] and "the chick is kds2." in m[4] and m[2] == 3 for m in made if m[0] == "001")  # 첫 키프레임 + 둘
 p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
 
@@ -881,7 +870,7 @@ for name, *_ in made:
 assert order == ["000", "001", "002", "003", "004"], order
 m1 = [m for m in made if m[0] == "001"]
 assert all(m[1] == (16, 9) for m in m1)  # 첫 참조 = 0번 씬 키프레임 (16×9로 그린 그림)
-assert m1[0][2].startswith("Edit the first reference image. pose 1") and "Keep the same place" in m1[0][2]
+assert m1[0][2].startswith("Edit <ref_image_0>. pose 1") and "Keep the same place" in m1[0][2]
 # 구도 번갈아: 컷 첫 씬에서 홀수 번째(1·4번)는 카메라를 가까이, 짝수 번째(2번)는 구도 그대로
 prompt_of = {m[0]: m[2] for m in made}
 assert [p.closer(s, sc) for s in sc] == [False, True, False, False, True]
@@ -1224,18 +1213,17 @@ assert not p.bases_ready(d) and p.flat_candidates(d, 2)
 p.redo_flats(d, 2)
 assert not p.flat_candidates(d, 2)
 p.comfy, p.comfy_free = real
-# 저장소 캐릭터: 2D 학습 LoRA만 건다 (library/<이름>/2d/, 3D 화풍 전 예전 2D 학습 기록도). 3D 학습은 쓰지 않는다.
+# 저장소 캐릭터: 현재 모델(FLUX 3) 2D 학습 LoRA만 건다. 예전 FLUX.2-4B 학습(model 없음)이나 3D 학습은 호환되지 않아 쓰지 않는다.
 # 저장소에서 고른 2D 기준 그림은 그대로 가져온다
 real_lib, p.LIBRARY = p.LIBRARY, d / "library"
 (p.LIBRARY / "pup/2d").mkdir(parents=True)
 (d / "characters/1.name").write_text("pup")
 p._save(p.LIBRARY / "pup/lora.json", {"state": "done", "style": "3d", "file": "k3.safetensors", "trigger": "kdsx"})
 assert p.char_lora(d, 1) is None
-p._save(p.LIBRARY / "pup/2d/lora.json", {"state": "done", "style": "2d", "file": "k2.safetensors", "trigger": "kdsx"})
-assert p.char_lora(d, 1) == ("k2.safetensors", "kdsx")
-p._save(p.LIBRARY / "pup/lora.json", {"state": "done", "file": "old.safetensors", "trigger": "kdsx"})  # 예전 2D 학습
-(p.LIBRARY / "pup/2d/lora.json").unlink()
-assert p.char_lora(d, 1) == ("old.safetensors", "kdsx") and p.lib_lora("pup")["file"] == "old.safetensors"
+p._save(p.LIBRARY / "pup/2d/lora.json", {"state": "done", "style": "2d", "file": "k2.safetensors", "trigger": "kdsx"})  # 예전 FLUX.2
+assert p.char_lora(d, 1) is None and p.lib_lora("pup") == {}
+p._save(p.LIBRARY / "pup/2d/lora.json", {"state": "done", "style": "2d", "model": p.LORA_MODEL, "file": "k3f.safetensors", "trigger": "kdsx"})
+assert p.char_lora(d, 1) == ("k3f.safetensors", "kdsx") and p.lib_lora("pup")["file"] == "k3f.safetensors"
 Image.new("RGB", (8, 8), "white").save(p.LIBRARY / "pup/2d/base.png")
 p.unpick_flat(d, 1)
 p.sync_flats(d)
