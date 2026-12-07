@@ -2255,26 +2255,9 @@ assert p.camera_text({"camera": "medium shot, eye level"}).startswith("Camera: m
 assert p.camera_text({"camera": "full shot, eye level"}) == "Camera: full shot, eye level."
 
 
-# 동화 1인 미디엄: 고른 키프레임을 허리 위로 잘라 키운다. 상자는 캐릭터 맨 위 조금 위부터 키의 66%까지, 화면 비율, 캐릭터 가운데
-cm = np.zeros((100, 200), bool); cm[10:96, 80:120] = True  # 줄인 크기 (그림은 2배): 키 170
-x0, y0, x1, y1 = p.medium_box(cm, 400, 200)
-assert abs((y1 - y0) - 0.72 * 170) < 1e-6 and abs((x1 - x0) / (y1 - y0) - 2) < 1e-6 and abs((x0 + x1) / 2 - 199) < 1 and abs(y0 - (20 - 0.06 * 170)) < 1e-6
-tiny = np.zeros((100, 200), bool); tiny[40:50, 95:105] = True  # 작은 캐릭터: 2배까지만
-assert abs(p.medium_box(tiny, 400, 200)[3] - p.medium_box(tiny, 400, 200)[1] - 100) < 1e-6
+# 배경 흐림: 동화 1인 미디엄·클로즈업만, 캐릭터 영역(bgmask.npz)이 없거나 영상이 바뀌면 다시
 d = Path(tempfile.mkdtemp())
 (d / "scenes/000").mkdir(parents=True)
-Image.new("RGB", (p.W, p.H), (200, 0, 0)).save(d / "scenes/000/keyframe.png")
-ImageDraw.Draw(im := Image.open(d / "scenes/000/keyframe.png")).rectangle((0, 0, 99, 99), fill=(0, 0, 200)); im.save(d / "scenes/000/keyframe.png")
-p._save(d / "scenes/000/kf_qa.json", {"crop": [0, 0, 200, 110]})
-real_up, p.grade.upscale = p.grade.upscale, lambda fr, out_h: np.stack([np.asarray(Image.fromarray(x).resize((round(x.shape[1] * out_h / x.shape[0]), out_h))) for x in fr])
-p.keyframe_crops(d)
-kf = Image.open(d / "scenes/000/keyframe.png")
-assert kf.size == (p.W, p.H) and kf.getpixel((10, 10))[2] > 150 and p._load(d / "scenes/000/kf_qa.json")["cropped"]  # 파란 모서리가 커졌다
-mt = (d / "scenes/000/keyframe.png").stat().st_mtime_ns
-p.keyframe_crops(d)
-assert (d / "scenes/000/keyframe.png").stat().st_mtime_ns == mt  # 한 번만
-p.grade.upscale = real_up
-# 배경 흐림: 동화 1인 미디엄·클로즈업만, 캐릭터 영역(bgmask.npz)이 없거나 영상이 바뀌면 다시
 p.set_setting(d, "mode", "tale")
 mid, wide, two = ({"id": 0, "cast": [1], "camera": "medium shot, eye level"}, {"id": 0, "cast": [1], "camera": "full shot"},
                   {"id": 0, "cast": [1, 2], "camera": "medium shot"})

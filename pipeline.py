@@ -1511,7 +1511,8 @@ def fix_emotions(raw_chars, raw_emotions, who):
 
 # 샷 크기만 적으면(Camera: medium shot) 그림 모델이 전신을 그렸다. 화면에 무엇이 들어오고 나가는지 적으니 캐릭터가 조금 커졌지만
 # 6장 중 대부분은 아직 발까지 보였다 (2026-12 시험. 배경 판을 50%로 더 가깝게 잘라 넣어도 방을 다시 넓게 그렸다, 학습 그림이 대부분 전신).
-# 허리 위를 확실히 하려면 키프레임을 잘라 키워야 한다 (남은 일)
+# FLUX 3 Klein은 이 문장으로 미디엄 9/9 허리 위를 그려서, 고른 키프레임을 다시 허리 위로 자르던 단계는 지웠다 (FLUX 2 시절엔
+# 전신을 그려 잘랐는데, FLUX 3 그림을 또 자르니 1.5~2배 확대돼 얼굴만 남고 손·소품이 잘렸다. 2026-12 시험)
 FRAMING = {"medium shot": "framed from the waist up: the head and upper body fill most of the frame, and the legs and feet are out of "
                           "the frame"}
 
@@ -2712,9 +2713,6 @@ def keyframes(proj):
                             next(job)  # VLM으로 고르고, 모두 미달이면 다음 차례를 기다린다
                         except StopIteration:
                             del jobs[k]
-                            q = _load(scene_dir(proj, k) / "kf_qa.json") or {}
-                            if q.get("crop") and not q.get("cropped"):  # 같은 컷의 다음 씬이 잘린 그림에서 이어지게 바로
-                                _sub("kfcrop", proj)
     finally:
         comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
 
@@ -2814,11 +2812,6 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
         qa["fallback"] = f"키프레임 후보 {len(scores)}개 모두 검수 미달 → 가장 근접한 후보를 썼습니다. 확인하세요."
         if guide := (qa["vlm"].get(picked.name) or {}).get("fix_guide_ko"):
             qa["fix_guide_ko"] = guide
-    mask_f = picked.with_suffix(".mask.npz")
-    if prev is None and (d / "plate.png").exists() and len(who) == 1 and mask_f.exists() \
-            and str(s.get("camera", "")).split(",")[0].strip() == "medium shot":  # 동화 1인 미디엄: 허리 위로 자를 곳 (keyframe_crops)
-        qa["crop"] = [round(v) for v in medium_box(np.load(mask_f)["mask"], *Image.open(picked).size)]
-        qa.pop("cropped", None)
     shutil.copy(picked, d / "keyframe.part.png")
     (d / "keyframe.part.png").rename(d / "keyframe.png")
     qa["selected"] = picked.name
@@ -2981,52 +2974,17 @@ def ear_problems(proj, who, names, chars, cand, ears):
 
 def ear_marks(checker, r, crefs, lr_refs):
     """캐릭터별 귀 검사 재료: SAM2에 다시 물어 귀까지 넣은 영역(Checker.wholes)으로 좌우 색 판정(checks.lr_verdict, 좌우가 같은
-    캐릭터는 None)과 귀 모양 질문(_keyframe의 ear_problems)에 보낼 머리 상자(원래 그림 좌표). 못 찾은 캐릭터는 뺀다.
-    → (캐릭터별 기록, 찾은 캐릭터 영역을 합친 mask(줄인 크기) 또는 None — 미디엄 키프레임을 허리 위로 자를 때 쓴다)"""
+    캐릭터는 None)과 귀 모양 질문(_keyframe의 ear_problems)에 보낼 머리 상자(원래 그림 좌표). 못 찾은 캐릭터는 뺀다."""
     import checks
 
-    out, union = {}, None
+    out = {}
     for (name, _), mask in zip(crefs, r["masks"]):
         if mask is None or name not in r["boxes"]:
             continue
         whole = checker.wholes(r["frame"], [mask])[0]
         out[name] = {"lr": checks.lr_verdict(r["frame"], whole, lr_refs[name]) if lr_refs[name] else None,
                      "head": [round(v * r["ratio"]) for v in checks.head_box(whole)]}
-        union = whole if union is None else union | whole
-    return out, union
-
-
-# 동화 1인 미디엄 컷: 문장(FRAMING)·더 가까운 배경 판으로는 허리 위가 안 나와(그림 모델이 전신을 그렸다) 고른 키프레임을 캐릭터 영역
-# 기준으로 허리 위만 잘라 Real-ESRGAN으로 W×H로 키운다. 시험(미디엄 6장): 6/6 허리 위, 1.56~1.80배, 선명도 원래의 88~99%
-# (LANCZOS는 30~40%). 그 키프레임으로 만든 영상은 첫 프레임이 조금 부드럽지만 1080p 후보정 뒤 차이 4% (2026-12)
-CROP_TOP, CROP_WAIST, CROP_MAX_ZOOM = 0.06, 0.66, 2.0  # 머리 위 여백·자를 아래 끝 (캐릭터 키 대비), 최대 확대
-
-
-def medium_box(mask, w, h):
-    """허리 위 자르기 상자 (x0, y0, x1, y1), w×h 그림 좌표. mask(아무 크기)의 캐릭터 맨 위에서 키의 CROP_TOP 위부터 CROP_WAIST까지,
-    화면 비율대로 너비를 정하고 캐릭터를 가운데에. 확대가 CROP_MAX_ZOOM을 넘으면 그만큼만 (캐릭터가 작게 남는다)."""
-    ys, xs = np.nonzero(mask)
-    sy, sx = h / mask.shape[0], w / mask.shape[1]
-    y0, hc = ys.min() * sy, (ys.max() - ys.min()) * sy
-    ch = min(max((CROP_TOP + CROP_WAIST) * hc, h / CROP_MAX_ZOOM), h)
-    cw = ch * w / h
-    x = min(max(xs.mean() * sx - cw / 2, 0), w - cw)
-    y = min(max(y0 - CROP_TOP * hc, 0), h - ch)
-    return x, y, x + cw, y + ch
-
-
-def keyframe_crops(proj):
-    """고르면서 자를 상자를 적어 둔 키프레임(kf_qa.json "crop")을 잘라 Real-ESRGAN으로 W×H로 키운다 (별도 프로세스: torch)."""
-    for d in sorted((proj / "scenes").glob("*")):
-        qa = _load(d / "kf_qa.json") or {}
-        if not qa.get("crop") or qa.get("cropped") or not (d / "keyframe.png").exists():
-            continue
-        crop = np.asarray(Image.open(d / "keyframe.png").convert("RGB").crop(tuple(qa["crop"])))
-        Image.fromarray(grade.upscale(crop[None], out_h=H)[0]).resize((W, H), Image.LANCZOS).save(d / "keyframe.part.png")
-        (d / "keyframe.part.png").replace(d / "keyframe.png")
-        qa["cropped"] = True
-        _save(d / "kf_qa.json", qa)
-        print(f"키프레임 씬 {int(d.name) + 1}: 허리 위로 잘라 키움", flush=True)
+    return out
 
 
 def keyframe_score(proj):
@@ -3059,10 +3017,8 @@ def keyframe_score(proj):
                     lr_refs[name] = checks.lr_reference(ref)
             for c in new:
                 r = checker.find(Image.open(c).convert("RGB"), crefs, CUT_CHAR_SIM_MIN)
-                marks, union = ear_marks(checker, r, crefs, lr_refs)
+                marks = ear_marks(checker, r, crefs, lr_refs)
                 found[c.name] = {"sims": r["sims"], "problems": r["problems"], "ears": marks}
-                if union is not None:
-                    np.savez_compressed(c.with_suffix(".mask.npz"), mask=union)
                 found[c.name]["problems"] += [f"{n}: 좌우 바뀜 (한쪽에만 있는 귀·무늬 색이 반대쪽에)" for n, e in found[c.name]["ears"].items()
                                               if e["lr"] == "flip"]
             _save(d / "kf_chars.json", found)
@@ -4843,4 +4799,4 @@ if __name__ == "__main__":
         signal.signal(signal.SIGTERM, lambda *_: sys.exit("중지됨"))
         run(proj, sys.argv[4] if sys.argv[3:4] == ["--until"] else None)
     else:
-        {"align": align, "score": score, "kfscore": keyframe_score, "kfcrop": keyframe_crops, "bgmask": bg_masks}[cmd](proj)
+        {"align": align, "score": score, "kfscore": keyframe_score, "bgmask": bg_masks}[cmd](proj)
