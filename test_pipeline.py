@@ -423,6 +423,19 @@ for payload, ok, wscore, guide in kf_cases:
 assert asked[-1] is p.KF_VLM_SCHEMA
 note = p.action_note({"description": "퐁퐁이가 배를 문지른다", "motion_prompt": "The pup rubs its belly slowly."})
 assert "해야 하는 동작: 퐁퐁이가 배를 문지른다 / The pup rubs its belly slowly." in note and p.action_note({}) == ""
+# 영상 꼬리 검사: 설명에 꼬리 없는 캐릭터만 프레임마다(원본+프레임 2장) 묻고, 한 프레임이라도 꼬리면 미달. 설명에 꼬리가 있으면 묻지 않는다
+real_frames, real_ask, tails = p._frames, p._ask_vlm, [False, False, True]
+p._frames = lambda clip, w=256, h=144: np.zeros((12, h, w, 3), np.uint8)
+p._ask_vlm = lambda images, prompt, schema, key, num_predict=256: (asked.append(len(images)), tails.pop(0))[1]
+p.ollama.chat = lambda **kw: SimpleNamespace(message=SimpleNamespace(content='{"original": "-", "reason": "양호", "ok": true}'))
+asked.clear()
+got = p.vlm_check(d, s_, d / "c.mp4")
+assert not got["ok"] and got["reason"] == "캐릭터 1: 원본에 없는 꼬리가 생김 (3번째 프레임) / 양호" and asked == [2, 2, 2], got
+(d / "characters/1.txt").write_text("a pup with a fluffy tail")
+asked.clear()
+assert p.vlm_check(d, s_, d / "c.mp4")["ok"] and asked == []
+(d / "characters/1.txt").write_text("-")
+p._frames, p._ask_vlm = real_frames, real_ask
 p.ollama.chat = real_chat
 
 # ── 화질 개선: 샘플러·무손실 마지막 프레임·참조 패널·영역 분할·뼈대 영상·캐릭터별 검수 ─────────────────

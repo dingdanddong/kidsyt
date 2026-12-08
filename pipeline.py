@@ -2943,11 +2943,11 @@ CAT_EAR_SCHEMA = {"type": "object", "properties": {"cat_ear": {"type": "boolean"
 _ref_ears = {}
 
 
-def _ask_vlm(img, prompt, schema, key):
-    """머리 그림에 질문 하나 → 답의 key 값. 끝내 못 읽으면 None."""
+def _ask_vlm(images, prompt, schema, key, num_predict=256):
+    """그림들(PIL)에 질문 하나 → 답의 key 값. 끝내 못 읽으면 None."""
     for t in range(VLM_TRIES):
-        resp = ollama.chat(model=vlm_model(), messages=[{"role": "user", "content": prompt, "images": [_jpeg(img)]}], format=schema,
-                           options={"temperature": 0 if t == 0 else 0.5, "num_predict": 256}, keep_alive=LLM_KEEP_ALIVE)
+        resp = ollama.chat(model=vlm_model(), messages=[{"role": "user", "content": prompt, "images": [_jpeg(x) for x in images]}],
+                           format=schema, options={"temperature": 0 if t == 0 else 0.5, "num_predict": num_predict}, keep_alive=LLM_KEEP_ALIVE)
         try:
             return json.loads(resp.message.content)[key]
         except (ValueError, KeyError, TypeError):
@@ -2957,8 +2957,8 @@ def _ask_vlm(img, prompt, schema, key):
 
 def ear_look(img):
     """머리 그림 → {"count": 보이는 귀 개수, "cat": 고양이 귀가 있는지}. 끝내 못 읽으면 None (검사하지 않는다)."""
-    count = _ask_vlm(img, EAR_PROMPT, EAR_SCHEMA, "count")
-    cat = _ask_vlm(img, CAT_EAR_PROMPT, CAT_EAR_SCHEMA, "cat_ear")
+    count = _ask_vlm([img], EAR_PROMPT, EAR_SCHEMA, "count")
+    cat = _ask_vlm([img], CAT_EAR_PROMPT, CAT_EAR_SCHEMA, "cat_ear")
     return None if count is None or cat is None else {"count": count, "cat": cat}
 
 
@@ -3362,6 +3362,37 @@ def vlm_keyframe(proj, s, img):
     return _vlm(prompt, images, KF_VLM_SCHEMA)
 
 
+# 영상에 원본에 없는 꼬리가 생기는지: 영상 검수(VLM_PROMPT)는 6프레임을 한꺼번에 보고 꼬리 생긴 영상 4개를 모두 통과시켰다. 프레임마다
+# 크게(1024×576) 캐릭터 원본과 함께 보여 주고 꼬리만 물으니 4/4, 꼬리 없는 영상 38개 중 잘못 거름 0 (2026-12 충치 프로젝트 42개).
+# 이유를 먼저 쓰게 한다: 답 칸이 먼저면 '아니오'를 정해 놓고 이유엔 '네, 4번 프레임에 꼬리'라고 썼다.
+# 답 칸 이름은 yes: has_tail로 바꾸니 꼬리가 한 프레임에만 보이는 영상(10번)을 놓쳤다
+TAIL_PROMPT = ("Image 1 is the official reference of ONE cartoon character. Image 2 is one frame from an animation clip that contains this "
+               "character (other characters, toys or props may also appear).\nLook only at THIS character in the frames. Does it have a tail "
+               "(a body part sticking out from its back or bottom) in Image 2? The reference character has no tail. Toys, furniture, scarves "
+               "and other characters are not its tail. First write reason_ko: one short Korean sentence about what you see, then answer yes.")
+TAIL_SCHEMA = {"type": "object", "properties": {"reason_ko": {"type": "string"}, "yes": {"type": "boolean"}},
+               "required": ["reason_ko", "yes"]}
+
+
+def extra_tail(proj, s, clip):
+    """설명에 꼬리가 없는 등장 캐릭터마다 영상 프레임(VLM_FRAMES장)을 한 장씩 물어 꼬리가 생긴 곳 → 문제 목록 (캐릭터마다 처음 걸린 프레임)."""
+    chars = characters(proj)
+    names = (_load(proj / "manifest.json") or {}).get("story", {}).get("characters") or []
+    todo = [k for k in cast(s, len(chars)) if missing_parts("tail", [chars[k - 1][1]])]
+    if not todo:
+        return []
+    frames = _frames(clip, 1024, 576)
+    picks = [Image.fromarray(frames[i]) for i in np.linspace(0, len(frames) - 1, VLM_FRAMES).astype(int)]
+    out = []
+    for k in todo:
+        ref = _on_white(chars[k - 1][0])
+        for n, f in enumerate(picks, 1):
+            if _ask_vlm([ref, f], TAIL_PROMPT, TAIL_SCHEMA, "yes", num_predict=768):
+                out.append(f"{names[k - 1] if k <= len(names) else f'캐릭터 {k}'}: 원본에 없는 꼬리가 생김 ({n}번째 프레임)")
+                break
+    return out
+
+
 def vlm_check(proj, s, clip):
     if not (who := cast(s, len(characters(proj)))):
         return {"ok": True, "reason": "캐릭터 없는 장면", "action": True}
@@ -3369,8 +3400,11 @@ def vlm_check(proj, s, clip):
     idx = np.linspace(0, len(frames) - 1, VLM_FRAMES).astype(int)
     images = [_jpeg(ref_image(proj, who))] + [_jpeg(Image.fromarray(frames[i])) for i in idx]
     note = action_note(s)
-    return _vlm((VLM_DETAIL if detail(s) else VLM_PROMPT) + expression_note(proj, s) + note, images,
-                CLIP_VLM_SCHEMA if note else VLM_SCHEMA)
+    v = _vlm((VLM_DETAIL if detail(s) else VLM_PROMPT) + expression_note(proj, s) + note, images,
+             CLIP_VLM_SCHEMA if note else VLM_SCHEMA)
+    if tails := extra_tail(proj, s, clip):
+        v = {**v, "ok": False, "reason": " / ".join(tails + [v.get("reason", "")]).rstrip(" /"), "tail": tails}
+    return v
 
 
 def _vlm(prompt, images, schema=VLM_SCHEMA):
