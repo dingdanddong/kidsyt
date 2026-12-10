@@ -231,7 +231,7 @@ def _fx_tab(proj, project, scenes, dis):
     st.caption("화면 위쪽 큰 글자는 /로 나누면 차례로 바뀝니다 (예: 3/2/1/출발!). 바꾸면 영상은 그대로 두고 재생성 때 합성만 다시 합니다.")
 
 
-BGM_LABELS = {"off": "끄기", "tiny": "아주 작게", "small": "작게", "normal": "보통", "big": "크게"}
+BGM_LABELS = {"off": "끄기", "tiny": "아주 작게", "small": "작게", "normal": "보통", "big": "크게", "huge": "아주 크게"}
 
 
 def _bgm_tab(proj, project, dis):
