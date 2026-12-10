@@ -516,8 +516,9 @@ NARRATION_PROMPT = """너는 유아(만 1~5세) 동화 구연가다. 아래 동�
   이야기 흐름이 말투로 들리게, 같은 말투가 세 문장 넘게 이어지지 않게 한다.
   첫 문장은 밝게나 다정하게, 마지막 문장은 다정하게나 부드럽게. 킥킥(웃음소리)은 정말 웃긴 장면에만, 동화 전체에 한 번까지.
   무섭거나 슬픈 말투로 과장하지 않는다.
-- music: 이 동화의 배경음악 설명, 영어 한두 문장. 유아 그림책 분위기에 맞는 악기·빠르기·느낌
-  (예: soft piano, celesta, glockenspiel, light pizzicato strings, warm and cozy, medium-slow tempo). 노래·가사·드럼은 넣지 않는다."""
+- music: 이 동화의 배경음악 설명, 영어 한두 문장. 어린이 동화에 맞게 밝고 경쾌한 악기·빠르기·느낌
+  (예: bright and cheerful, bouncy pizzicato strings, glockenspiel, ukulele, light piano, playful, medium tempo). 노래·가사·드럼은 넣지 않는다.
+  곡 하나를 동화 전체에 깔므로 무섭거나 슬픈 장면이 있어도 밝게 쓴다."""
 
 
 def narration_plan(proj, texts):
@@ -794,8 +795,9 @@ BGM_PRE, BGM_POST, BGM_RAMP = 0.25, 0.35, 0.3  # 문장 시작 전·끝난 뒤 �
 BGM_FADE_IN, BGM_FADE_OUT, BGM_XFADE = 1.0, 2.5, 2.0  # 시작·끝, 곡이 모자라 반복할 때 이음매 겹침 (초)
 BGM_MODEL = "music_v2"
 BGM_DIR = "bgm"
-BGM_DEFAULT = ("Gentle, warm children's picture-book background music. Soft piano, celesta, glockenspiel and light pizzicato strings, "
-               "playful and cozy, simple sweet melody, medium-slow tempo around 85 BPM.")
+# 밝고 경쾌하게: 'warm and cozy, medium-slow'로 쓰니 차분한 곡이 나왔다 (충치 동화, 2026-12 사용자 요청)
+BGM_DEFAULT = ("Bright, cheerful children's picture-book background music. Bouncy pizzicato strings, glockenspiel, ukulele and light piano, "
+               "playful and happy, simple sweet melody, medium tempo around 105 BPM.")
 
 
 def bgm_level(proj):
