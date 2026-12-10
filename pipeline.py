@@ -3217,7 +3217,8 @@ def _start_chars(proj, s, who, checker):
     path = scene_dir(proj, s["id"]) / "chars.json"
     if not (found := _load(path)):
         found = checker.find(Image.open(start_image(proj, s)).convert("RGB"), char_refs(proj, who), CHAR_SIM_MIN)
-        found.pop("masks", None)
+        for k in ("masks", "frame"):  # 배열은 저장하지 않는다 (track은 boxes만 쓴다)
+            found.pop(k, None)
         _save(path, found)
     return found
 

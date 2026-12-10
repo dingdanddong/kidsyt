@@ -665,6 +665,13 @@ p._save(sd / "chars.json", {"boxes": {"the pup": [400, 100, 600, 500]}})
 assert p.motion_boxes(d, s, 0.25) == [[(400 - 50) * 0.25, (100 - 100) * 0.25, (600 + 50) * 0.25, (500 + 100) * 0.25]]
 assert p.motion_boxes(d, {**s, "camera": "extreme close-up, eye level"}, 0.25) == []
 (sd / "chars.json").unlink()
+# 시작 그림의 캐릭터 자리(chars.json)는 JSON만: find가 돌려주는 mask·줄인 그림(frame) 배열은 뺀다 (frame이 남아 영상 점수가 멈췄다)
+real_refs, p.char_refs = p.char_refs, lambda proj, who: []
+found_ = {"boxes": {"the pup": [1, 2, 3, 4]}, "masks": [np.zeros((2, 2), bool)], "frame": np.zeros((2, 2, 3)), "ratio": 1.0}
+assert p._start_chars(d, s, [1], SimpleNamespace(find=lambda *a: dict(found_)))["boxes"] == {"the pup": [1, 2, 3, 4]}
+assert set(p._load(sd / "chars.json")) == {"boxes", "ratio"}
+(sd / "chars.json").unlink()
+p.char_refs = real_refs
 box = p.motion_boxes(d, {**s, "positions": ["center"]}, 1.0)[0]
 assert box[0] < 0.5 * p.W < box[2] and len(p.motion_boxes(d, {**s, "positions": ["left", "right"]}, 1.0)) == 2
 assert p.motion_boxes(d, s, 1.0) == []
