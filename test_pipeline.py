@@ -1959,7 +1959,7 @@ assert ins[3]["positions"] == [] and ins[4]["positions"] == ["center"]  # 인서
 # 대사 씬은 화자 한 명 (LLM이 적은 번호·설명보다 먼저): 3번 씬은 LLM이 퐁퐁이를 먼저 적었어도 엄마 대사라 엄마
 assert [x["cast"] for x in p.fix_story(talk, 6, 2, p.TALE_SHOT_MAX, says, speakers=[None, 2, 2, None, None, None])[1]][:3] == \
     [[1], [2], [2]]
-# 가상 멀티카메라: 배경 판을 구도별로 잘라 W×H로. 미디엄은 캐릭터 쪽(왼쪽 자리 → 판의 왼쪽), 클로즈업은 더 좁고 더 흐리게, 와이드는 그대로
+# 가상 멀티카메라: 배경 판을 구도별로 잘라 W×H로. 미디엄은 캐릭터 쪽(왼쪽 자리 → 판의 왼쪽), 클로즈업은 더 좁게(더 크게 키움), 와이드는 그대로
 pd = Path(tempfile.mkdtemp())
 Image.fromarray(np.tile(np.linspace(0, 255, p.W).astype(np.uint8), (p.H, 1))).convert("RGB").save(pd / "grad.png")
 Image.fromarray(np.random.default_rng(0).integers(0, 256, (p.H, p.W, 3), dtype=np.uint8)).save(pd / "noise.png")
@@ -2283,13 +2283,16 @@ d = Path(tempfile.mkdtemp())
 p.set_setting(d, "mode", "tale")
 mid, wide, two = ({"id": 0, "cast": [1], "camera": "medium shot, eye level"}, {"id": 0, "cast": [1], "camera": "full shot"},
                   {"id": 0, "cast": [1, 2], "camera": "medium shot"})
-assert [p.bg_blur(d, x) for x in (mid, wide, two)] == [p.BG_BLUR["medium shot"], None, None] and p.BG_BLUR["medium shot"] == 3.0
+assert p.BG_BLUR == {} and p.bg_blur(d, mid) is None  # 지금은 끔 (2026-12-10). 아래는 다시 켰을 때의 동작
+p.BG_BLUR["medium shot"] = 3.0
+assert [p.bg_blur(d, x) for x in (mid, wide, two)] == [3.0, None, None]
 (d / "scenes/000/clip.mp4").write_bytes(b"x")
 assert p.bg_mask_todo(d, [mid]) == [mid] and p.bg_mask_todo(d, [wide]) == []
 np.savez_compressed(d / "scenes/000" / p.BG_MASK, mask=np.ones((4, 4), bool), key=(d / "scenes/000/clip.mp4").stat().st_mtime_ns)
 assert p.bg_mask_todo(d, [mid]) == []
 g1 = p.graded_path(d, mid, [mid]); g0 = p.graded_path(d, wide, [wide])
 assert g1 != g0  # 흐림이 후보정 파일 이름에 들어간다
+p.BG_BLUR.clear()
 # 후보정: 캐릭터 영역 밖만 흐린다 (안은 그대로)
 fr = np.zeros((2, 100, 200, 3), np.uint8); fr[:, :, ::2] = 255
 bm = np.zeros((50, 100), bool); bm[10:40, 10:40] = True

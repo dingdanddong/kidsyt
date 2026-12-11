@@ -3936,8 +3936,9 @@ def grade_refs(proj, s, scenes=None):
 
 # 동화 1인 미디엄·클로즈업 컷의 배경 흐림 (후보정이 1080p로 키운 뒤, 이 세기는 영상 모델 크기 W×H 기준 픽셀). 배경 판·키프레임을
 # 흐려도 영상 모델이 1~2초 안에 다시 또렷하게 그려(선명도 0.78 → 1.91) 컷마다 초점이 맞춰지는 듯했다. 고른 영상의 처음·가운데·끝
-# 캐릭터 영역 밖을 모든 프레임에서 흐리니 영상 내내 일정했다 (2026-12 시험). 미디엄 3.0은 사용자가 영상을 보고 골랐다(1.5는 약함)
-BG_BLUR = {"medium shot": 3.0, "close-up": 4.0}
+# 캐릭터 영역 밖을 모든 프레임에서 흐리니 영상 내내 일정했다 (2026-12 시험). 미디엄 3.0은 사용자가 영상을 보고 골랐다(1.5는 약함).
+# 지금은 끈다: 흐림 없는 미리보기가 더 낫다는 사용자 판단 (충치 괴물 2, 2026-12-10). 다시 켜려면 {"medium shot": 3.0, "close-up": 4.0}
+BG_BLUR = {}
 BG_MASK = "bgmask.npz"
 
 
@@ -4563,15 +4564,15 @@ def uses_plate(s):
 
 def crop_plate(src, out, camera, position, insert=False):
     """가상 멀티카메라 (동화 1인 컷, 분석서 수정 3): 배경 판 한 장을 카메라 크기·자리에 맞게 미리 잘라 흐리게 해 키프레임 참조로 넣는다.
-    와이드·풀샷은 그대로(src), 미디엄은 캐릭터 쪽 68%(가운데면 72%)를 약하게 흐리게, 클로즈업은 52%를 더 흐리게(배경이 멀어 보이게),
-    인서트(캐릭터 없음)는 가운데 60%를 부드럽게. 세로는 가운데. 잘라서 W×H로 다시 키우고 out에 저장해 그 경로를 돌려준다."""
+    와이드·풀샷은 그대로(src), 미디엄은 캐릭터 쪽 68%(가운데면 72%), 클로즈업은 52%, 인서트(캐릭터 없음)는 가운데 60%.
+    세로는 가운데. 잘라서 W×H로 다시 키우고 out에 저장해 그 경로를 돌려준다. 예전엔 흐리게도 했는데 배경 흐림을 끄며 뺐다 (2026-12-10)."""
     shot = str(camera).split(",")[0].strip()
     if insert:
-        keep, blur = 0.60, 2.5
+        keep = 0.60
     elif shot == "close-up":
-        keep, blur = 0.52, 4.0
+        keep = 0.52
     elif shot == "medium shot":
-        keep, blur = (0.72 if position == "center" else 0.68), 1.5
+        keep = 0.72 if position == "center" else 0.68
     else:
         return src
     img = Image.open(src).convert("RGB")
@@ -4579,7 +4580,7 @@ def crop_plate(src, out, camera, position, insert=False):
     cw, ch = round(w * keep), round(h * keep)
     x = {"left": 0, "right": w - cw}.get(position, (w - cw) // 2)
     y = (h - ch) // 2
-    img.crop((x, y, x + cw, y + ch)).resize((W, H), Image.LANCZOS).filter(ImageFilter.GaussianBlur(blur)).save(out)
+    img.crop((x, y, x + cw, y + ch)).resize((W, H), Image.LANCZOS).save(out)
     return out
 
 
