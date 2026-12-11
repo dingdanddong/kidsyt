@@ -334,10 +334,12 @@ for name, l0, kd_of in (("붙음 아래", 54.5, lambda od: od + 0.1 - grade.DARK
     assert slope6[(gl[6:] > 2) & (gl[6:] < 90) & (out[:-6] > 1)].min() >= 0.4, name
     curves[name] = out
 assert np.abs(curves["붙음 아래"] - curves["붙음 위"]).max() < 1.5  # 예전엔 knee를 넘는 순간 보정이 통째로 꺼져 20 넘게 튀었다
-# 확대 모델(받아 둔 경우만): 높이를 맞추고 폭은 비율대로 짝수. 단색 면 색은 그대로 (모델은 +4쯤 밝게 미는데 확대 전 색에 다시 맞춘다)
-if grade.ESRGAN_PATH.exists():
-    big = grade.upscale(np.full((2, 36, 64, 3), (200, 120, 60), np.uint8), 72)
-    assert big.shape == (2, 72, 128, 3) and np.abs(big.reshape(-1, 3).mean(0) - (200, 120, 60)).max() < 1
+# 확대(Lanczos + CAS 0.25): 높이를 맞추고 폭은 비율대로 짝수. 단색 면 색은 그대로, 경계는 순수 Lanczos보다 또렷하다
+big = grade.upscale(np.full((2, 36, 64, 3), (200, 120, 60), np.uint8), 72)
+assert big.shape == (2, 72, 128, 3) and np.abs(big.reshape(-1, 3).mean(0) - (200, 120, 60)).max() < 1
+step = np.zeros((1, 36, 64, 3), np.uint8); step[:, :, 32:] = 200
+up_cas, up_raw = grade.upscale(step, 72), grade.upscale(step, 72, cas=0)
+assert np.abs(np.diff(up_cas[0, 18, :, 0].astype(float))).max() > np.abs(np.diff(up_raw[0, 18, :, 0].astype(float))).max()
 # 흰 화면은 키프레임도 흰색이어도 눈부시게 날아가지 않는다
 white = np.full((4, 32, 32, 3), 255, np.uint8)
 assert grade.to_lab(grade.grade_frames(white, grade.stats(grade.to_lab(white[0]))))[..., 0].max() < 98

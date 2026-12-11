@@ -84,9 +84,13 @@ TALE_SCENE_MAX = 4.2
 # 화풍은 2D 하나: 윤곽선 있는 단색 면이라 작은 영상 모델(5B)이 프레임마다 다시 그려도 덜 무너졌다 (충치 괴물 씬 30·36: 키프레임
 # 유사도 2D 0.81·0.92, 3D 0.72·0.73). 3D 화풍은 지웠다 (2026-11). 키프레임·Animate 프롬프트, 기획 지시, 캐릭터 기준 그림·학습
 # 이미지가 이 문장을 쓴다. 2D 학습은 library/<이름>/2d/에 둔다
-# 셀 음영·평평한 빛으로 (2026-11, 화풍 B): 키프레임·배경 판의 빛줄기와 잔결이 줄었다. 키프레임 → 영상 진해짐은 측정상 거의 같다
-STYLE = ("2D cartoon, flat solid colors, simple cel shading, clean uniform outlines, even soft lighting, minimal texture, "
-         "children's animation style.")
+# 동화책 수채화·과슈 회화풍 (2026-12-11 비교 시험: 수채화·과슈 / 유화·아크릴 / 색연필·파스텔 × 기준·LoRA 4케이스).
+# 기존 2D 학습 LoRA(0.75)를 그대로 쓰고 기준 그림만 수채화·과슈로 바꾸면 캐릭터 고정력과 회화 질감, _cutout 호환, 영상 깜빡임이 가장 좋았다
+STYLE = ("Children's picture book illustration, soft hand-painted watercolor and gouache painting, "
+         "delicate visible brushstrokes, gentle hand-drawn colored-pencil edges, subtle warm cream "
+         "watercolor paper texture, cozy storybook fine art.")
+OLD_2D_FLAT = ("2D cartoon, flat solid colors, simple cel shading, clean uniform outlines, even soft lighting, minimal texture, "
+               "children's animation style.")  # 그 전 평면 셀 2D 화풍 문장 (restyle이 바꾼다)
 OLD_2D = "2D cartoon, flat colors, clean outlines, children's animation style."  # 그 전 2D 화풍 문장 (restyle이 바꾼다)
 # 3D 화풍 시절 기획이 프롬프트에 써 넣은 화풍 문장 (restyle이 2D 문장으로 바꾼다)
 OLD_3D = ("3D animated movie style, soft rounded shapes, smooth detailed materials, soft cinematic lighting with gentle "
@@ -2404,9 +2408,9 @@ SPEECH = re.compile(r",?\s*\b(?:say|says|saying|shout|shouts|shouting|sing|sings
 NO_TEXT = "No text, letters or speech bubbles anywhere in the image."
 # 조명: 키프레임부터 화면의 12~15%가 거의 흰색이라 눈부셨다 (참고 영상 1.4%). 같은 시드로 이 문장과 아래 바꾸기를 넣으니
 # 실내(욕실)는 2~4%로 줄었다. 야외는 하늘·크림색 털 자체가 밝아 거의 그대로라 합성 때 후보정(grade.py)이 마저 누른다
-# 뒤 문장(화풍 B, 2026-11): 배경 판에 창문 빛줄기·빛 번짐이 그려져 키프레임이 그대로 따라 그렸다
-SOFT_LIGHT = ("Soft diffused lighting, low contrast, no harsh highlights, no glare and no bright sun rays."
-              " Even flat lighting, simple flat shadows, no light beams, no glow.")
+# 수채화·과슈 회화풍(2026-12): 평평한 빛·단색 그림자 문장('Even flat lighting, simple flat shadows')은 회화 질감을 억눌러 뺐다
+SOFT_LIGHT = ("Soft warm diffused lighting, gentle natural shading, low harsh contrast, "
+              "no glare, no bright sun rays, no light beams and no glow.")
 HARSH_LIGHT = [  # LLM이 쓴 센 빛 표현 → 부드러운 말 (밝은 색·눈은 그대로: 뒤 두 낱말 안에 빛 낱말이 있을 때만)
     (re.compile(r"\b(?:bright|brilliant|strong|harsh|direct|dazzling|glaring|intense|blazing)\s+(?=(?:[\w-]+\s+){0,2}"
                 r"(?:sun|sunlight|sunshine|light|lighting|daylight|glow|rays?)\b)", re.I), "soft "),
@@ -2428,10 +2432,11 @@ def soft_light(text):
 # characters/flat_cands/<k>_<n>.png. 저장소 캐릭터는 저장소에서 고른 2D 기준 그림(library/<이름>/2d/base.png)을 가져온다.
 BASE_CANDS = 4  # 후보 수 (시드만 다르게)
 BASE_W, BASE_H = 1024, 1024
-FLAT_PROMPT = ("Turn the character in <ref_image_0> into a 2D cartoon character drawing. Keep its design exactly the same: "
-               "body shape, proportions (head, body and leg size), colors, patterns and every item it wears or holds. Do not add "
-               f"anything it does not have. {STYLE} Simple flat shading. Front view, standing still, calm expression, full "
-               "body, centered. Plain pure white background, no floor and no shadow on the ground. Only this one character.")
+FLAT_PROMPT = (f"Repaint the character in <ref_image_0> in this exact style: {STYLE} "
+               "Keep its design strictly identical: body shape, proportions (head, body and leg size), colors, patterns "
+               "and every item it wears or holds. Do not add anything it does not have. "
+               "Front view, standing upright on two legs, calm gentle smile, full body, centered. "
+               "Plain pure white background, no floor and no shadow on the ground. Only this one character.")
 
 
 def make_flats(src, out_dir, prefix, n=BASE_CANDS):
@@ -3903,7 +3908,7 @@ SFX_FOLLOW = (-12.0, 6.0)  # 효과음 크기를 노래 음량에 따라 옮기�
 # (키프레임) → 끝 그림(다음 씬 키프레임) 쪽으로 되돌린다. 원본 클립과 검수는 그대로 두고 합성할 때만 쓴다
 # (graded/<씬>_<해시>.mp4, 영상·시작·끝 그림이 바뀌면 다시 만든다)
 GRADE_ON = True
-UPSCALE = True  # 후보정하면서 Real-ESRGAN으로 1080p로 키운다 (grade.py --up). 끄면 합성이 lanczos로 키운다
+UPSCALE = True  # 후보정하면서 Lanczos + CAS(0.25)로 1080p로 키운다 (grade.py --up). 끄면 합성이 lanczos로만 키운다
 GRADE_JOBS = 4  # 동시에 후보정하는 클립 수 (확대하면 클립당 메모리 약 5GB: 4개 16.5GB, 36GB 맥에서 스왑 없음. 1·2개보다 빠르다)
 GRADED = "graded"
 
@@ -3922,7 +3927,7 @@ def graded_path(proj, s, scenes=None):
     if not GRADE_ON or not clip.exists():
         return None
     key = [[f.stat().st_size, f.stat().st_mtime_ns] if f and f.exists() else None for f in (clip, *grade_refs(proj, s, scenes))]
-    key += [grade.GRADE, grade.VERSION] + ([grade.UP_H] if UPSCALE else [])
+    key += [grade.GRADE, grade.VERSION] + ([grade.UP_H, grade.UP_CAS] if UPSCALE else [])
     if (blur := bg_blur(proj, s)) and (mask := scene_dir(proj, s["id"]) / BG_MASK).exists():
         key += [blur, mask.stat().st_mtime_ns]
     return f"{GRADED}/{s['id']:03d}_{hashlib.sha1(json.dumps(key).encode()).hexdigest()[:12]}.mp4"
@@ -4459,8 +4464,10 @@ def clip_fps(video):
 
 
 def restyle(text):
-    """예전 기획이 프롬프트에 써 넣은 화풍 문장(3D 시절, 그 전 2D)·낱말('3D animated scene')을 지금 화풍으로 바꾼다."""
-    return re.sub(r"\b3D\b", "2D", text.replace(OLD_3D, STYLE).replace(OLD_2D, STYLE))
+    """예전 기획이 프롬프트에 써 넣은 화풍 문장(3D·평면 2D 시절)·낱말('3D animated scene')을 지금 화풍으로 바꾼다."""
+    for old in (OLD_3D, OLD_2D_FLAT, OLD_2D):
+        text = text.replace(old, STYLE)
+    return re.sub(r"\b3D\b", "2D", text)
 
 
 def set_setting(proj, key, value):

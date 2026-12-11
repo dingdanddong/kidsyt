@@ -1199,7 +1199,7 @@ p.pick_flat(d, 2)  # 이미 2D 그림: 원본 그대로
 assert p.bases_ready(d)
 p.comfy, p.comfy_free, p.comfy_has, p.plan = real
 # 화풍은 2D 하나: 기획 지시·기준 그림 모두 2D 문장 (3D 화풍은 지웠다)
-assert "2D cartoon" in p.STYLE and "{style}" in p.TALE_KEYFRAME_FIELD
+assert "watercolor and gouache" in p.STYLE and "{style}" in p.TALE_KEYFRAME_FIELD
 assert "2D 애니메이션" in p.TALE_STORY_PROMPT and "3D" not in p.TALE_STORY_PROMPT
 assert p.STYLE in p.FLAT_PROMPT and "3D" not in p.FLAT_PROMPT
 
@@ -1253,6 +1253,7 @@ p.LIBRARY = real_lib
 assert p.restyle(sc[0]["keyframe_prompt"]) == f"A 2D animated scene showing the pup. {p.STYLE}"
 assert p.restyle("The pup hops.") == "The pup hops."
 assert p.restyle("A room. " + p.OLD_2D) == "A room. " + p.STYLE  # 그 전 2D 화풍 문장도 지금 문장으로
+assert p.restyle("A room. " + p.OLD_2D_FLAT) == "A room. " + p.STYLE  # 직전 평면 셀 2D 문장도 지금 문장으로
 # 초당 프레임이 다른 클립(예전 2D 12fps): 씬 길이를 영상 모델의 초당 프레임으로 센다 (3.3초 → 24fps 79, 12fps 40), 움직임은 초당 값이라 초당 프레임과 상관없이 같다
 assert p.scene_frames(sc[0]) == 79 and p.scene_frames(sc[0], 12) == 40
 moving24 = np.stack([blob(40 + 2 * t) for t in range(24)])

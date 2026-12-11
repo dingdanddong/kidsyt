@@ -1,4 +1,4 @@
-"""생성 영상 후보정: 키프레임에 맞춘다. 합성할 영상이면 1080p로 키운다(--up, Real-ESRGAN).
+"""생성 영상 후보정: 키프레임에 맞춘다. 합성할 영상이면 1080p로 키운다(--up, Lanczos + CAS 0.25).
 
 영상 모델(Wan 2.2 5B + FastWan 가속)은 첫 프레임만 키프레임과 같고, 1초 안에 어두워지고 대비·채도가 올라 점토 인형처럼 진해진다.
 주원인은 가속 LoRA 세기다 (1.0에서 대비 ×1.85, 0.8 + 4단계에서 ×1.71 · ×1.51, docs/keyframe-video-gap.md). 정식 20스텝은 색은
@@ -15,8 +15,8 @@
  6. 어두운 쪽: 영상의 가장 어두운 2% 밝기를 키프레임 값으로 옮기고, 그보다 DARK_KNEE 위까지 이어 붙인다. 영상은 키프레임의
     부드러운 갈색 선(밝기 35 안팎)을 거의 검정(8)으로 짙게 만드는데, 3의 대비만 줄이면 진짜 검정 선이 회색으로 뜬다
 첫 프레임은 키프레임과 같아 거의 그대로고, 화면 전체의 통계만 맞추므로 캐릭터 하나만 바뀐 색(검은 충치괴물이 남색으로)은 못 고친다.
---up: 후보정한 프레임을 Real-ESRGAN realesr-animevideov3(BSD-3, 4배)로 키운 뒤 높이 UP_H로 줄인다. lanczos + cas보다 선이 단단하다
-(키프레임보다 날카롭다는 것을 알고 고름). 4:4:4로 써서 색 경계를 지킨다 (최종은 어차피 4:2:0이지만 경계 오차 −11%).
+--up: 후보정한 프레임을 FFmpeg Lanczos로 높이 UP_H로 키우고 약한 CAS(0.25) 샤프닝을 건다. 수채화·과슈 회화풍에서는
+Real-ESRGAN(animevideov3)이 종이결과 붓터치를 지우고 만화 선처럼 밀어내 교체했다 (2026-12-11 시험). 4:4:4로 써서 색 경계를 지킨다.
 
 --blur <영역.npz> <세기>: 캐릭터 영역(조금 넓혀서) 밖을 모든 프레임에서 흐린다 (동화 미디엄·클로즈업의 배경, 세기는 원본 영상 크기
 기준 픽셀이라 키운 만큼 키운다). 확대 뒤에 흐려야 확대 모델이 흐린 배경을 다시 날카롭게 하지 않는다.
@@ -24,13 +24,9 @@
 실행: python grade.py <원본 영상> <결과 영상> [시작 그림] [끝 그림] [--up] [--blur 영역.npz 세기]  (pipeline.grade_clips가 씬마다 따로 띄운다)
 """
 
-import hashlib
-import os
 import re
 import subprocess
 import sys
-import urllib.request
-from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -42,13 +38,12 @@ GRADE = {"strength": 1.0, "L_gain": (0.5, 1.4), "L_shift": 15.0, "ab_gain": (0.6
 # 4: 확대 뒤 넓은 면의 색을 확대 전으로 (모델이 평균 +3, 밝은 면은 최대 +8 밝고 초록 쪽으로 밀었다)
 # 5: 어두운 쪽 맞추기 경계 (최소 폭 10, 기울기 0.5~3, 켜짐/꺼짐 없음)
 # 6: 후보정 파일을 BT.709로 쓰고 표시 (한 프로젝트 안에서 예전 파일과 섞여 색이 튀지 않게 모두 다시 만든다)
-VERSION = 6  # 계산이 바뀌면 올린다 (예전 후보정 파일을 다시 만든다). 2: 참고 영상 값 고정 → 키프레임에 맞추기
+# 7: 수채화·과슈 화풍 확대 — Real-ESRGAN(animevideov3) → Lanczos + CAS 0.25 (종이결·붓터치 보존, ~15배 빠름)
+VERSION = 7  # 계산이 바뀌면 올린다 (예전 후보정 파일을 다시 만든다). 2: 참고 영상 값 고정 → 키프레임에 맞추기
 DARK_KNEE = 20.0  # 어두운 쪽 맞추기를 이어 붙이는 폭 (키프레임 어두운 밝기 + 이만큼, 최대 60)
 DARK_BAND = 10.0  # od(영상 어두운 쪽)에서 이어 붙이는 끝까지 최소 폭. 예전엔 od가 knee에 붙으면 절벽, 넘으면 통째로 꺼졌다 (한 프레임 튐)
 UP_H = 1080  # --up: 키운 뒤 높이 (1280×704 → 1964×1080, 합성이 양옆을 잘라 1920×1080)
-ESRGAN = ("https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-animevideov3.pth",
-          "b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d")
-ESRGAN_PATH = Path.home() / ".cache/kidsyt/realesr-animevideov3.pth"
+UP_CAS = 0.25  # --up: 약한 대비 적응 샤프닝 (수채화 종이결·붓터치를 해치지 않는 세기)
 BATCH = 16  # 통계를 잴 때 한 번에 계산하는 프레임 수 (메모리)
 STEP = 4  # 통계는 가로세로 4px마다 잰다
 
@@ -137,56 +132,15 @@ def grade_frames(frames, start=None, end=None, g=GRADE, dark=None):
     return out
 
 
-def esrgan():
-    """Real-ESRGAN realesr-animevideov3 (SRVGGNetCompact: 합성곱 18개 + PReLU, 4배). 처음 쓸 때 받아 해시를 확인한다."""
-    import torch
-    from torch import nn
-
-    if not ESRGAN_PATH.exists():
-        ESRGAN_PATH.parent.mkdir(parents=True, exist_ok=True)
-        part = ESRGAN_PATH.with_suffix(f".{os.getpid()}.part")  # 프로세스마다 따로 받는다 (후보정을 동시에 띄운 첫 실행)
-        urllib.request.urlretrieve(ESRGAN[0], part)
-        if hashlib.sha256(part.read_bytes()).hexdigest() != ESRGAN[1]:
-            part.unlink()
-            raise RuntimeError("확대 모델 파일의 해시가 맞지 않습니다")
-        part.replace(ESRGAN_PATH)
-    layers = [nn.Conv2d(3, 64, 3, 1, 1), nn.PReLU(64)]
-    for _ in range(16):
-        layers += [nn.Conv2d(64, 64, 3, 1, 1), nn.PReLU(64)]
-    body = nn.ModuleList(layers + [nn.Conv2d(64, 48, 3, 1, 1)])
-    body.load_state_dict({k.removeprefix("body."): v for k, v in
-                          torch.load(ESRGAN_PATH, map_location="cpu", weights_only=True)["params"].items()})
-    dev = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
-    return body.eval().to(dev), dev
-
-
-def upscale(frames, out_h=UP_H):
-    """[N, H, W, 3] uint8 → 높이 out_h (폭은 비율대로 짝수). 4배로 키운 뒤 bicubic(안티에일리어싱)으로 줄인다. 프레임당 0.1초(M5 Max).
-    선·디테일만 모델 것을 쓰고, 넓은 면의 색(가우스 σ=6로 흐린 성분)은 확대 전 그림을 그냥 키운 것에 맞춘다."""
-    import torch
-    import torch.nn.functional as F
-
-    body, dev = esrgan()
+def upscale(frames, out_h=UP_H, cas=UP_CAS):
+    """[N, H, W, 3] uint8 → 높이 out_h (폭은 비율대로 짝수). FFmpeg Lanczos + 약한 CAS 샤프닝 (수채화 종이결·붓터치 보존)."""
     h, w = frames.shape[1:3]
     out_w = round(w * out_h / h / 2) * 2
-    out = np.empty((len(frames), out_h, out_w, 3), np.uint8)
-    k = torch.exp(-torch.arange(-18, 19, dtype=torch.float32) ** 2 / 72).to(dev)  # 가우스 σ=6
-    k /= k.sum()
-    kx, ky = k.view(1, 1, 1, -1).repeat(3, 1, 1, 1), k.view(1, 1, -1, 1).repeat(3, 1, 1, 1)
-
-    def blur(t):
-        return F.conv2d(F.conv2d(F.pad(t, (18, 18, 18, 18), mode="replicate"), kx, groups=3), ky, groups=3)
-
-    with torch.no_grad():
-        for i, f in enumerate(frames):
-            x = y = torch.from_numpy(f.copy()).to(dev).permute(2, 0, 1)[None].float() / 255
-            for layer in body:
-                y = layer(y)
-            y = F.pixel_shuffle(y, 4) + F.interpolate(x, scale_factor=4, mode="nearest")
-            y = F.interpolate(y.clamp(0, 1), size=(out_h, out_w), mode="bicubic", antialias=True).clamp(0, 1)
-            y = (y + blur(F.interpolate(x, size=(out_h, out_w), mode="bicubic", antialias=True) - y)).clamp(0, 1)
-            out[i] = (y[0].permute(1, 2, 0).cpu().numpy() * 255 + 0.5).astype(np.uint8)
-    return out
+    vf = f"scale={out_w}:{out_h}:flags=lanczos" + (f",cas=strength={cas}" if cas else "")
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-i", "-",
+                          "-vf", vf, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                         input=frames.tobytes(), capture_output=True, check=True).stdout
+    return np.frombuffer(raw, np.uint8).reshape(len(frames), out_h, out_w, 3)
 
 
 def probe(path):
@@ -244,17 +198,13 @@ def grade_clip(src, dst, start_image=None, end_image=None, g=GRADE, up=False, bl
     labs = [image_lab(x, w, h) if x else None for x in (start_image, end_image)]
     ref = [stats(x) if x is not None else None for x in labs]
     dark = (dark_level(labs[0][..., 0]), dark_level((labs[1] if labs[1] is not None else labs[0])[..., 0])) if labs[0] is not None else None
-    out, ok = grade_frames(frames, *ref, g, dark=dark), True
+    out = grade_frames(frames, *ref, g, dark=dark)
     if up:
-        try:
-            out = upscale(out)
-        except (OSError, RuntimeError, ImportError) as e:  # 모델을 못 받거나 못 올려도 후보정한 영상은 쓴다 (합성이 lanczos로 키운다)
-            print(f"확대 모델을 쓰지 못해 후보정만 합니다 ({src}): {type(e).__name__} {e}", file=sys.stderr)
-            ok = False
+        out = upscale(out)
     if blur is not None:
         out = blur_background(out, blur[0], blur[1] * out.shape[1] / h)
     write_frames(out, dst, fps)
-    return ok
+    return True
 
 
 if __name__ == "__main__":
