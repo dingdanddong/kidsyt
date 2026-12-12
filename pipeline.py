@@ -2433,6 +2433,7 @@ def soft_light(text):
 BASE_CANDS = 4  # 후보 수 (시드만 다르게)
 BASE_W, BASE_H = 1024, 1024
 FLAT_PROMPT = (f"Repaint the character in <ref_image_0> in this exact style: {STYLE} "
+               "Clear gentle hand-drawn dark brown colored-pencil outlines, flat 2D storybook illustration look. "
                "Keep its design strictly identical: body shape, proportions (head, body and leg size), colors, patterns "
                "and every item it wears or holds. Do not add anything it does not have. "
                "Front view, standing upright on two legs, calm gentle smile, full body, centered. "
@@ -2739,9 +2740,10 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
     # 둘 이상 나오는 새 컷은 따로 그려 붙인다 (배경 그림과 캐릭터별 문장이 있을 때). 컷 안 씬은 앞 키프레임을 고쳐 그린다
     paste = bg is not None and prev is None and names and len(who) > 1 and len(s.get("keyframe_cast") or []) == len(who)
     loras = {k: char_lora(proj, k) for k in who}
-    # 새 컷을 한 번에 그리면 LoRA는 한 명일 때만: 한 캐릭터의 LoRA가 그림 전체에 걸려 다른 캐릭터에 번졌다 (퐁퐁이 엄마 목도리에 퐁퐁이 별).
-    # 고쳐 그리는 씬(prev)은 그 그림이 생김새를 잡아 모두 걸어도 번지지 않았다 (2026-11 시험: 퐁퐁이+엄마, 퐁퐁이+칫솔 용사). 따로 그리기는 자기 것만
-    on = [k for k in who if loras[k]] if len(who) == 1 or prev else []
+    # 전역 LoRA는 화면에 캐릭터가 한 명일 때만: 둘 이상일 때 걸면 새 포즈(하이파이브 등)에서 한 캐릭터의 LoRA가 다른 캐릭터 손·몸에
+    # 번졌다 (2026-12 시험: 퐁퐁이+파랑이 이어지는 컷에서 파랑이 올린 손이 퐁퐁이 보라색 손으로 변함, 끄면 원색 복구). 둘 이상 새 컷의
+    # 따로 그리기는 캐릭터마다 혼자 그릴 때 자기 LoRA만 걸고, 이어지는 컷(prev)은 앞 컷과 캐릭터 참조 그림으로만 일관성을 유지한다
+    on = [k for k in who if loras[k]] if len(who) == 1 else []
     has_lora = bool(on) or (paste and any(loras.values()))
     # lock 첫 칸은 모델 이름. 예전 FLUX.2(klein)·Qwen으로 고른 첫 컷의 시드는 이어 가지 않는다
     base = lock[3] if lock and lock[0] == LORA_MODEL else qa.setdefault("seed", random.randrange(2**31))

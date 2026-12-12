@@ -365,8 +365,8 @@ assert loras_of("001") == loras_of("002") == [[("pup.safetensors", p.KF_LORA)]] 
 lock = p.kf_lock(d, p._load(d / "manifest.json")["scenes"])
 assert lock == [p.LORA_MODEL, None, True, seeds["000", "kf0_1.png"]], lock
 assert [seeds[sc, f"kf0_{i}.png"] for sc in ("001", "002") for i in range(3)] == [lock[3] + i for i in range(3)] * 2
-# 둘 이상: 새 컷을 한 번에 그리면 LoRA 없음 (한 캐릭터 LoRA가 다른 캐릭터에 번졌다). 컷 첫 키프레임을 고쳐 그리는 이어지는 씬은
-# 학습한 캐릭터 모두 LoRA + 트리거 (번지지 않았다)
+# 둘 이상: 새 컷이든 앞 키프레임을 고쳐 그리는 이어지는 씬이든 전역 LoRA 없음 (새 포즈에서 한 캐릭터 LoRA가 다른 캐릭터에 번진다,
+# 2026-12 퐁퐁이+파랑이 하이파이브 시험). 1인 씬과 따로 그리기(solo)만 자기 LoRA를 건다
 p.char_lora = lambda proj, k: (f"c{k}.safetensors", f"kds{k}")
 shutil.rmtree(d / "scenes")
 p._save(d / "manifest.json", {"story": {"characters": ["the pup", "the chick"]}, "scenes": [
@@ -377,8 +377,8 @@ sims.update({(f"{i:03d}", f"kf0_{j}.png"): 0.7 for i in range(2) for j in range(
 vlm.update({(f"{i:03d}", "kf0_0.png"): True for i in range(2)})
 p.keyframes(d)
 assert loras_of("000") == [[]] * 3 and not any("kds" in m[4] for m in made if m[0] == "000")
-assert loras_of("001") == [[("c1.safetensors", p.KF_LORA), ("c2.safetensors", p.KF_LORA)]] * 3, loras_of("001")
-assert all("the pup is kds1." in m[4] and "the chick is kds2." in m[4] and m[2] == 3 for m in made if m[0] == "001")  # 첫 키프레임 + 둘
+assert loras_of("001") == [[]] * 3 and not any("kds" in m[4] for m in made if m[0] == "001")
+assert all(m[2] == 3 for m in made if m[0] == "001")  # 첫 키프레임 + 두 캐릭터 참조
 p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
 
 # VLM 판정: 답이 비거나 형식이 틀리면 다시 묻고, 마크다운 펜스는 벗겨 읽으며, 끝내 못 읽으면 미달로 본다
