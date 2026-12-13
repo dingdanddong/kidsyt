@@ -3799,16 +3799,23 @@ def clips(proj):
 # ── 8. 합성 ──────────────────────────────────────────────────────
 
 
-# 타이틀·로고: 프로젝트에 올린 그림 (화면에서 올린다). 타이틀은 첫 가사 전까지(TITLE_SEC 사이), 로고는 내내 왼쪽 위
+# 타이틀·로고: 프로젝트에 올린 그림 (화면에서 올린다). 타이틀은 첫 가사 전까지(TITLE_SEC 사이), 로고는 내내 왼쪽 위.
+# 로고는 프로젝트에 따로 올리지 않아도 assets/logo.png를 기본으로 쓴다 (지우기로 끌 수 있다).
 BRAND = {"title": "title.png", "logo": "logo.png"}
+DEFAULT_BRAND = {"logo": ROOT / "assets/logo.png"}
 TITLE_SEC = (2.5, 6.0)
 LOGO_H = 0.11  # 로고 높이 (화면 높이 비율)
 LOGO_MARGIN = 32  # 화면 가장자리에서 띄우는 px (1080p)
 
 
 def brand(proj, kind):
-    """올린 타이틀·로고 그림 경로 (없으면 None)."""
-    return f if (f := proj / BRAND[kind]).exists() else None
+    """올린 타이틀·로고 그림 경로. 로고는 프로젝트에 없고 끄지 않았으면 기본 로고(assets/logo.png), 없으면 None."""
+    if (f := proj / BRAND[kind]).exists():
+        return f
+    if settings(proj).get(f"no_{kind}"):
+        return None
+    d = DEFAULT_BRAND.get(kind)
+    return d if d and d.exists() else None
 
 
 def set_brand(proj, kind, data=None):
@@ -3816,8 +3823,12 @@ def set_brand(proj, kind, data=None):
     f = proj / BRAND[kind]
     if data is None:
         f.unlink(missing_ok=True)
+        if kind in DEFAULT_BRAND:
+            set_setting(proj, f"no_{kind}", True)
     else:
         Image.open(BytesIO(data)).convert("RGBA").save(f)
+        if settings(proj).get(f"no_{kind}"):
+            set_setting(proj, f"no_{kind}", False)
     drop_videos(proj)
 
 
@@ -4143,10 +4154,14 @@ def _audio(song_i, *mix_i):
 
 
 def fresh(proj, q):
-    """미리보기(PREVIEW)·최종(FINAL) 영상이 지금 편집 상태로 합성된 것인지 (manifest·settings.json보다 나중에 만들었는지).
-    설정(효과음·배경음악 크기 등)만 바꿔도 다시 합성해야 반영된다."""
+    """미리보기(PREVIEW)·최종(FINAL) 영상이 지금 편집 상태로 합성된 것인지 (manifest·settings.json·브랜드 그림보다 나중에 만들었는지).
+    설정(효과음·배경음악 크기 등)이나 기본 로고만 바꿔도 다시 합성해야 반영된다."""
     f, st = proj / q["file"], proj / "settings.json"
-    newest = max((proj / "manifest.json").stat().st_mtime, st.stat().st_mtime if st.exists() else 0)
+    newest = max(
+        (proj / "manifest.json").stat().st_mtime,
+        st.stat().st_mtime if st.exists() else 0,
+        *(b.stat().st_mtime for k in BRAND if (b := brand(proj, k))),
+    )
     return f.exists() and f.stat().st_mtime >= newest
 
 

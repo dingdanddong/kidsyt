@@ -1044,11 +1044,12 @@ assert p._load(d / "manifest.json")["scenes"][2]["transition"] == "flash" and p.
 editor.undo(d)
 assert p._load(d / "manifest.json")["scenes"][2]["transition"] == "cloud" and p._load(d / "manifest.json")["scenes"][1]["effect"] == "hearts"
 editor.clear_history(d)
+assert p.brand(d, "logo") == p.DEFAULT_BRAND["logo"] and p.brand(d, "title") is None  # 기본 채널 로고
 buf = __import__("io").BytesIO()
 Image.new("RGB", (40, 20), "red").save(buf, "JPEG")
 (d / "final.mp4").write_text("x")
 p.set_brand(d, "logo", buf.getvalue())
-assert p.brand(d, "logo").name == "logo.png" and Image.open(d / "logo.png").mode == "RGBA" and not (d / "final.mp4").exists()
+assert p.brand(d, "logo") == d / "logo.png" and Image.open(d / "logo.png").mode == "RGBA" and not (d / "final.mp4").exists()
 p.set_brand(d, "logo")
 assert p.brand(d, "logo") is None and p.brand(d, "title") is None
 
@@ -1150,6 +1151,7 @@ p.scene_dir(d, 3).mkdir()
 Image.new("RGB", (1280, 704), "magenta").save(p.scene_dir(d, 3) / "start.png")
 subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=8", str(d / "song.wav")], check=True)
 p.set_setting(d, "bgm", "off")
+p.set_brand(d, "logo")  # 단색 픽셀 전환 검사라 기본 로고는 끈다
 p.compose(d, {"size": (320, 180), "file": "x.mp4", "audio": "64k", "x264": ["-preset", "ultrafast"]})
 raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(d / "x.mp4"), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                      capture_output=True, check=True).stdout

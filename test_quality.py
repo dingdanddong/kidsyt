@@ -475,6 +475,7 @@ p.bgm_music = real_music
 # 합성: 배경음악 트랙을 노래(내레이션) 밑에 더한다 (효과음을 끄면 내레이션 + 배경음악)
 p._save(d / "manifest.json", {"scenes": [{"id": 0, "start": 0, "end": 9.0, "shot": True}], "mode": "tale"})
 p.set_setting(d, "sfx", "off")
+p.set_brand(d, "logo")  # 오디오 입력 번호 검사라 기본 로고는 끈다
 p.scene_dir(d, 0).mkdir(parents=True, exist_ok=True)
 (p.scene_dir(d, 0) / "clip.mp4").write_text("x")
 args, real_ff, real_grade = [], p._ffmpeg, p.GRADE_ON
