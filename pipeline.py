@@ -959,9 +959,9 @@ EMOTIONS = {
     "curious": {"ko": "궁금함", "when": "궁금할 때: 뭘까·어디 있나·살펴보기·물어보기", "look": "고개를 갸웃하며 눈을 크게 뜬 궁금한 얼굴",
                 "face": "a curious look: head tilted to one side, big eyes looking closely and a small closed mouth",
                 "mood": "looking curious with its head tilted"},
-    "worried": {"ko": "조마조마", "when": "걱정되거나 망설일 때 (울지는 않는다)", "look": "눈썹이 여덟 팔 자로 올라간 조마조마한 얼굴",
-                "face": "a slightly worried look: eyebrows slanted upward in the middle, big round eyes and a small closed mouth",
-                "mood": "looking a little worried"},
+    "worried": {"ko": "조마조마", "when": "걱정되거나 망설이거나 겁먹었을 때", "look": "눈썹이 여덟 팔 자로 올라가고 입꼬리가 처진 조마조마한 얼굴",
+                "face": "a worried anxious look: eyebrows slanted steeply upward in the middle, wide worried eyes and a small downturned frowning closed mouth",
+                "mood": "looking worried and uneasy"},
     "effort": {"ko": "힘주기", "when": "힘을 쓸 때: 끙차·영차·으랏차차, 밀기·당기기·들기", "look": "눈을 꼭 감고 볼이 빨갛게 부푼 힘주는 얼굴",
                "face": "a look of straining effort: eyes squeezed tightly shut, eyebrows pressed together, puffed-out rosy red cheeks "
                        "and a small tightly closed mouth", "mood": "straining with its eyes squeezed shut and cheeks puffed"},
