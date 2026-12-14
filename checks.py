@@ -248,6 +248,24 @@ def lr_verdict(arr, mask, ref):
     return "flip" if wrong > LR_WRONG or (cos < 0 and wrong >= good) else "ok"
 
 
+def lr_clip_problems(name, frames, masks, ref):
+    """영상 클립 프레임들에서 비대칭 귀·무늬 색이 뒤집히거나(flip·양쪽 같은 색) 사라졌는지 검사한다.
+    ref: 기준 그림(PIL) 또는 lr_reference 결과. 좌우가 같은 캐릭터(None)는 건너뛴다."""
+    lr = lr_reference(ref) if hasattr(ref, "convert") else ref
+    if not lr or not frames or not masks or not masks[0].any():
+        return []
+    v0, a0 = lr_verdict(frames[0], masks[0], lr), int(masks[0].sum())
+    for i, (fr, mk) in enumerate(zip(frames, masks)):
+        if not mk.any():
+            continue
+        v = lr_verdict(fr, mk, lr)
+        if v == "flip":
+            return [f"{name}: 영상 중 좌우 귀·무늬 색이 바뀜 ({i + 1}번째 검사 프레임)"]
+        if i > 0 and v0 == "ok" and v == "unknown" and int(mk.sum()) >= 0.7 * a0:
+            return [f"{name}: 영상 중 한쪽 귀·무늬 색이 사라짐 ({i + 1}번째 검사 프레임)"]
+    return []
+
+
 def head_box(mask, band=0.45, pad=0.08):
     """귀 모양 질문에 보낼 머리 상자 (x0, y0, x1, y1), mask 좌표. 윗부분 band, 너비의 pad만큼 여백."""
     hy, hx = np.nonzero(head_of(mask, band))
@@ -381,7 +399,7 @@ class Checker:
                 per_frame[o.frame_idx] = mk[:, 0].cpu().numpy().astype(bool)
         seq = [per_frame.get(i, np.zeros((len(names), h, w), bool)) for i in range(len(frames))]
         seq = [self.wholes(f, list(mk)) for f, mk in zip(frames, seq)]
-        problems, chars = [], {}
+        problems, chars, ref_by_name = [], {}, dict(refs)
         for k, name in enumerate(names):
             masks = [f[k] for f in seq]
             if not masks[0].any():  # 첫 프레임부터 못 잡았으면 추적 실패: 클립 탓이 아니므로 이 캐릭터는 건너뛴다
@@ -392,6 +410,7 @@ class Checker:
             if low < sim_min:
                 problems.append(f"{name}: 원본과 달라짐 (가장 낮은 프레임 유사도 {low:.2f})")
             problems += shape_problems(name, [mask_stats(mk) for mk in masks], self.limits)
+            problems += lr_clip_problems(name, frames, masks, ref_by_name[name])
         for a in range(len(names)):
             for b in range(a + 1, len(names)):
                 worst = max(iou(f[a], f[b]) for f in seq)

@@ -2302,4 +2302,83 @@ bm = np.zeros((50, 100), bool); bm[10:40, 10:40] = True
 bb = p.grade.blur_background(fr, bm, 2.0)
 assert (bb[:, 30:70, 30:70] == fr[:, 30:70, 30:70]).all() and bb[:, 60:95, 140:195].std() < 0.3 * fr[:, 60:95, 140:195].std()
 
+# ① 신체 규칙(anatomy) + 프롬프트 금지어·모순·미등장 캐릭터 가드
+paw_desc = "A cute round animal with two short front paws and no visible tail."
+man_desc = "A tall elderly man in a dark coat."
+assert set(p.missing_parts("It raises both hands and points a finger.", [paw_desc])) == {"hands", "fingers"}
+assert p.missing_parts("He raises both hands.", [man_desc]) == []  # 사람 캐릭터는 hands 허용
+assert p.missing_parts("He points a finger.", [man_desc + " It has no fingers."]) == ["fingers"]
+ad = Path(tempfile.mkdtemp())
+(ad / "characters").mkdir()
+Image.new("RGB", (8, 8)).save(ad / "characters/1.png")
+(ad / "characters/1.txt").write_text(paw_desc)
+assert p.char_anatomy(ad, 1) == ""
+p.set_anatomy(ad, 1, "two rounded paws without human fingers, no tail")
+assert p.char_anatomy(ad, 1).startswith("two rounded paws") and p.anatomies(ad) == {1: "two rounded paws without human fingers, no tail"}
+assert "two rounded paws without human fingers, no tail." in p.with_gait(ad, p.characters(ad))[0][1]
+assert p.anatomy_text({"cast": [1]}, ["the fluffball"], p.anatomies(ad)) == "The fluffball has two rounded paws without human fingers, no tail."
+assert p.off_cast_names("The bunny watches the fluffball.", ["the fluffball", "the bunny"], [1]) == ["the bunny"]
+assert p.off_cast_names("The fluffball waves.", ["the fluffball", "the bunny"], [1]) == []
+g_arm = p.scene_prompt_guards({"cast": [1], "camera": "medium shot, eye level"},
+                              {"keyframe_prompt": "The pup stands with arms crossed.", "motion_prompt": "The pup points forward."},
+                              ["keyframe_prompt", "motion_prompt"], ["the pup", "the bunny"])
+assert any("모순된 팔" in x for x in g_arm), g_arm
+g_cu = p.scene_prompt_guards({"cast": [1], "camera": "close-up, eye level"},
+                             {"keyframe_prompt": "The pup frowns closely.", "motion_prompt": "The pup raises its paw slowly."},
+                             ["keyframe_prompt", "motion_prompt"], ["the pup", "the bunny"])
+assert any("클로즈업 화면 밖 팔 들기" in x for x in g_cu), g_cu
+assert p.scene_prompt_guards({"cast": [1], "camera": "close-up, eye level"},
+                             {"keyframe_prompt": "The pup holds its paws up.", "motion_prompt": "The pup raises its paw slowly."},
+                             ["keyframe_prompt", "motion_prompt"], ["the pup"]) == []
+assert p.scene_prompt_guards({"cast": [1], "camera": "medium shot, eye level"},
+                             {"keyframe_prompt": "The pup waves at the bunny.", "motion_prompt": "The pup nods slowly."},
+                             ["keyframe_prompt", "motion_prompt"], ["the pup", "the bunny"]) == ["미등장 캐릭터 언급(the bunny)"]
+
+# ② 영상 클립 좌우 비대칭 귀 색 자동 검수 (lr_clip_problems)
+ok_f, ok_m = np.asarray(_pup()), (np.asarray(_pup()) < 235).any(-1)
+assert checks.lr_clip_problems("the pup", [ok_f, ok_f, ok_f], [ok_m, ok_m, ok_m], _pup()) == []
+flip_f, flip_m = ok_f[:, ::-1], ok_m[:, ::-1]
+assert any("좌우 귀·무늬 색이 바뀜" in x for x in checks.lr_clip_problems("the pup", [ok_f, flip_f], [ok_m, flip_m], _pup()))
+both_p = np.asarray(_pup(left_ear=(190, 160, 220)))
+assert any("좌우 귀·무늬 색이 바뀜" in x for x in checks.lr_clip_problems("the pup", [ok_f, both_p], [ok_m, (both_p < 235).any(-1)], _pup()))
+vanish = np.asarray(_pup(right_ear=(255, 190, 140), left_ear=(255, 190, 140)))
+assert any("색이 사라짐" in x for x in checks.lr_clip_problems("the pup", [ok_f, vanish], [ok_m, (vanish < 235).any(-1)], _pup()))
+assert checks.lr_clip_problems("plain", [ok_f, vanish], [ok_m, (vanish < 235).any(-1)], plain) == []  # 대칭 캐릭터 건너뜀
+
+# ⑥ 동화 표정 확장(stern·tearful) + 2인 상호작용 컷 허용
+assert {"stern", "tearful"} <= set(p.EMOTIONS)
+assert p.emotion_hint("엄마가 엄하게 말했어요.") == "stern(엄함)"
+assert p.emotion_hint("눈물이 글썽한 퐁퐁이가 죄송하다고 했어요.") == "tearful(글썽임)"
+duo_raw = {"characters": ["the fluffball", "the mom"], "locations": ["a living room"], "scenes": [
+    {"scene": 1, "location": 1, "characters": [1, 2], "description": "엄마 품에 폭 안긴다", "emotions": ["tearful", "calm"]},
+    {"scene": 2, "location": 1, "characters": [1, 2], "description": "장난감을 가지고 논다", "emotions": ["happy", "happy"]},
+]}
+_, duo_per = p.fix_story(duo_raw, 2, 2, p.TALE_SHOT_MAX, ["엄마에게 폭 안겼어요.", "거실에서 놀아요."])
+assert duo_per[0]["cast"] == [1, 2] and duo_per[0]["positions"] == ["left", "right"] and duo_per[0]["emotions"] == ["tearful", "calm"]
+assert duo_per[1]["cast"] == [1]
+
+# ⑦ 반복 동작 2장 플립북 자동 지정 및 생성 (static='flipbook')
+assert p.auto_flipbook({"cast": [1], "lyrics": "퐁퐁이는 고개를 절레절레 흔들었어요.", "description": "고개를 흔든다"})
+assert not p.auto_flipbook({"cast": [1, 2], "lyrics": "고개를 절레절레", "description": ""})
+assert not p.auto_flipbook({"cast": [1], "lyrics": "장난감을 정리했어요.", "description": "정리한다"})
+fd = Path(tempfile.mkdtemp())
+(fd / "characters").mkdir()
+Image.new("RGB", (16, 16), (255, 200, 150)).save(fd / "characters/1.png")
+(fd / "characters/1.txt").write_text("-")
+p._save(fd / "manifest.json", {"mode": "tale", "story": {"characters": ["the pup"]}, "scenes": [
+    {"id": 0, "start": 0.0, "end": 1.2, "shot": True, "cast": [1], "static": "flipbook", "lyrics": "절레절레",
+     "keyframe_prompt": "k", "motion_prompt": "m"}]})
+p.scene_dir(fd, 0).mkdir(parents=True)
+Image.new("RGB", (64, 36), (240, 220, 200)).save(p.scene_dir(fd, 0) / "keyframe.png")
+fb_calls, real_comfy_fb, real_free_fb = [], p.comfy, p.comfy_free
+p.comfy = lambda wf, refs, out, **kw: (fb_calls.append(kw["prompt"]), Image.new("RGB", (64, 36), (200, 220, 240)).save(out))
+p.comfy_free = lambda: None
+p.clips(fd)
+p.comfy, p.comfy_free = real_comfy_fb, real_free_fb
+assert len(fb_calls) == 2 and "left" in fb_calls[0] and "right" in fb_calls[1]
+assert (p.scene_dir(fd, 0) / "flip_a.png").exists() and (p.scene_dir(fd, 0) / "flip_b.png").exists()
+assert (p.scene_dir(fd, 0) / "clip.mp4").exists() and p._load(p.scene_dir(fd, 0) / "qa.json") == {"static": "flipbook", "selected": "flipbook", "vlm": {}}
+p.set_scene_static(fd, 0, "flipbook")
+assert p._load(fd / "manifest.json")["scenes"][0]["static"] == "flipbook"
+
 print("ok")

@@ -4,6 +4,7 @@
 pipeline.compose가 프로젝트 설정(효과음 크기)대로 노래와 섞고, 마지막에 음량을 맞춘다. 모델 없이 시험한다 (test_quality.py).
 """
 
+import re
 import subprocess
 import wave
 from pathlib import Path
@@ -13,6 +14,17 @@ import numpy as np
 SR = 44100
 ASSETS = Path(__file__).parent / "assets/sfx"
 NAMES = ("pop", "chime", "twinkle", "whoosh", "poof", "boing", "ding", "party", "knock")
+# 동화 내레이션 의성어·의태어 → 효과음 이름 (처음 맞는 패턴, auto_sfx)
+ONOMATOPOEIA = [
+    (r"똑[,\s]*똑(?:[,\s]*똑)?|콩콩콩|쿵쿵쿵|두드[리렸]", "knock"),
+    (r"딩동|띵동|땡그랑|딸랑", "ding"),
+    (r"반짝반짝|초롱초롱", "twinkle"),
+    (r"반짝|샤랄라", "chime"),
+    (r"뿅|톡톡|뽀옹", "pop"),
+    (r"띠용|통통|폴짝", "boing"),
+    (r"휘익|쌩|슈웅|슝", "whoosh"),
+    (r"펑|팡|뻥|쿠당탕", "poof"),
+]
 EFFECT_SFX = {"sparkles": "chime", "hearts": "pop", "stars": "twinkle", "notes": "chime", "confetti": "party",
               "question": "boing", "exclamation": "ding"}
 # 겹쳐 바뀜·까맣게는 조용히 (None), 밀어내기는 '슝'
@@ -110,6 +122,63 @@ def events(scenes_specs, title=False):
             out.append((start + tm["a"], EFFECT_SFX[tm["effect"]]))
         out += [(start + t, "pop") for t, _ in tm["tokens"]]
     return sorted(out)
+
+
+def find_onsets(pcm, sr, count=1, min_gap=0.22, earliest=False):
+    """모노 파형(pcm)에서 RMS 상승 피크(어택) 최대 count개의 시각(초)을 시간순으로 돌려준다.
+    earliest=True면 뚜렷한 어택 중 앞쪽(시간순) count개를 우선 고른다 (문장 앞 '똑, 똑, 똑' 싱크용)."""
+    hop, win = max(1, round(sr * 0.02)), max(1, round(sr * 0.03))
+    if len(pcm) < win or count <= 0:
+        return []
+    sq = np.asarray(pcm, np.float32) ** 2
+    cs = np.concatenate([[0.0], np.cumsum(sq)])
+    idx = np.arange(0, len(pcm) - win + 1, hop)
+    env = np.sqrt(np.maximum(0.0, cs[idx + win] - cs[idx]) / win)
+    peak = float(env.max())
+    if peak < 1e-4:
+        return []
+    flux = np.maximum(0.0, np.diff(env, prepend=0.0))
+    score = flux * np.sqrt(env)
+    gap = max(1, round(min_gap / (hop / sr)))
+    picked = []
+    for i in np.argsort(score)[::-1]:
+        if env[i] < 0.15 * peak or score[i] <= 0:
+            break
+        if all(abs(int(i) - p) >= gap for p in picked):
+            picked.append(int(i))
+            if not earliest and len(picked) == count:
+                break
+    picked.sort()
+    return [round(i * hop / sr, 3) for i in (picked[:count] if earliest else picked)]
+
+
+def auto_sfx(text, start, end, pcm=None, sr=SR, chars=None):
+    """내레이션 문장의 의성어를 찾아 씬 기준 [{"at": 초, "name": 효과음}] 목록을 만든다.
+    pcm이 있으면 파형 RMS 상승 피크에 맞추고, 없으면 align.json 글자 시간(chars)이나 문장 비율로 어림한다."""
+    mt = next(((m, name) for rx, name in ONOMATOPOEIA if (m := re.search(rx, text or ""))), None)
+    if not mt:
+        return []
+    m, name = mt
+    tok = m.group(0)
+    count = max(len(re.findall(r"똑", tok)), 1) if "똑" in tok else 3 if tok in ("콩콩콩", "쿵쿵쿵") else 1
+    if chars and len(chars) >= m.end():
+        sub_c = [c for c in chars[m.start():m.end()] if "start" in c and "end" in c]
+        wa, wb = (float(sub_c[0]["start"]), float(sub_c[-1]["end"])) if sub_c else (start, end)
+    else:
+        n = max(len(text), 1)
+        wa, wb = start + (end - start) * (m.start() / n), start + (end - start) * (m.end() / n)
+    if wb <= start + 0.02 or wa >= end - 0.02:
+        return []
+    # 쉼표 휴지가 있는 반복 의성어('똑, 똑, 똑')는 균등 배분 글자 시간보다 실제 발화가 길어 뒤쪽 탐색 여유를 넉넉히 둔다
+    pa, pb = max(start, wa - 0.25), min(end, wb + max(0.35, count * 0.45))
+    hits = []
+    if pcm is not None and len(pcm):
+        i0, i1 = max(0, round(pa * sr)), min(len(pcm), round(pb * sr))
+        hits = [pa + dt for dt in find_onsets(pcm[i0:i1], sr, count=count, earliest=(count > 1 and m.start() <= 2))]
+    if len(hits) < count:
+        a, b = max(start, wa), min(end, wb)
+        hits = [a + (b - a) * (i / max(count, 1)) for i in range(count)]
+    return [{"at": round(max(t - start, 0.0), 2), "name": name} for t in hits]
 
 
 def render(evts, duration, path, gain_db):

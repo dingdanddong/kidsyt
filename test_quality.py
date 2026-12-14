@@ -511,4 +511,75 @@ assert seg_bed != normal and seg_bed.exists()
 ys, sr_s = sf.read(seg_bed)
 assert len(ys) == round(9.0 * sr_s) and np.sqrt(np.mean(ys[int(4.0 * sr_s):int(5.0 * sr_s)] ** 2)) > 1e-4
 p._ffmpeg, p.eleven = real_ff, real_eleven
+
+# ── ③ TTS 안전 태그 & 파형 이상 자동 재시도 ───────────────────────
+assert p.tone_tag("화남") == "[pouting]" and p.tone_tag("단호하게") == "[firmly]" and "삐져서" in p.SCRIPT_ONLY_TONES
+sr_t = p.TALE_SR
+sig = lambda sec, amp=0.3: (amp * np.sin(2 * np.pi * 300 * np.arange(int(sr_t * sec)) / sr_t)).astype(np.float32)  # noqa: E731
+assert p.tts_bad(sig(1.4), "퐁퐁이가 왔어요.", sr_t) == ""
+assert p.tts_bad(np.zeros(sr_t, np.float32), "퐁퐁이가 왔어요.", sr_t) == "무음"
+assert "너무 짧음" in p.tts_bad(sig(0.1), "퐁퐁이가 왔어요.", sr_t)
+assert "너무 김" in p.tts_bad(sig(8.0), "퐁퐁이가 왔어요.", sr_t)
+repeat_pcm = np.concatenate([sig(3.5), np.zeros(int(sr_t * 0.9), np.float32), sig(1.5)])
+assert "반복" in p.tts_bad(repeat_pcm, "퐁퐁이가 거실에서 장난감을 가지고 놀았어요.", sr_t)
+td = Path(tempfile.mkdtemp())
+sil_mp3, ok_mp3 = td / "sil.mp3", td / "ok.mp3"
+subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "0.5", str(sil_mp3)], check=True)
+subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=300:d=1.0", str(ok_mp3)], check=True)
+p.set_setting(td, "mode", "tale")
+p.set_setting(td, "voice", {"id": "v1", "name": "v", "owner": None})
+tts_tries, real_etts = [], p.eleven_tts
+p.eleven_tts = lambda *a: (tts_tries.append(a), (sil_mp3 if len(tts_tries) == 1 else ok_mp3).read_bytes())[1]
+out_tts, is_new = p.tts_line(td, "퐁퐁이가 왔어요.")
+p.eleven_tts = real_etts
+assert is_new and len(tts_tries) == 2 and p.tts_bad(p._pcm(out_tts), "퐁퐁이가 왔어요.") == ""
+
+# ── ④ 의성어 자동 효과음 + 파형 피크 싱크 ─────────────────────────
+pulse_sr = sfx.SR
+wav3 = np.zeros(int(pulse_sr * 3.0), np.float32)
+for t_hit in (0.20, 0.65, 1.10):
+    i0 = int(t_hit * pulse_sr)
+    n_p = int(0.08 * pulse_sr)
+    wav3[i0:i0 + n_p] = 0.6 * np.sin(2 * np.pi * 220 * np.arange(n_p) / pulse_sr) * np.exp(-np.arange(n_p) / (0.02 * pulse_sr))
+onsets = sfx.find_onsets(wav3, pulse_sr, count=3)
+assert len(onsets) == 3 and all(abs(a - b) < 0.05 for a, b in zip(onsets, (0.20, 0.65, 1.10))), onsets
+sd = Path(tempfile.mkdtemp())
+sf.write(sd / "song.wav", wav3, pulse_sr)
+txt_k = "똑, 똑, 똑. 문 두드리는 소리가 났어요."
+chars_k = [{"char": c, "start": round(i * 0.08, 3), "end": round((i + 1) * 0.08, 3)} if c.strip() else {"char": c}
+           for i, c in enumerate(txt_k)]
+p._save(sd / "align.json", {"duration": 3.0, "lines": [{"text": txt_k, "start": 0.0, "end": 3.0, "chars": chars_k}]})
+m_sfx = {"mode": "tale", "scenes": [
+    {"id": 0, "start": 0.0, "end": 3.0, "lyrics": txt_k},
+    {"id": 1, "start": 3.0, "end": 5.0, "lyrics": "똑, 똑, 똑.", "sfx": []},  # 수동 빈 목록은 덮어쓰지 않는다
+    {"id": 2, "start": 5.0, "end": 7.0, "lyrics": "엄마가 웃었어요."},
+]}
+assert p.attach_auto_sfx(sd, m_sfx)
+assert len(m_sfx["scenes"][0]["sfx"]) == 3 and all(e["name"] == "knock" for e in m_sfx["scenes"][0]["sfx"])
+assert all(abs(e["at"] - b) < 0.06 for e, b in zip(m_sfx["scenes"][0]["sfx"], (0.20, 0.65, 1.10))), m_sfx["scenes"][0]["sfx"]
+assert m_sfx["scenes"][1]["sfx"] == [] and "sfx" not in m_sfx["scenes"][2]
+
+# ── ⑤ 분위기 구간별 BGM 자동 기획 → settings.json 매핑 ────────────
+bd = Path(tempfile.mkdtemp())
+p.set_setting(bd, "mode", "tale")
+(bd / "scenario.txt").write_text("퐁퐁이가 무서운 꿈을 꾼다")
+p.llm = lambda model: contextlib.nullcontext()
+p._ask = lambda *a: {"tones": ["밝게", "차분하게", "놀라서", "다정하게"], "music": "cheerful ukulele",
+                     "bgm_segments": [{"from_line": 2, "to_line": 3, "prompt": "dark mysterious music box"},
+                                      {"from_line": 1, "to_line": 4, "prompt": "whole story ignored"}]}
+bp = p.narration_plan(bd, ["낮에 놀아요.", "밤이 되었어요.", "무서운 꿈이에요.", "아침이 밝았어요."])
+p.llm, p._ask = real_llm, real_ask
+assert bp["bgm_segments"] == [{"from_line": 2, "to_line": 3, "prompt": "dark mysterious music box"}]
+p._save(bd / "align.json", {"duration": 14.0, "lines": [
+    {"text": "낮에 놀아요.", "start": 0.5, "end": 3.0},
+    {"text": "밤이 되었어요.", "start": 3.5, "end": 7.0},
+    {"text": "무서운 꿈이에요.", "start": 7.5, "end": 10.5},
+    {"text": "아침이 밝았어요.", "start": 11.0, "end": 13.5},
+]})
+p.split_tale(bd)
+assert p.settings(bd)["bgm_segments"] == [{"from": 1, "to": 2, "prompt": "dark mysterious music box"}]
+# 이미 settings에 수동 지정이 있으면 덮어쓰지 않는다
+p.set_setting(bd, "bgm_segments", [{"from": 0, "to": 0, "prompt": "manual"}])
+assert not p.sync_bgm_segments(bd) and p.settings(bd)["bgm_segments"][0]["prompt"] == "manual"
+
 print("ok")
