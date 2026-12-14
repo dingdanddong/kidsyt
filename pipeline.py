@@ -815,24 +815,67 @@ def bgm_prompt(proj):
     return (settings(proj).get("bgm_prompt") or (_load(proj / "narration_plan.json") or {}).get("music") or BGM_DEFAULT).strip()
 
 
-def bgm_music(proj, need):
+def _bgm_key(prompt, take):
+    return hashlib.sha1(json.dumps([prompt.strip(), take, BGM_MODEL]).encode()).hexdigest()[:12]
+
+
+def bgm_music(proj, need, prompt=None, take=None):
     """need초 이상인 배경음악 파일 (bgm/<설명·회차 해시>_<초>.mp3). 같은 설명·회차(다른 곡으로: settings bgm_take)로 만든 곡이 충분히 길면
-    다시 쓰고, 아니면 need + 3초로 새로 만든다 (내레이션을 조금 고쳐도 크레딧을 다시 쓰지 않게)."""
-    key = hashlib.sha1(json.dumps([bgm_prompt(proj), settings(proj).get("bgm_take", 0), BGM_MODEL]).encode()).hexdigest()[:12]
+    다시 쓰고, 아니면 need + 3초로 새로 만든다 (내레이션을 조금 고쳐도 크레딧을 다시 쓰지 않게). prompt를 넘기면 구간별 배경음악을 만든다."""
+    pr = bgm_prompt(proj) if prompt is None else prompt.strip()
+    tk = settings(proj).get("bgm_take", 0) if take is None else take
+    key = _bgm_key(pr, tk)
     d = proj / BGM_DIR
     have = sorted(d.glob(f"{key}_*.mp3"), key=lambda f: int(f.stem.split("_")[1])) if d.exists() else []
     if have and int(have[-1].stem.split("_")[1]) >= need:
         return have[-1]
     sec = min(max(math.ceil(need + 3), 10), 600)
-    print(f"배경음악 만드는 중 ({sec}초): {bgm_prompt(proj)[:80]}", flush=True)
-    r = eleven("POST", "/music", json={"prompt": bgm_prompt(proj), "music_length_ms": sec * 1000, "force_instrumental": True,
+    print(f"배경음악 만드는 중 ({sec}초): {pr[:80]}", flush=True)
+    r = eleven("POST", "/music", json={"prompt": pr, "music_length_ms": sec * 1000, "force_instrumental": True,
                                        "model_id": BGM_MODEL})
     d.mkdir(exist_ok=True)
     out = d / f"{key}_{sec}.mp3"
     out.write_bytes(r.content)
-    for f in d.glob("*.mp3"):  # 예전 설명·회차의 곡
-        if not f.name.startswith(key):
-            f.unlink()
+    if prompt is None:  # 기본 곡을 바꿀 때만 예전 곡 정리 (구간별 곡은 남긴다)
+        keep = {key} | {_bgm_key(g["prompt"], g.get("take", 0)) for g in settings(proj).get("bgm_segments") or [] if g.get("prompt")}
+        for f in d.glob("*.mp3"):
+            if f.stem.split("_")[0] not in keep:
+                f.unlink()
+    return out
+
+
+def _bgm_decode(path, n, sr):
+    """오디오 파일 → 스테레오 float32 (n샘플). 짧으면 BGM_XFADE만큼 겹쳐 반복한다."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-ac", "2", "-ar", str(sr), "-f", "f32le", "-"],
+                         capture_output=True, check=True).stdout
+    y = np.frombuffer(raw, np.float32).reshape(-1, 2)
+    x = min(round(BGM_XFADE * sr), len(y) // 2)
+    while len(y) < n:
+        w = np.linspace(0, 1, x)[:, None]
+        y = np.concatenate([y[:len(y) - x], y[len(y) - x:] * (1 - w) + y[:x] * w, y[x:]])
+    return y[:n]
+
+
+def _bgm_segments(proj, dur):
+    """settings.json의 bgm_segments → [(시작 초, 끝 초, prompt, take, xfade, gain_db), ...].
+    씬 번호(from·to, 0부터 포함)를 적으면 manifest의 씬 시간으로 옮겨 내레이션 재정렬 뒤에도 맞는다."""
+    raw = settings(proj).get("bgm_segments") or []
+    if not raw:
+        return []
+    scenes = (_load(proj / "manifest.json") or {}).get("scenes") or []
+    out = []
+    for g in raw:
+        if not g.get("prompt"):
+            continue
+        if "from" in g and "to" in g and 0 <= g["from"] <= g["to"] < len(scenes):
+            a, b = float(scenes[g["from"]]["start"]), float(scenes[g["to"]]["end"])
+        elif "start" in g and "end" in g:
+            a, b = float(g["start"]), float(g["end"])
+        else:
+            continue
+        a, b = max(0.0, a), min(dur, b)
+        if b > a:
+            out.append((a, b, g["prompt"].strip(), g.get("take", 0), float(g.get("xfade", 1.5)), float(g.get("gain_db", 0.0))))
     return out
 
 
@@ -857,7 +900,7 @@ def bgm_envelope(lines, dur, sr):
 
 def bgm_track(proj, fx_dir, sr=48000):
     """합성에 까는 배경음악 트랙 (fx/<높이>p/bgm_<해시>.wav, 스테레오, 영상 길이) 또는 None (노래 프로젝트·끔). 음악을 내레이션 대비
-    BGM_LEVELS 크기로 맞추고, 문장 시간대로 낮추고, 모자라면 이음매를 겹쳐 반복한다."""
+    BGM_LEVELS 크기로 맞추고, 구간별 배경음악(settings bgm_segments)이 있으면 부드럽게 겹쳐 바꾸고, 문장 시간대로 낮춘다."""
     level = BGM_LEVELS.get(bgm_level(proj))
     if level is None or not (proj / "align.json").exists():
         return None
@@ -866,21 +909,35 @@ def bgm_track(proj, fx_dir, sr=48000):
     music = bgm_music(proj, dur)
     l_narr, l_music = _lufs(proj, song(proj)), _lufs(proj, music)
     gain_db = (l_narr + level - l_music) if l_narr is not None and l_music is not None else level
+    segs = []
+    for a, b, pr, tk, xf, g_off in _bgm_segments(proj, dur):
+        sm = bgm_music(proj, b - a, prompt=pr, take=tk)
+        lm = _lufs(proj, sm)
+        sg = ((l_narr + level - lm) if l_narr is not None and lm is not None else level) + g_off
+        segs.append((a, b, sm, sg, xf))
     times = [[ln["start"], ln["end"]] for ln in al["lines"]]
-    key = hashlib.sha1(json.dumps([music.name, times, dur, round(gain_db, 2), BGM_DUCK_DB, BGM_PRE, BGM_POST, BGM_RAMP,
-                                   BGM_FADE_IN, BGM_FADE_OUT, BGM_XFADE, sr]).encode()).hexdigest()[:12]
+    seg_key = [[round(a, 3), round(b, 3), sm.name, round(sg, 2), xf] for a, b, sm, sg, xf in segs]
+    key = hashlib.sha1(json.dumps([music.name, seg_key, times, dur, round(gain_db, 2), BGM_DUCK_DB, BGM_PRE, BGM_POST,
+                                   BGM_RAMP, BGM_FADE_IN, BGM_FADE_OUT, BGM_XFADE, sr]).encode()).hexdigest()[:12]
     out = fx_dir / f"bgm_{key}.wav"
     if out.exists():
         return out
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(music), "-ac", "2", "-ar", str(sr), "-f", "f32le", "-"],
-                         capture_output=True, check=True).stdout
-    y = np.frombuffer(raw, np.float32).reshape(-1, 2)
-    # 곡이 겹침보다 짧으면 겹침을 곡 절반으로 줄인다 (같으면 길이가 안 늘어 끝나지 않았고, 짧으면 오류)
-    n, x = round(dur * sr), min(round(BGM_XFADE * sr), len(y) // 2)
-    while len(y) < n:  # 짧으면 이음매를 겹쳐 이어 붙인다 (올린 짧은 곡 등)
-        w = np.linspace(0, 1, x)[:, None]
-        y = np.concatenate([y[:len(y) - x], y[len(y) - x:] * (1 - w) + y[:x] * w, y[x:]])
-    bed = y[:n] * (10 ** (gain_db / 20)) * bgm_envelope(al["lines"], dur, sr)[:, None]
+    n = round(dur * sr)
+    base = _bgm_decode(music, n, sr) * (10 ** (gain_db / 20))
+    for a, b, sm, sg, xf in segs:
+        i0, i1 = round(a * sr), round(b * sr)
+        m_len = i1 - i0
+        if m_len <= 0:
+            continue
+        seg_y = _bgm_decode(sm, m_len, sr) * (10 ** (sg / 20))
+        fade = min(round(xf * sr), m_len // 2)
+        w = np.ones(m_len, np.float32)
+        if fade > 1:
+            ramp = np.linspace(0, 1, fade, dtype=np.float32)
+            w[:fade] *= ramp
+            w[-fade:] *= ramp[::-1]
+        base[i0:i1] = base[i0:i1] * (1 - w[:, None]) + seg_y * w[:, None]
+    bed = base * bgm_envelope(al["lines"], dur, sr)[:, None]
     fx_dir.mkdir(parents=True, exist_ok=True)
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "f32le", "-ar", str(sr), "-ac", "2", "-i", "-", str(out)],
                    input=bed.astype(np.float32).tobytes(), check=True)
@@ -4108,6 +4165,11 @@ def sfx_track(proj, scenes, specs, title, fx_dir):
         return None
     timed = [(s["start"], overlays.timing(spec)) for s, spec in zip(scenes, specs) if spec]
     evts = sfx.events(timed, title=bool(title))
+    for s in scenes:
+        for ev in s.get("sfx") or []:
+            if (name := ev.get("name")) in sfx.NAMES:
+                evts.append((max(s["start"] + float(ev.get("at", 0.0)), 0.0), name))
+    evts.sort()
     if not evts:
         return None
     # 크기는 노래 대비: 노래가 기준 음량(-14 LUFS)보다 크거나 작으면 효과음도 그만큼 (마지막 음량 맞추기에서 함께 움직인다)
@@ -4119,7 +4181,9 @@ def sfx_track(proj, scenes, specs, title, fx_dir):
     if not math.isnan(lufs):
         gain += float(np.clip(lufs + 14, *SFX_FOLLOW))
     dur = scenes[-1]["end"]
-    key = hashlib.sha1(json.dumps([evts, dur, gain]).encode() + Path(sfx.__file__).read_bytes()).hexdigest()[:12]
+    custom = [[n, (sfx.ASSETS / f"{n}.wav").stat().st_mtime_ns] for n in sorted({e[1] for e in evts})
+              if (sfx.ASSETS / f"{n}.wav").exists()]
+    key = hashlib.sha1(json.dumps([evts, dur, gain, custom]).encode() + Path(sfx.__file__).read_bytes()).hexdigest()[:12]
     out = fx_dir / f"sfx_{key}.wav"
     if not out.exists():
         out.parent.mkdir(parents=True, exist_ok=True)

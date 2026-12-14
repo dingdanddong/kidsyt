@@ -493,5 +493,22 @@ import time as _t  # noqa: E402
 _t.sleep(0.01)
 p.set_setting(d, "bgm", "small")
 assert not p.fresh(d, p.PREVIEW)
+# 구간별 BGM (bgm_segments) & 씬별 효과음 (knock): 구간만 다른 음악으로 부드럽게 겹치고, 그래픽 없어도 씬 sfx가 있으면 트랙 생성
+p._save(d / "manifest.json", {"scenes": [
+    {"id": 0, "start": 0.0, "end": 3.0, "shot": True},
+    {"id": 1, "start": 3.0, "end": 6.0, "shot": True, "sfx": [{"at": 0.2, "name": "knock"}, {"at": 0.6, "name": "knock"}]},
+    {"id": 2, "start": 6.0, "end": 9.0, "shot": True},
+], "mode": "tale"})
+p.set_setting(d, "sfx", "normal")
+kf_sfx = p.sfx_track(d, p._load(d / "manifest.json")["scenes"], [None, None, None], None, fx)
+assert kf_sfx is not None and kf_sfx.exists() and peak(kf_sfx) > 0
+dark = d / "dark_src.mp3"
+subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=180:d=4,volume=-18dB", "-ac", "2", str(dark)], check=True)
+p.eleven = lambda m, path, **kw: SimpleNamespace(content=(dark if "dark" in kw["json"]["prompt"] else music).read_bytes(), headers={})
+p.set_setting(d, "bgm_segments", [{"from": 1, "to": 1, "prompt": "dark mysterious night", "xfade": 0.5}])
+seg_bed = p.bgm_track(d, fx)
+assert seg_bed != normal and seg_bed.exists()
+ys, sr_s = sf.read(seg_bed)
+assert len(ys) == round(9.0 * sr_s) and np.sqrt(np.mean(ys[int(4.0 * sr_s):int(5.0 * sr_s)] ** 2)) > 1e-4
 p._ffmpeg, p.eleven = real_ff, real_eleven
 print("ok")

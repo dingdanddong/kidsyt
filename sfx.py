@@ -12,7 +12,7 @@ import numpy as np
 
 SR = 44100
 ASSETS = Path(__file__).parent / "assets/sfx"
-NAMES = ("pop", "chime", "twinkle", "whoosh", "poof", "boing", "ding", "party")
+NAMES = ("pop", "chime", "twinkle", "whoosh", "poof", "boing", "ding", "party", "knock")
 EFFECT_SFX = {"sparkles": "chime", "hearts": "pop", "stars": "twinkle", "notes": "chime", "confetti": "party",
               "question": "boing", "exclamation": "ding"}
 # 겹쳐 바뀜·까맣게는 조용히 (None), 밀어내기는 '슝'
@@ -73,6 +73,11 @@ def synth(name):
         y = _bell(988, 0.9, 4.5)
     elif name == "party":  # 축하: 펑 + 반짝임
         y = _mix([(synth("poof")[:int(SR * 0.15)], 0), (0.6 * synth("twinkle"), 0.08)], 0.8)
+    elif name == "knock":  # 똑: 나무문 두드리는 소리 (짧은 저음 울림 + 나무 타격)
+        t = _t(0.14)
+        y = (0.75 * np.sin(2 * np.pi * (170 + 60 * np.exp(-t * 60)) * t) * np.exp(-t * 32)
+             + 0.45 * np.sin(2 * np.pi * 430 * t) * np.exp(-t * 55)
+             + 0.35 * _noise(0.14, 7, 14) * np.exp(-t * 95))
     else:
         raise ValueError(name)
     y = np.asarray(y, np.float64)
