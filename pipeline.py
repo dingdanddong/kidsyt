@@ -2649,10 +2649,11 @@ def comfy_free():
 
 
 def ref_image(proj, who=None):
-    """캐릭터 원본을 번호순으로 왼쪽부터 나란히 붙인 한 장 (검수 때 비교 기준). who: 캐릭터 번호 목록, 없으면 전원."""
+    """캐릭터 원본을 번호순으로 왼쪽부터 나란히 붙인 한 장 (검수 때 비교 기준). who: 캐릭터 번호 목록, 없으면 전원.
+    2인 이상이면 총 픽셀이 1인 기준(768×768)을 넘지 않게 줄여 FLUX 참조 토큰·메모리 급증을 막는다."""
     chars = characters(proj)
     ims = [_on_white(chars[k - 1][0]) for k in (who or range(1, len(chars) + 1))]
-    h = 768
+    h = 768 if len(ims) <= 1 else max(384, round(768 / (len(ims) ** 0.5) / 16) * 16)
     ims = [im.resize((round(im.width * h / im.height), h)) for im in ims]
     sheet = Image.new("RGB", (sum(im.width for im in ims), h), "white")
     x = 0
@@ -2891,16 +2892,18 @@ def close_text(s, names):
     return f"Camera: close-up shot, {near}."
 
 
-def _keep_chars_ref(s, names, face=False):
+def _keep_chars_ref(s, names, face=False, sheet=False):
     who = [names[k - 1] for k in s["cast"]] if names and "cast" in s else names or []
     tail = " (only the pose and the facial expression change)." if face else "."
+    if sheet:
+        return f"Keep every character exactly as in <ref_image_1>: same shape, colors, outfit and accessories{tail}"
     if who:
         refs = ", ".join(f"{w} exactly as in <ref_image_{i}>" for i, w in enumerate(who, 1))
         return f"Keep {refs}: same shape, colors, outfit and accessories{tail}"
     return f"Keep every character exactly as in its reference image: same shape, colors, outfit and accessories{tail}"
 
 
-def anchor_text(s, names=None, gaits=None, close=False):
+def anchor_text(s, names=None, gaits=None, close=False, sheet=False):
     """이어지는 씬의 키프레임 프롬프트: 컷 첫 키프레임(<ref_image_0>)을 고쳐 그린다. 장소·빛·색감·구도·화풍은 그대로,
     자세·표정(콘티의 emotions)·위치만 바꾼다. 캐릭터 생김새는 캐릭터 원본(<ref_image_1>…)대로: 원본은 웃는 얼굴이라, 표정이 정해진 씬은
     자세와 표정만은 원본을 따르지 말라고 적는다 (그러지 않으면 원본의 웃는 얼굴로 되돌아간다). close(closer)면 구도는 그대로 두지 않고
@@ -2913,7 +2916,7 @@ def anchor_text(s, names=None, gaits=None, close=False):
         "Keep the same place, background, lighting, colors and art style as <ref_image_0>. " + close_text(s, names)
         if close else
         "Keep the same place, background, lighting, colors, camera framing and art style as <ref_image_0>.",
-        _keep_chars_ref(s, names, bool(face)),
+        _keep_chars_ref(s, names, bool(face), sheet=sheet),
         s.get("layout"), NO_TEXT) if x)
 
 
@@ -2930,7 +2933,10 @@ def memo_text(s, names=None, gaits=None):
         NO_TEXT) if x)
 
 
-def keyframes(proj):
+KF_BATCH = 6  # 한 번에 묶어 만들 키프레임 씬 수 (40씬 넘게 한꺼번에 돌리면 ComfyUI MPS 메모리가 49GB까지 쌓여 스왑 지연)
+
+
+def keyframes(proj, max_batches=None):
     """새 컷마다 첫 장면을 만든다. ANCHORS면 컷 안 이어지는 씬도 컷 첫 키프레임을 고쳐 그려 자기 키프레임을 만든다 (FLF). 그 컷에 나오는 캐릭터 원본을 한 장씩 따로 참조로 넣는다 (한 장에 붙이면 서로 섞이기 쉽다).
     새 컷에는 배경 목록에서 고른 배경 그림(캐릭터 없는 배경 판)을 배경 참조로 넣는다 (uses_plate).
     한 장만 만들면 깨진 장면이 그대로 쓰이므로 후보를 만들어 검수한다 (_keyframe).
@@ -2953,27 +2959,36 @@ def keyframes(proj):
         if not out.exists():
             todo.append(s)
     first = next(filter(is_shot, scenes), None)
-    jobs = {}  # 씬 id → 만드는 중인 _keyframe (멈춘 곳: 후보를 만든 뒤 검수를 기다리거나, 다음 차례를 만들 차례)
+    jobs, batches = {}, 0  # 씬 id → 만드는 중인 _keyframe
     try:
         while todo or jobs:
             busy = {t["id"] for t in todo} | set(jobs)
-            for s in [s for s in todo if (first if is_shot(s) else next(t for t in reversed(scenes[:s["id"] + 1]) if is_shot(t)))["id"]
-                      not in busy - {s["id"]}]:
-                todo.remove(s)
-                shot, memo = is_shot(s), s.get("memo") or {}  # 편집기 메모로 다시 만드는 구간의 첫 씬
-                scene_dir(proj, s["id"]).mkdir(parents=True, exist_ok=True)
-                # 바로 앞 씬 그림을 고쳐 그리면 고친 그림을 또 고쳐 컷이 길수록 변형이 쌓인다. 컷 첫 그림 하나를 기준으로
-                head = next(t for t in reversed(scenes[:s["id"] + 1]) if is_shot(t))
-                prev = None if shot else start_image(proj, head, scenes)
-                if memo.get("mode") == "edit" and memo.get("base") and (proj / memo["base"]).exists():
-                    prev = proj / memo["base"]  # 지금 장면 고치기: 원래 시작 그림을 고쳐 그린다
-                bg = bg_image(proj, s["bg"]) if uses_plate(s) and s.get("bg") and bg_image(proj, s["bg"]).exists() else None
-                if bg and "cast" in s and len(s["cast"]) <= 1:  # 1인 컷: 구도에 맞게 자른 배경 판
-                    bg = crop_plate(bg, scene_dir(proj, s["id"]) / "plate.png", s.get("camera", ""),
-                                    (s.get("positions") or ["center"])[0], insert=not s["cast"])
-                job = _keyframe(proj, s, chars, names, bg, kf_lock(proj, scenes), prev=prev, close=not shot and closer(s, scenes))
-                if inspect.isgenerator(job):
-                    jobs[s["id"]] = job
+            if max_batches is None or batches < max_batches:
+                for s in [s for s in todo if (first if is_shot(s) else next(t for t in reversed(scenes[:s["id"] + 1]) if is_shot(t)))["id"]
+                          not in busy - {s["id"]}]:
+                    if len(jobs) >= KF_BATCH:
+                        break
+                    todo.remove(s)
+                    shot, memo = is_shot(s), s.get("memo") or {}  # 편집기 메모로 다시 만드는 구간의 첫 씬
+                    scene_dir(proj, s["id"]).mkdir(parents=True, exist_ok=True)
+                    # 바로 앞 씬 그림을 고쳐 그리면 고친 그림을 또 고쳐 컷이 길수록 변형이 쌓인다. 컷 첫 그림 하나를 기준으로
+                    head = next(t for t in reversed(scenes[:s["id"] + 1]) if is_shot(t))
+                    prev = None if shot else start_image(proj, head, scenes)
+                    if memo.get("mode") == "edit" and memo.get("base") and (proj / memo["base"]).exists():
+                        prev = proj / memo["base"]  # 지금 장면 고치기: 원래 시작 그림을 고쳐 그린다
+                    bg = bg_image(proj, s["bg"]) if uses_plate(s) and s.get("bg") and bg_image(proj, s["bg"]).exists() else None
+                    if bg and "cast" in s and len(s["cast"]) <= 1:  # 1인 컷: 구도에 맞게 자른 배경 판
+                        bg = crop_plate(bg, scene_dir(proj, s["id"]) / "plate.png", s.get("camera", ""),
+                                        (s.get("positions") or ["center"])[0], insert=not s["cast"])
+                    job = _keyframe(proj, s, chars, names, bg, kf_lock(proj, scenes), prev=prev, close=not shot and closer(s, scenes))
+                    if inspect.isgenerator(job):
+                        jobs[s["id"]] = job
+                if jobs:
+                    batches += 1
+            if not jobs:
+                if max_batches is not None and batches >= max_batches:
+                    break
+                continue
             for job in jobs.values():
                 next(job)  # 후보를 만들고 검수를 기다린다
             if jobs:
@@ -3025,20 +3040,25 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
             if paste:
                 _keyframe_paste(proj, s, chars, names, bg, loras, c, seed)
                 continue
-            refs = [_on_white(chars[k - 1][0]) for k in who]
-            base_img = [Image.open(prev).convert("RGB")] if prev else []  # 이어지는 씬: 컷 첫 키프레임이 첫 참조(<ref_image_0>)
-            refs = base_img + refs
+            # 2인 이상에 앞 컷(prev)이나 배경(bg)까지 붙으면 참조가 3장 이상 돼 36GB RAM에서 42GB 스왑 정체 → 캐릭터 참조를 한 장(ref_image)으로 합쳐 2장 유지
+            sheet = bool((prev or bg) and len(who) >= 2)
+            refs = (([Image.open(prev).convert("RGB")] if prev else []) + [ref_image(proj, who)] if sheet
+                    else ([Image.open(prev).convert("RGB")] if prev else []) + [_on_white(chars[k - 1][0]) for k in who])
             walk, anats = gaits(proj), anatomies(proj)
             anat = anatomy_text(s, names, anats)
-            prompt = restyle((memo_text(s, names, walk) if s.get("memo") else anchor_text(s, names, walk, close) if prev else keyframe_text(s, names, walk))
+            prompt = restyle((memo_text(s, names, walk) if s.get("memo") else anchor_text(s, names, walk, close, sheet=sheet) if prev else keyframe_text(s, names, walk))
                              + size_text(s, chars, names) + (f" {anat}" if anat else ""))
             if STYLE not in prompt:  # 기획 LLM이 화풍을 빠뜨리거나 사람이 고친 상황 프롬프트면 화풍이 없다
                 prompt += " " + STYLE
             prompt += "".join(f" {names[k - 1] if names else 'The character'} is {loras[k][1]}." for k in on)
             if not prev and who:
-                char_refs = ", ".join(f"{names[k - 1] if names else f'character {k}'} as in <ref_image_{idx}>"
-                                      for idx, k in enumerate(who))
-                prompt += f" Draw {char_refs} (same shape, colors, outfit and accessories)."
+                if sheet:
+                    char_refs = ", ".join(names[k - 1] if names else f"character {k}" for k in who)
+                    prompt += f" Draw {char_refs} (left to right in <ref_image_0>, same shape, colors, outfit and accessories)."
+                else:
+                    char_refs = ", ".join(f"{names[k - 1] if names else f'character {k}'} as in <ref_image_{idx}>"
+                                          for idx, k in enumerate(who))
+                    prompt += f" Draw {char_refs} (same shape, colors, outfit and accessories)."
             if bg:
                 bg_idx = len(refs)
                 refs.append(Image.open(bg).convert("RGB"))
@@ -3111,11 +3131,16 @@ HARMONIZE_PROMPT = ("Edit <ref_image_0>. Make it one natural picture of this sce
                     "place with soft contact shadows under their feet and the same light as the background. Keep every character "
                     "exactly as it is: same shape, size, position, face, colors, outfit and accessories; only the paws may move a little "
                     "to hold or touch what the scene says. Keep the background the same. {style} {no_text}")
+HARMONIZE_AIR_PROMPT = ("Edit <ref_image_0>. Make it one natural picture of this scene: {scene} Blend the lighting softly with "
+                        "the background without adding any ground shadows or extra legs or feet. Keep every character exactly as it is: "
+                        "same shape, size, position, face, colors, outfit and accessories. Keep the background the same. {style} {no_text}")
+AIR_RX = re.compile(r"\b(?:fly|flies|flying|float|floats|floating|hover|hovers|hovering|soar|soars|soaring|mid-air)\b", re.I)
 
 
 def paste_layout(s, heights):
     """따로 그려 붙일 자리: 캐릭터마다 (가운데 x, 발 y, 크기) 화면 대비. 크기는 카메라 크기 × 키. full shot은 가장 큰 캐릭터가
-    PASTE_MAX를 넘으면 모두 같은 비율로 줄이고, 가까운 카메라는 발이 화면 아래로 나가 몸 위쪽이 보인다. 자리(spots)가 없으면 고르게."""
+    PASTE_MAX를 넘으면 모두 같은 비율로 줄이고, 가까운 카메라는 발이 화면 아래로 나가 몸 위쪽이 보인다. 자리(spots)가 없으면 고르게.
+    s['feet'](캐릭터별 높이 비율)가 있으면 비행·공중 부유 높이를 따로 지정한다."""
     cam = (s.get("camera") or "").lower()
     kind = "close" if "close" in cam else "medium" if "medium" in cam else "full"
     unit = min(PASTE_H["full"], PASTE_MAX / max(heights)) if kind == "full" else PASTE_H[kind]
@@ -3127,7 +3152,8 @@ def paste_layout(s, heights):
         rank, pos = {"left": 0, "center": 1, "right": 2}, s.get("positions") or []
         order = sorted(range(n), key=lambda i: (xs[i], rank.get(pos[i] if i < len(pos) else "", 1), i))
         xs = [(order.index(i) + 1) / (n + 1) for i in range(n)]
-    return [(x, foot, unit * h) for x, h in zip(xs, heights)]
+    feet = s["feet"] if len(s.get("feet") or []) == n else [foot] * n
+    return [(x, f, unit * h) for x, f, h in zip(xs, feet, heights)]
 
 
 def _cutout(img):
@@ -3176,11 +3202,18 @@ def _keyframe_paste(proj, s, chars, names, bg, loras, out, seed):
     # LoRA 없는 캐릭터는 다듬기가 생김새를 바꿨다 (충치 괴물이 가늘고 비웃는 얼굴로): 그 원본만 함께 넣는다. LoRA 캐릭터까지 넣으면
     # 크기·자리가 더 바뀌고 한 캐릭터가 다른 캐릭터를 가렸다 (2026-11 시험: 최저 유사도 평균 합성 그림만 0.68, 모두 0.78, 이 방식 0.81)
     plain = [k for k in who if not loras.get(k)]
-    ref = (" " + ", ".join(f"<ref_image_{i}> shows the original look of {names[k - 1]}" for i, k in enumerate(plain, 1))
-           + ": keep " + ("that character" if len(plain) == 1 else "each of them")
-           + " exactly as in its reference image (same shape, colors, outfit and accessories).") if plain else ""
-    comfy("keyframe.json", [canvas] + [_on_white(chars[k - 1][0]) for k in plain], out,
-          prompt=restyle(HARMONIZE_PROMPT.format(scene=scene, style=STYLE, no_text=NO_TEXT)) + ref, seed=seed, width=W, height=H)
+    if len(plain) >= 2:
+        # 36GB RAM에서 참조 3장 이상이면 40GB 스왑 정체 → LoRA 없는 캐릭터 원본을 한 장(ref_image)으로 합쳐 2장 유지
+        h_refs = [canvas, ref_image(proj, plain)]
+        ref = (" <ref_image_1> shows the original look of " + ", ".join(names[k - 1] for k in plain)
+               + " from left to right: keep each of them exactly as in <ref_image_1> (same shape, colors, outfit and accessories).")
+    else:
+        h_refs = [canvas] + [_on_white(chars[k - 1][0]) for k in plain]
+        ref = (f" <ref_image_1> shows the original look of {names[plain[0] - 1]}: keep that character "
+               "exactly as in its reference image (same shape, colors, outfit and accessories).") if plain else ""
+    h_tpl = HARMONIZE_AIR_PROMPT if AIR_RX.search(scene) else HARMONIZE_PROMPT
+    comfy("keyframe.json", h_refs, out,
+          prompt=restyle(h_tpl.format(scene=scene, style=STYLE, no_text=NO_TEXT)) + ref, seed=seed, width=W, height=H)
 
 
 def char_refs(proj, who):
@@ -4047,6 +4080,9 @@ def _clip(proj, s, out, drive, names, n_chars, n, end=None):
         f_.unlink(missing_ok=True)
 
 
+CLIP_BATCH = 8  # 한 번에 묶어 생성·검수할 영상 씬 수 (60씬을 검수 없이 한꺼번에 돌리지 않게)
+
+
 def clips(proj):
     """씬마다 시작 이미지(키프레임, 예전 방식이면 앞 씬 확정 클립의 마지막 프레임)에서 후보 생성 → ComfyUI 메모리 반환 → 검수.
     씬마다 키프레임이 있으면(ANCHORS) 모든 씬을 한 바퀴에 만들고, END_ANCHOR면 다음 씬 키프레임을 끝 프레임으로 고정한다.
@@ -4069,7 +4105,7 @@ def clips(proj):
                 ready.append(s)
         if not ready:
             raise RuntimeError("시작 이미지가 있는 씬이 없습니다. 키프레임 단계를 먼저 실행하세요.")
-        gen = [s for s in ready if not s.get("static")]
+        gen = [s for s in ready if not s.get("static")][:CLIP_BATCH]
         for s in ready:
             if s.get("static"):
                 d, start = scene_dir(proj, s["id"]), start_image(proj, s, scenes)

@@ -378,7 +378,7 @@ vlm.update({(f"{i:03d}", "kf0_0.png"): True for i in range(2)})
 p.keyframes(d)
 assert loras_of("000") == [[]] * 3 and not any("kds" in m[4] for m in made if m[0] == "000")
 assert loras_of("001") == [[]] * 3 and not any("kds" in m[4] for m in made if m[0] == "001")
-assert all(m[2] == 3 for m in made if m[0] == "001")  # 첫 키프레임 + 두 캐릭터 참조
+assert all(m[2] == 2 for m in made if m[0] == "001")  # 첫 키프레임 + 합친 캐릭터 참조 시트 (3장 이상 42GB 스왑 방지)
 p.comfy, p.comfy_free, p._sub, p.char_lora, p.vlm_keyframe, p.unload = real
 
 # VLM 판정: 답이 비거나 형식이 틀리면 다시 묻고, 마크다운 펜스는 벗겨 읽으며, 끝내 못 읽으면 미달로 본다
