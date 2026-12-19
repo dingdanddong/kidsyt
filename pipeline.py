@@ -33,7 +33,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 import ollama
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 # ffmpeg는 .venv/bin에만 있다 (setup.sh가 imageio-ffmpeg 바이너리를 연결). 앱(run.sh)은 PATH에 넣고 띄우지만 다른 데서 띄운 실행은
 # 못 찾아 첫 영상 후보를 받다 멈췄다 (응가송 다시 기획). 이 파이썬의 bin을 PATH 앞에 둔다 (실행·자식 프로세스가 물려받는다)
@@ -1088,6 +1088,64 @@ def retime_tale(proj):
     m.pop("lyric_times", None)
     _save(proj / "manifest.json", m)
     print(f"씬 시간을 새 내레이션에 맞췄습니다. 다시 만들 영상: {', '.join(map(str, redo)) or '없음'}", flush=True)
+
+
+def sync_tale_script(proj):
+    """대본 문구를 수정했을 때 전체 줄 수가 같으면 기존 씬 분할·기획·키프레임(keyframe.png)을 그대로 유지한 채
+    대사·화자·씬 시간·효과음·자막(.ass/.srt)·자막 키프레임(kfsub.png)만 새 내레이션에 맞춘다.
+    기존 영상 중 길이가 RETIME_SLACK 넘게 늘어난 씬만 영상(clip.mp4)을 비운다. 바뀐 씬 번호(0부터) 목록을 돌려준다."""
+    m = _load(proj / "manifest.json")
+    al = _load(proj / "align.json")
+    lines = al["lines"]
+    scenes = m["scenes"]
+    groups = []
+    for s in scenes:
+        if not groups or (s.get("part") or [1, 1])[0] == 1:
+            groups.append([s])
+        else:
+            groups[-1].append(s)
+    if len(groups) != len(lines):
+        raise ValueError(f"대본 줄 수({len(lines)})가 기존 씬 묶음 수({len(groups)})와 달라 키프레임을 유지할 수 없습니다.")
+    script = script_lines(proj) if (proj / "lyrics.txt").exists() else []
+    bounds = [0.0] + [ln["start"] for ln in lines[1:]] + [al["duration"]]
+    changed, redo, fps = [], [], GEN_FPS
+    for k, (grp, ln) in enumerate(zip(groups, lines)):
+        st, en = bounds[k], bounds[k + 1]
+        n = len(grp)
+        spk = script[k][0] if k < len(script) else None
+        old_span = grp[-1]["end"] - grp[0]["start"]
+        line_changed = any(s.get("lyrics") != ln["text"] or s.get("speaker") != spk for s in grp)
+        span_changed = abs((en - st) - old_span) > 0.05
+        for j, s in enumerate(grp):
+            cap = CLIP_FRAMES_MAX if drive_video(proj, s["id"]) else math.inf
+            had = min(gen_frames(scene_frames(s, fps)), cap)
+            old_dur = max(float(s["end"]) - float(s["start"]), 0.05)
+            s["start"] = round(st + (en - st) * j / n, 3)
+            s["end"] = round(st + (en - st) * (j + 1) / n, 3)
+            new_dur = max(s["end"] - s["start"], 0.05)
+            s["lyrics"] = ln["text"]
+            s["part"] = [j + 1, n]
+            if spk:
+                s["speaker"] = spk
+            else:
+                s.pop("speaker", None)
+            if line_changed:
+                changed.append(s["id"])
+            if s.get("sfx") and (line_changed or span_changed):
+                ratio = new_dur / old_dur
+                s["sfx"] = [{**e, "at": round(min(max(float(e["at"]) * ratio, 0.0), max(new_dur - 0.05, 0.0)), 2)}
+                            for e in s["sfx"]]
+            if min(scene_frames(s, fps), cap) > had + round(RETIME_SLACK * fps) and (scene_dir(proj, s["id"]) / "clip.mp4").exists():
+                _clear(proj, s["id"])
+                redo.append(s["id"] + 1)
+    m.pop("retime", None)
+    m.pop("lyric_times", None)
+    attach_auto_sfx(proj, m)
+    _save(proj / "manifest.json", m)
+    write_ass(proj)
+    subtitle_keyframes(proj)
+    print(f"대본 변경 반영 완료 (키프레임 유지): 변경 씬 {len(changed)}개, 다시 만들 영상: {', '.join(map(str, redo)) or '없음'}", flush=True)
+    return changed
 
 
 # ── 4. 기획 (LLM) ────────────────────────────────────────────────
@@ -2956,6 +3014,7 @@ def keyframes(proj, max_batches=None):
             out.parent.mkdir(parents=True, exist_ok=True)  # 메모의 시작 그림을 그대로 키프레임으로
             shutil.copy(proj / s["start_override"], out)
             _save(out.parent / "kf_qa.json", {"selected": "memo", "manual": True, "variants": {"memo": "메모의 시작 그림"}})
+            subtitle_keyframe(proj, s)
         if not out.exists():
             todo.append(s)
     first = next(filter(is_shot, scenes), None)
@@ -3002,6 +3061,151 @@ def keyframes(proj, max_batches=None):
                             del jobs[k]
     finally:
         comfy_free()  # 에러·중지로 끝나도 ComfyUI 모델을 내린다
+    keyframe_review_sheets(proj)
+
+
+_KF_FONTS = {}
+
+
+def _kf_font(size):
+    """검수용 키프레임 자막 폰트 (Pretendard-ExtraBold, 크기별 캐시)."""
+    size = max(10, int(size))
+    if size not in _KF_FONTS:
+        f = FONTS / "Pretendard-ExtraBold.otf"
+        _KF_FONTS[size] = ImageFont.truetype(str(f), size) if f.exists() else ImageFont.load_default()
+    return _KF_FONTS[size]
+
+
+def _wrap_sub(text, font, max_w):
+    """한글 대사를 max_w(px) 안에 들어가게 어절 단위로 줄바꿈한다 (긴 낱말은 글자 단위)."""
+    lines, cur = [], ""
+    for word in text.split():
+        cand = f"{cur} {word}".strip()
+        if font.getlength(cand) <= max_w:
+            cur = cand
+            continue
+        if cur:
+            lines.append(cur)
+            cur = ""
+        if font.getlength(word) <= max_w:
+            cur = word
+        else:
+            for ch in word:
+                if cur and font.getlength(cur + ch) > max_w:
+                    lines.append(cur)
+                    cur = ch
+                else:
+                    cur += ch
+    if cur:
+        lines.append(cur)
+    return lines or [text]
+
+
+def subtitle_keyframe(proj, s, nicks=None):
+    """원본 키프레임(keyframe.png)은 건드리지 않고, 씬 번호·화자 배지와 하단 대사 자막을 얹은 검수용 사본(kfsub.png)을 만든다.
+    대사가 비어 있으면 kfsub.png를 만들지 않는다 (있던 파일은 정리)."""
+    d = scene_dir(proj, s["id"])
+    src, out = d / "keyframe.png", d / "kfsub.png"
+    if not src.exists():
+        return None
+    text = (s.get("lyrics") or "").strip()
+    if not text:
+        out.unlink(missing_ok=True)
+        return None
+    img = Image.open(src).convert("RGBA")
+    w, h = img.size
+    ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(ov)
+
+    # 좌상단 배지: S01 (1/2) · 화자
+    part = s.get("part") or [1, 1]
+    spk = s.get("speaker")
+    nick = ((nicks or {}).get(spk) or char_nick(proj, spk)) if spk else ""
+    badge = f"S{s['id'] + 1:02d}" + (f" ({part[0]}/{part[1]})" if len(part) == 2 and part[1] > 1 else "") + (f" · {nick}" if nick else "")
+    bf = _kf_font(round(h * 0.044))
+    bb = draw.textbbox((0, 0), badge, font=bf)
+    bw, bh = bb[2] - bb[0], bb[3] - bb[1]
+    pad_x, pad_y, mgn = max(2, round(h * 0.022)), max(2, round(h * 0.012)), max(2, round(h * 0.022))
+    bx1, by1 = min(w - 1, mgn + bw + pad_x * 2), min(h - 1, mgn + bh + pad_y * 2)
+    br = min(max(4, round(h * 0.015)), max(0, (bx1 - mgn) // 2), max(0, (by1 - mgn) // 2))
+    if bx1 > mgn and by1 > mgn:
+        draw.rounded_rectangle([mgn, mgn, bx1, by1], radius=br, fill=(15, 18, 24, 185))
+    draw.text((mgn + pad_x - bb[0], mgn + pad_y - bb[1]), badge, font=bf, fill=(255, 244, 170, 255))
+
+    # 하단 중앙 자막 (최종 영상 자막 위치·테두리 스타일과 통일)
+    sz = max(14, round(h * 0.062))
+    sf = _kf_font(sz)
+    stroke = max(2, round(sz * 0.09))
+    wrapped = _wrap_sub(text, sf, max(40, int(w * 0.90)))
+    boxes = [draw.textbbox((0, 0), ln, font=sf, stroke_width=stroke) for ln in wrapped]
+    line_gap = max(4, round(sz * 0.22))
+    total_h = sum(b[3] - b[1] for b in boxes) + line_gap * (len(boxes) - 1)
+    max_lw = max(b[2] - b[0] for b in boxes)
+    bx_pad, by_pad = max(2, round(h * 0.028)), max(2, round(h * 0.016))
+    y0 = max(0, h - round(h * 0.042) - total_h - by_pad)
+    x0 = max(round(w * 0.02), (w - max_lw) // 2 - bx_pad)
+    x1 = min(w - round(w * 0.02), (w + max_lw) // 2 + bx_pad)
+    ry0, ry1 = max(0, y0 - by_pad), min(h - 1, y0 + total_h + by_pad)
+    sr = min(max(4, round(h * 0.018)), max(0, (x1 - x0) // 2), max(0, (ry1 - ry0) // 2))
+    if x1 > x0 and ry1 > ry0:
+        draw.rounded_rectangle([x0, ry0, x1, ry1], radius=sr, fill=(0, 0, 0, 150))
+    y = y0
+    for ln, b in zip(wrapped, boxes):
+        lw, lh = b[2] - b[0], b[3] - b[1]
+        draw.text(((w - lw) // 2 - b[0], y - b[1]), ln, font=sf, fill=(255, 255, 255, 255),
+                  stroke_width=stroke, stroke_fill=(0, 0, 0, 255))
+        y += lh + line_gap
+
+    part_out = out.with_name("kfsub.part.png")
+    Image.alpha_composite(img, ov).convert("RGB").save(part_out)
+    part_out.rename(out)
+    return out
+
+
+def subtitle_keyframes(proj, scene_ids=None):
+    """지정 씬(없으면 전체)의 자막 사본(kfsub.png)을 원본 키프레임(keyframe.png)에서 다시 만들고 컨택트 시트를 갱신한다."""
+    m = _load(proj / "manifest.json") or {}
+    scenes = m.get("scenes") or []
+    nicks = {k: char_nick(proj, k) for k in range(1, len(list((proj / "characters").glob("*.png"))) + 1)}
+    wanted = set(scene_ids) if scene_ids is not None else None
+    for s in scenes:
+        if wanted is None or s["id"] in wanted:
+            subtitle_keyframe(proj, s, nicks)
+    return keyframe_review_sheets(proj)
+
+
+def keyframe_review_sheets(proj, out_dir=None, cols=3, per_sheet=18):
+    """자막이 얹힌 키프레임(kfsub.png, 무대사 씬은 keyframe.png)을 읽기 쉬운 컨택트 시트(keyframes_review_*.png)로 묶는다.
+    원본 keyframe.png가 kfsub.png보다 새로워졌으면 자동으로 kfsub.png를 먼저 갱신한다."""
+    m = _load(proj / "manifest.json") or {}
+    scenes = m.get("scenes") or []
+    ready = [s for s in scenes if (scene_dir(proj, s["id"]) / "keyframe.png").exists()]
+    if not ready or (out_dir is None and not any((s.get("lyrics") or "").strip() for s in ready)):
+        return []
+    nicks = {k: char_nick(proj, k) for k in range(1, len(list((proj / "characters").glob("*.png"))) + 1)}
+    tw, th, gap = W // 2, H // 2, 8
+    dst_dir = Path(out_dir) if out_dir else proj
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+    for idx in range(0, len(ready), per_sheet):
+        chunk = ready[idx:idx + per_sheet]
+        rows = math.ceil(len(chunk) / cols)
+        sheet = Image.new("RGB", (cols * tw + (cols + 1) * gap, rows * th + (rows + 1) * gap), (22, 24, 28))
+        for j, s in enumerate(chunk):
+            d = scene_dir(proj, s["id"])
+            src, sub = d / "keyframe.png", d / "kfsub.png"
+            if (s.get("lyrics") or "").strip() and (not sub.exists() or sub.stat().st_mtime < src.stat().st_mtime):
+                subtitle_keyframe(proj, s, nicks)
+            tile = Image.open(sub if sub.exists() else src).convert("RGB").resize((tw, th), Image.LANCZOS)
+            r, c = divmod(j, cols)
+            sheet.paste(tile, (gap + c * (tw + gap), gap + r * (th + gap)))
+        out = dst_dir / f"keyframes_review_{idx // per_sheet + 1}.png"
+        sheet.save(out)
+        written.append(out)
+    for stale in dst_dir.glob("keyframes_review_*.png"):
+        if stale not in written:
+            stale.unlink(missing_ok=True)
+    return written
 
 
 def _keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
@@ -3108,6 +3312,7 @@ def _keyframe(proj, s, chars, names, bg, lock=None, prev=None, close=False):
             qa["fix_guide_ko"] = guide
     shutil.copy(picked, d / "keyframe.part.png")
     (d / "keyframe.part.png").rename(d / "keyframe.png")
+    subtitle_keyframe(proj, s)
     qa["selected"] = picked.name
     _save(d / "kf_qa.json", qa)
     print(f"키프레임 씬 {s['id'] + 1}: {picked.name} ({qa['variants'][picked.name]}, 유사도 {scores[picked.name]})"
@@ -4824,6 +5029,8 @@ def reset_keyframes(proj):
     """모든 컷의 키프레임과 그 뒤 결과(영상)를 지운다. 기획(프롬프트)은 그대로 둔다.
     영상은 키프레임에서 시작하므로 키프레임이 바뀌면 함께 다시 만들어야 한다. 이전 완성 영상은 final_이전_<시각>.mp4로 남긴다."""
     shutil.rmtree(proj / "scenes", ignore_errors=True)
+    for f in proj.glob("keyframes_review_*.png"):
+        f.unlink(missing_ok=True)
     retire_final(proj)
 
 

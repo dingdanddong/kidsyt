@@ -2381,4 +2381,39 @@ assert (p.scene_dir(fd, 0) / "clip.mp4").exists() and p._load(p.scene_dir(fd, 0)
 p.set_scene_static(fd, 0, "flipbook")
 assert p._load(fd / "manifest.json")["scenes"][0]["static"] == "flipbook"
 
+# ⑧ 키프레임 검수용 자막 사본(kfsub.png·시트) 분리 + 대본 수정 시 키프레임 유지(sync_tale_script)
+sd = Path(tempfile.mkdtemp())
+(sd / "characters").mkdir()
+Image.new("RGB", (16, 16), "white").save(sd / "characters/1.png")
+(sd / "characters/1.name").write_text("퐁퐁이")
+(sd / "lyrics.txt").write_text("[밝게] 첫 문장입니다.\n[퐁퐁이 | 놀라서] 두 번째 문장!\n")
+p._save(sd / "align.json", {"duration": 9.0, "lines": [
+    {"text": "첫 문장입니다.", "start": 0.8, "end": 4.0, "chars": []},
+    {"text": "두 번째 문장!", "start": 4.7, "end": 7.8, "chars": []}]})
+p._save(sd / "manifest.json", {"mode": "tale", "scenes": [
+    {"id": 0, "start": 0.0, "end": 2.35, "lyrics": "옛 첫 문장", "part": [1, 2], "shot": True, "sfx": [{"at": 1.0, "name": "pop"}]},
+    {"id": 1, "start": 2.35, "end": 4.7, "lyrics": "옛 첫 문장", "part": [2, 2]},
+    {"id": 2, "start": 4.7, "end": 9.0, "lyrics": "옛 둘째", "part": [1, 1], "shot": True}]})
+raw_bytes = {}
+for i in range(3):
+    sc_d = p.scene_dir(sd, i)
+    sc_d.mkdir(parents=True)
+    Image.new("RGB", (320, 176), (240, 220, 200)).save(sc_d / "keyframe.png")
+    raw_bytes[i] = (sc_d / "keyframe.png").read_bytes()
+(p.scene_dir(sd, 0) / "clip.mp4").write_text("x")
+changed_ids = p.sync_tale_script(sd)
+assert changed_ids == [0, 1, 2]
+sm = p._load(sd / "manifest.json")
+assert [s["lyrics"] for s in sm["scenes"]] == ["첫 문장입니다.", "첫 문장입니다.", "두 번째 문장!"]
+assert [s.get("speaker") for s in sm["scenes"]] == [None, None, 1]
+assert sm["scenes"][0].get("sfx") == [{"at": 1.0, "name": "pop"}]  # 수동 효과음 유지
+assert (sd / "lyrics.ass").exists() and (sd / "keyframes_review_1.png").exists()
+for i in range(3):
+    sc_d = p.scene_dir(sd, i)
+    assert (sc_d / "keyframe.png").read_bytes() == raw_bytes[i]  # 원본 키프레임 무손상
+    assert (sc_d / "kfsub.png").exists() and (sc_d / "kfsub.png").read_bytes() != raw_bytes[i]
+    assert list(sc_d.glob("kf*_*.png")) == []  # 후보 glob과 충돌 없음
+p._clear(sd, 0)
+assert (p.scene_dir(sd, 0) / "keyframe.png").exists() and (p.scene_dir(sd, 0) / "kfsub.png").exists() and not (p.scene_dir(sd, 0) / "clip.mp4").exists()
+
 print("ok")

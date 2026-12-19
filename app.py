@@ -803,7 +803,8 @@ for s in scenes:
                 st.session_state[f"drive_v_{dkey}"] = dv + 1
                 st.rerun()
         if start.exists():
-            kf.image(str(start), caption="컷 첫 장면 키프레임" if shot else "씬 키프레임 (앞 씬 키프레임을 고쳐 그림)" if anchor
+            kf_view = d / "kfsub.png" if start.name == "keyframe.png" and (d / "kfsub.png").exists() else start
+            kf.image(str(kf_view), caption="컷 첫 장면 키프레임" if shot else "씬 키프레임 (앞 씬 키프레임을 고쳐 그림)" if anchor
                      else "시작 프레임 (앞 씬의 마지막)")
         if end:
             kf.caption("영상은 다음 씬 키프레임에서 끝나게 고정 (FLF)")
