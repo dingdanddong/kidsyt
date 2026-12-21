@@ -13,7 +13,7 @@ import numpy as np
 
 SR = 44100
 ASSETS = Path(__file__).parent / "assets/sfx"
-NAMES = ("pop", "chime", "twinkle", "whoosh", "poof", "boing", "ding", "party", "knock")
+NAMES = ("pop", "chime", "twinkle", "whoosh", "poof", "boing", "ding", "party", "knock", "rumble", "bubble", "fart_pop", "whistle")
 # 동화 내레이션 의성어·의태어 → 효과음 이름 (처음 맞는 패턴, auto_sfx)
 ONOMATOPOEIA = [
     (r"똑[,\s]*똑(?:[,\s]*똑)?|콩콩콩|쿵쿵쿵|두드[리렸]", "knock"),
@@ -23,6 +23,7 @@ ONOMATOPOEIA = [
     (r"뿅|톡톡|뽀옹", "pop"),
     (r"띠용|통통|폴짝", "boing"),
     (r"휘익|쌩|슈웅|슝", "whoosh"),
+    (r"삐빅|호루라기", "whistle"),
     (r"펑|팡|뻥|쿠당탕", "poof"),
 ]
 EFFECT_SFX = {"sparkles": "chime", "hearts": "pop", "stars": "twinkle", "notes": "chime", "confetti": "party",
@@ -90,6 +91,24 @@ def synth(name):
         y = (0.75 * np.sin(2 * np.pi * (170 + 60 * np.exp(-t * 60)) * t) * np.exp(-t * 32)
              + 0.45 * np.sin(2 * np.pi * 430 * t) * np.exp(-t * 55)
              + 0.35 * _noise(0.14, 7, 14) * np.exp(-t * 95))
+    elif name == "rumble":  # 꼬르륵: 부드러운 저음 배꼽시계 울림 (assets/sfx/rumble.wav 없을 때 대체)
+        t = _t(0.75)
+        f = 95 + 35 * np.sin(2 * np.pi * 6.5 * t)
+        y = (0.7 * np.sin(2 * np.pi * np.cumsum(f) / SR) + 0.3 * _noise(0.75, 11, 80)) * np.sin(np.pi * t / 0.75)
+    elif name == "bubble":  # 부글부글: 올라가는 물방울 세 개 (assets/sfx/bubble.wav 없을 때 대체)
+        def _bub(f0):
+            bt = _t(0.16)
+            return np.sin(2 * np.pi * np.cumsum(f0 * np.exp(bt * 4.5)) / SR) * np.sin(np.pi * bt / 0.16)
+        y = _mix([(_bub(280), 0.0), (_bub(340), 0.14), (_bub(410), 0.28)], 0.55)
+    elif name == "fart_pop":  # 뽕: 장난스러운 만화 방귀 뽕 소리 (assets/sfx/fart_pop.wav 없을 때 대체)
+        t = _t(0.28)
+        f = 150 * np.exp(-t * 3.5) + 65 + 22 * np.sin(2 * np.pi * 38 * t)
+        y = (0.8 * np.sin(2 * np.pi * np.cumsum(f) / SR) + 0.25 * _noise(0.28, 19, 30)) * np.exp(-t * 8)
+    elif name == "whistle":  # 삐빅: 부드러운 교통 경찰 호루라기 두 번 (assets/sfx/whistle.wav 없을 때 대체)
+        def _toot(sec):
+            wt = _t(sec)
+            return np.sin(2 * np.pi * (2150 + 60 * np.sin(2 * np.pi * 28 * wt)) * wt) * np.sin(np.pi * wt / sec) ** 0.5
+        y = _mix([(_toot(0.16), 0.0), (_toot(0.32), 0.24)], 0.62)
     else:
         raise ValueError(name)
     y = np.asarray(y, np.float64)

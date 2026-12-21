@@ -61,7 +61,7 @@
     0
    ],
    "resolution": "resize",
-   "resolution.megapixels": 1,
+   "resolution.megapixels": 0.5,
    "images.image0": [
     "4",
     0

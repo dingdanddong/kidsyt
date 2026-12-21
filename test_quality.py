@@ -582,4 +582,18 @@ assert p.settings(bd)["bgm_segments"] == [{"from": 1, "to": 2, "prompt": "dark m
 p.set_setting(bd, "bgm_segments", [{"from": 0, "to": 0, "prompt": "manual"}])
 assert not p.sync_bgm_segments(bd) and p.settings(bd)["bgm_segments"][0]["prompt"] == "manual"
 
+# ── ⑥ 표지 클립 좌표 완전 고정 (줌·이동·미세 떨림 0) ──────────────
+cd = Path(tempfile.mkdtemp())
+arr = np.zeros((180, 320, 3), np.uint8)
+arr[::10, :] = (240, 200, 60)
+arr[:, ::10] = (80, 160, 240)
+Image.fromarray(arr).save(cd / "cover.png")
+sf.write(cd / "cover.wav", np.zeros(48000, np.float32), 48000)
+p.cover_clip(cd / "cover.png", cd / "cover.wav", cd / "cover.mp4", size=(320, 180), fps=24, fade=0.1)
+frames_c = grade.read_frames(cd / "cover.mp4", 320, 180)
+# 페이드 구간 제외 전 프레임 좌표·픽셀 고정 (1px만 이동해도 평균 차 > 15; 정지 프레임 H.264 압축 오차 평균 < 0.5)
+assert len(frames_c) >= 20
+assert np.abs(frames_c[5:18].astype(float) - frames_c[5].astype(float)).mean() < 0.5
+assert np.abs(np.roll(frames_c[5], 1, axis=1).astype(float) - frames_c[5].astype(float)).mean() > 10.0
+
 print("ok")

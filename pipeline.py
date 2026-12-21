@@ -4896,6 +4896,95 @@ def compose(proj, quality=None):
     (proj / tmp).rename(proj / q["file"])
 
 
+def cover_clip(cover, audio, out, size=(OUT_W, OUT_H), fps=FPS, fade=0.25):
+    """표지 이미지(cover)를 줌·이동 없이 완전히 고정된 좌표로 영상화한다 (zoompan·미세 줌 금지)."""
+    ow, oh = size
+    dur = _clip_dur(audio) or 3.5
+    vf = (f"scale={ow}:{oh}:force_original_aspect_ratio=increase:flags=lanczos,"
+          f"crop={ow}:{oh},setsar=1,fps={fps},"
+          f"fade=t=in:st=0:d={fade:.2f},fade=t=out:st={max(dur - fade, 0):.2f}:d={fade:.2f},"
+          f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
+          f"setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv")
+    lu = _lufs(Path(audio).parent, Path(audio))
+    af = f"loudnorm={LOUD},aresample=48000" if (lu is not None and math.isfinite(lu)) else "aresample=48000"
+    _ffmpeg("-loop", "1", "-framerate", str(fps), "-i", str(cover), "-i", str(audio),
+            "-vf", vf, "-af", af,
+            "-t", f"{dur:.3f}", "-c:v", "libx264", "-crf", "16", "-preset", "medium",
+            "-pix_fmt", "yuv420p", *BT709, "-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-ac", "2",
+            str(out))
+
+
+def package_final(proj, title_text=None, intro=None):
+    """최종본(final.mp4): 인트로(있으면) → 고정 좌표 표지(cover.png + 제목 나레이션·차임, 움직임 없음) → 1080p 본편(final_body.mp4)."""
+    import wave
+    import sfx
+
+    proj = Path(proj)
+    body = proj / "final_body.mp4"
+    if not body.exists():
+        if not (proj / "final.mp4").exists():
+            compose(proj, FINAL)
+        (proj / "final.mp4").rename(body)
+    cover = proj / "cover.png"
+    intro_src = Path(intro) if intro else ROOT / "assets/intro.mov"
+    segs, tmp_dir = [], proj / "fx/final_pkg"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    if intro_src.exists():
+        intro_mp4 = tmp_dir / "intro_1080p.mp4"
+        _ffmpeg("-i", str(intro_src),
+                "-vf", f"scale={OUT_W}:{OUT_H}:flags=lanczos,fps={FPS},setsar=1,"
+                       "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
+                       "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
+                "-af", f"loudnorm={LOUD},aresample=48000",
+                "-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p", *BT709,
+                "-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-ac", "2", str(intro_mp4))
+        segs.append(intro_mp4)
+    if cover.exists():
+        story = (_load(proj / "manifest.json") or {}).get("story") or {}
+        text = title_text or story.get("title") or proj.name
+        tts_f, _ = tts_line(proj, text, tag=tone_tag("신나게"))
+        raw = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-i", str(tts_f),
+            "-af", "silenceremove=start_periods=1:start_threshold=-45dB,areverse,"
+                   "silenceremove=start_periods=1:start_threshold=-45dB,areverse",
+            "-ar", "48000", "-ac", "1", "-f", "f32le", "-"])
+        voice = np.frombuffer(raw, dtype=np.float32)
+        voice = voice * (0.85 / (float(np.max(np.abs(voice))) or 1.0))
+        dur = max(3.2, round(0.40 + len(voice) / 48000.0 + 0.85, 2))
+        ch_src = tmp_dir / "chime_src.wav"
+        with wave.open(str(ch_src), "wb") as wf:
+            wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sfx.SR)
+            wf.writeframes(np.clip(sfx.synth("chime") * 32767, -32768, 32767).astype(np.int16).tobytes())
+        chime = np.frombuffer(subprocess.check_output(
+            ["ffmpeg", "-v", "error", "-i", str(ch_src), "-ar", "48000", "-ac", "1", "-f", "f32le", "-"]), dtype=np.float32)
+        mix = np.zeros(int(round(dur * 48000)), dtype=np.float32)
+        for sig, at, gain in ((chime, 0.12, 0.35), (voice, 0.40, 1.0)):
+            i0 = int(at * 48000)
+            n = max(0, min(len(sig), len(mix) - i0))
+            mix[i0:i0 + n] += gain * sig[:n]
+        cover_wav = tmp_dir / "cover_audio.wav"
+        with wave.open(str(cover_wav), "wb") as wf:
+            wf.setnchannels(2); wf.setsampwidth(2); wf.setframerate(48000)
+            wf.writeframes((np.repeat(np.clip(mix, -0.95, 0.95)[:, None], 2, axis=1) * 32767).astype(np.int16).tobytes())
+        cover_mp4 = tmp_dir / "cover_1080p.mp4"
+        cover_clip(cover, cover_wav, cover_mp4)
+        segs.append(cover_mp4)
+    segs.append(body)
+    if len(segs) == 1:
+        shutil.copy2(body, proj / "final.mp4")
+        return proj / "final.mp4"
+    ins = [x for s in segs for x in ("-i", str(s))]
+    flt = ("".join(f"[{i}:v]fps={FPS},scale={OUT_W}:{OUT_H}:flags=lanczos,setsar=1,format=yuv420p[v{i}];"
+                   f"[{i}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a{i}];" for i in range(len(segs)))
+           + "".join(f"[v{i}][a{i}]" for i in range(len(segs))) + f"concat=n={len(segs)}:v=1:a=1[v][a]")
+    tmp = proj / "final.tmp.mp4"
+    _ffmpeg(*ins, "-filter_complex", flt, "-map", "[v]", "-map", "[a]",
+            "-c:v", "libx264", "-crf", "17", "-preset", "medium", "-pix_fmt", "yuv420p", *BT709,
+            "-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", str(tmp))
+    tmp.rename(proj / "final.mp4")
+    return proj / "final.mp4"
+
+
 # ── 실행 ─────────────────────────────────────────────────────────
 
 
@@ -4911,6 +5000,9 @@ def run(proj, until=None):
         if missing := [s["id"] + 1 for s in scenes if not (proj / clip_source(proj, s)[0]).exists()]:
             raise RuntimeError(f"영상이 없는 씬이 있습니다: {missing}. 재생성을 먼저 하세요.")
         step("최종 합성 (1080p)", False, lambda: compose(proj, FINAL))
+        if (proj / "cover.png").exists():
+            (proj / "final.mp4").rename(proj / "final_body.mp4")
+            step("표지·인트로 합본 (고정 좌표 표지)", False, lambda: package_final(proj))
         print("== 최종 영상 완료. 화면에서 내려받으세요.", flush=True)
         return
 
