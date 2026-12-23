@@ -376,9 +376,64 @@ def _retime(line, start, end):
     return {**line, "start": start, "end": end, "chars": chars}
 
 
+SUB_MAX_CHARS = 28  # 한 자막 덩어리 최대 글자 수 (넘으면 문장부호·띄어쓰기 기준으로 자연스럽게 나눈다)
+
+
+def _split_sub_line(line, max_chars=SUB_MAX_CHARS):
+    """긴 자막 줄을 자연스러운 호흡 단위(구두점·어절 경계)로 균등 분할하고, 글자 시간(chars)을 맞춰 자른다."""
+    text = line.get("text") or ""
+    if len(text) <= max_chars:
+        return [line]
+    n = math.ceil(len(text) / max_chars)
+    cuts, prev = [], 0
+    for k in range(1, n):
+        rem = n - k
+        lo = prev + max(6, int((len(text) - prev) / (rem + 1) * 0.55))
+        hi = min(len(text) - 5 * rem, prev + max_chars + 4)
+        target = prev + (len(text) - prev) / (rem + 1)
+        cands = []
+        for idx in range(max(prev + 1, lo), min(len(text) - 1, hi) + 1):
+            if text[idx] == " ":
+                ch = text[idx - 1]
+                punc = ch in ".!?~,"
+                clause = ch in "고며서자니는은을를에"
+                score = abs(idx - target) - (9.0 if punc else 3.5 if clause else 0.0)
+                cands.append((score, idx))
+        if cands:
+            best = min(cands)[1]
+            cuts.append(best)
+            prev = best + 1
+    bounds = [0] + cuts + [len(text)]
+    chars = line.get("chars") or []
+    has_chars = len(chars) == len(text)
+    st0, en0 = line["start"], line["end"]
+    span = max(en0 - st0, 1e-6)
+    out = []
+    for a, b in zip(bounds, bounds[1:]):
+        while a < b and text[a] == " ":
+            a += 1
+        while b > a and text[b - 1] == " ":
+            b -= 1
+        if a >= b:
+            continue
+        sub_txt = text[a:b]
+        if has_chars:
+            sub_chars = chars[a:b]
+            timed = [c for c in sub_chars if "start" in c]
+            s_t = timed[0]["start"] if timed else st0 + span * a / len(text)
+            e_t = timed[-1]["end"] if timed else st0 + span * b / len(text)
+        else:
+            s_t = st0 + span * a / len(text)
+            e_t = st0 + span * b / len(text)
+            sub_chars = []
+        out.append({**line, "text": sub_txt, "start": round(s_t, 3), "end": round(e_t, 3), "chars": sub_chars})
+    return out or [line]
+
+
 def _subtitle_spans(proj):
     fixed = {x["k"]: x for x in subtitle_lines(proj)}
-    lines = [_retime(line, fixed[k]["start"], fixed[k]["end"]) for k, line in enumerate(_load(proj / "align.json")["lines"])]
+    raw = [_retime(line, fixed[k]["start"], fixed[k]["end"]) for k, line in enumerate(_load(proj / "align.json")["lines"])]
+    lines = [chunk for line in raw for chunk in _split_sub_line(line)]
     spans, hidden = [], 0.0
     for i, line in enumerate(lines):
         nxt = lines[i + 1]["start"] if i + 1 < len(lines) else math.inf
@@ -593,8 +648,11 @@ def tale_voice(proj):
 
 
 def char_voice(proj, k):
-    """캐릭터 k의 대사 목소리 {"id", "name", "owner"} (characters/<k>.voice, 수정 화면에서 고른다). 없으면 None: 내레이터 목소리."""
-    return _load(proj / "characters" / f"{k}.voice")
+    """캐릭터 k의 대사 목소리 {"id", "name", "owner"} (characters/<k>.voice, 없으면 저장소 캐릭터 meta.json 'voice'). 없으면 None: 내레이터 목소리."""
+    if v := _load(proj / "characters" / f"{k}.voice"):
+        return v
+    name = char_name(proj, k)
+    return (_load(LIBRARY / name / "meta.json") or {}).get("voice") if name else None
 
 
 def eleven_key():
@@ -3101,14 +3159,32 @@ def _wrap_sub(text, font, max_w):
     return lines or [text]
 
 
-def subtitle_keyframe(proj, s, nicks=None):
+def _scene_sub_text(proj, s, spans=None):
+    """씬 검수용 자막 문구: align.json이 있으면 분할된 자막 중 해당 씬 구간과 가장 잘 맞는 조각을 고른다."""
+    text = (s.get("lyrics") or "").strip()
+    if not text:
+        return ""
+    if spans is None and (proj / "align.json").exists():
+        spans = _subtitle_spans(proj)
+    if spans and "start" in s and "end" in s:
+        st, en = s["start"], s["end"]
+        same = [(sh, hd, ln) for sh, hd, ln in spans if ln["text"] in text and min(hd, en) > max(sh, st)]
+        if same:
+            mids = [ln["text"] for sh, hd, ln in same if st <= (sh + hd) / 2 <= en]
+            if mids:
+                return "\n".join(mids)
+            return max(same, key=lambda x: min(x[1], en) - max(x[0], st))[2]["text"]
+    return text
+
+
+def subtitle_keyframe(proj, s, nicks=None, spans=None):
     """원본 키프레임(keyframe.png)은 건드리지 않고, 씬 번호·화자 배지와 하단 대사 자막을 얹은 검수용 사본(kfsub.png)을 만든다.
     대사가 비어 있으면 kfsub.png를 만들지 않는다 (있던 파일은 정리)."""
     d = scene_dir(proj, s["id"])
     src, out = d / "keyframe.png", d / "kfsub.png"
     if not src.exists():
         return None
-    text = (s.get("lyrics") or "").strip()
+    text = _scene_sub_text(proj, s, spans)
     if not text:
         out.unlink(missing_ok=True)
         return None
@@ -3167,10 +3243,11 @@ def subtitle_keyframes(proj, scene_ids=None):
     m = _load(proj / "manifest.json") or {}
     scenes = m.get("scenes") or []
     nicks = {k: char_nick(proj, k) for k in range(1, len(list((proj / "characters").glob("*.png"))) + 1)}
+    spans = _subtitle_spans(proj) if (proj / "align.json").exists() else None
     wanted = set(scene_ids) if scene_ids is not None else None
     for s in scenes:
         if wanted is None or s["id"] in wanted:
-            subtitle_keyframe(proj, s, nicks)
+            subtitle_keyframe(proj, s, nicks, spans)
     return keyframe_review_sheets(proj)
 
 
@@ -4881,7 +4958,7 @@ def compose(proj, quality=None):
     got = measure_loudness(proj, audio_in, _audio(0, *range(1, len(extra) + 1)))
     norm = (f"loudnorm={LOUD}:measured_I={got['input_i']}:measured_TP={got['input_tp']}:measured_LRA={got['input_lra']}:"
             f"measured_thresh={got['input_thresh']}:offset={got['target_offset']}:linear=true" if got else f"loudnorm={LOUD}")
-    audio = f"{_audio(k, *range(k + 1, k + 1 + len(extra)))},{norm},aresample=48000[aout]"
+    audio = f"{_audio(k, *range(k + 1, k + 1 + len(extra)))},{norm},alimiter=limit=0.891:attack=5:release=50:level=disabled,aresample=48000[aout]"
     # setparams: ffmpeg 7은 필터를 거친 프레임의 색 정보가 인코더 옵션(-color_primaries·-color_trc)보다 우선해서, 이게 없으면
     # 원색·전달 특성이 '미지정'으로 남는다 (행렬만 BT.709)
     graph = (";".join(parts) + f";{chain},ass=lyrics.ass:fontsdir={fonts},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
@@ -4906,7 +4983,7 @@ def cover_clip(cover, audio, out, size=(OUT_W, OUT_H), fps=FPS, fade=0.25):
           f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
           f"setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv")
     lu = _lufs(Path(audio).parent, Path(audio))
-    af = f"loudnorm={LOUD},aresample=48000" if (lu is not None and math.isfinite(lu)) else "aresample=48000"
+    af = f"loudnorm={LOUD},alimiter=limit=0.891:attack=5:release=50:level=disabled,aresample=48000" if (lu is not None and math.isfinite(lu)) else "aresample=48000"
     _ffmpeg("-loop", "1", "-framerate", str(fps), "-i", str(cover), "-i", str(audio),
             "-vf", vf, "-af", af,
             "-t", f"{dur:.3f}", "-c:v", "libx264", "-crf", "16", "-preset", "medium",

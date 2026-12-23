@@ -50,6 +50,19 @@ def _act(proj, project, act):
         _flash(project, f"자막 {int(act['k']) + 1}번째 줄을 {mmss(st_)}–{mmss(en)}로 옮겼습니다. 재생성하면 영상에 반영됩니다.")
 
 
+def _video_offset(proj, video, scenes):
+    """패키징된 final.mp4(인트로·표지 포함)를 재생할 때 본편 0초가 시작되는 오프셋(초)."""
+    if not video or video != proj / p.FINAL["file"] or not video.exists():
+        return 0.0
+    pkg = [proj / "fx/final_pkg" / f for f in ("intro_1080p.mp4", "cover_1080p.mp4")]
+    if any(f.exists() for f in pkg):
+        return round(sum(p._clip_dur(f) or 0.0 for f in pkg if f.exists()), 3)
+    body = proj / "final_body.mp4"
+    body_dur = p._clip_dur(body) if body.exists() else (scenes[-1]["end"] if scenes else 0.0)
+    diff = (p._clip_dur(video) or 0.0) - (body_dur or 0.0)
+    return round(diff, 3) if diff > 0.5 else 0.0
+
+
 def render(proj, project, running, editing):
     m = p._load(proj / "manifest.json")
     scenes = m["scenes"] if m else []
@@ -77,7 +90,8 @@ def render(proj, project, running, editing):
     a, b = st.session_state.get(key, (0, 0))
     a, b = min(a, len(scenes) - 1), min(b, len(scenes) - 1)
     act = timeline.timeline(editor.slots(proj), (a, b), editor.MIN_SLOT, beats=m.get("beats", []),
-                            lyrics=p.subtitle_lines(proj, m), disabled=dis, key=f"tl_{project}", project=project)
+                            lyrics=p.subtitle_lines(proj, m), offset=_video_offset(proj, video, scenes),
+                            disabled=dis, key=f"tl_{project}", project=project)
     if act and not dis:
         _act(proj, project, act)
         st.rerun()

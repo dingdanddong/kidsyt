@@ -78,6 +78,7 @@ export default function (component) {
   // 앞 그리기의 재생선 갱신·창 크기 감시를 멈춘다 (Streamlit은 다시 그릴 때 정리 함수를 부르지 않는다)
   if (parentElement.__kidsytStop) parentElement.__kidsytStop();
   const slots = data.slots || [], beats = data.beats || [], lyrics = data.lyrics || [];
+  const offset = data.offset || 0;
   const K = `kidsyt-${data.key || ""}-`;  // 프로젝트마다 따로 기억
   const store = (k, v) => { try { if (v === undefined) return sessionStorage.getItem(K + k); sessionStorage.setItem(K + k, v); } catch (e) { return null; } };
   let zoom = parseFloat(store("zoom")) || 40;          // 1초당 px
@@ -165,10 +166,13 @@ export default function (component) {
 
   function tick() {
     const v = video();
-    const t = v ? v.currentTime : 0;
+    const raw = v ? v.currentTime : 0;
+    const t = Math.max(0, raw - offset);
     ph.style.left = `${X(t)}px`;
-    timeEl.textContent = `${fmt(t)} / ${fmt(total)}`;
-    if (v && !v.paused) {  // 재생 중이면 재생선이 보이게 따라 넘긴다
+    timeEl.textContent = offset > 0 && raw < offset
+      ? `인트로·표지 ${fmt(raw)} / ${fmt(offset)}`
+      : `${fmt(t)} / ${fmt(total)}`;
+    if (v && !v.paused && raw >= offset) {  // 재생 중이면 재생선이 보이게 따라 넘긴다
       const px = X(t);
       if (px < scroll.scrollLeft + 20 || px > scroll.scrollLeft + scroll.clientWidth - 40) scroll.scrollLeft = px - 40;
     }
@@ -199,7 +203,7 @@ export default function (component) {
     if (!down || mode.move || Math.abs(e.clientX - down.x) > 8 || Math.abs(e.clientY - down.y) > 8) { down = null; return; }
     const k = down.k; down = null;
     const v = video();
-    if (v) v.currentTime = slots[k].start + 0.05;
+    if (v) v.currentTime = offset + slots[k].start + 0.05;
     let pick = [k, k];
     if (mode.range && sel[0] >= 0 && store("anchor")) {
       const anc = +store("anchor");
@@ -354,11 +358,11 @@ def data_uri(path):
     return "data:image/jpeg;base64," + base64.b64encode(path.read_bytes()).decode() if path else ""
 
 
-def timeline(slots, sel, min_slot, beats=(), lyrics=(), disabled=False, key="timeline", project="", on_action=None):
-    """타임라인을 그린다. slots: editor.slots(), sel: (a, b) 고른 씬 범위, beats: 박자 시각(초), lyrics: editor.lyric_lines().
-    → 이번에 들어온 action (없으면 None)."""
+def timeline(slots, sel, min_slot, beats=(), lyrics=(), offset=0.0, disabled=False, key="timeline", project="", on_action=None):
+    """타임라인을 그린다. slots: editor.slots(), sel: (a, b) 고른 씬 범위, beats: 박자 시각(초), lyrics: editor.lyric_lines(),
+    offset: 재생 영상 앞쪽 인트로·표지 길이(초). → 이번에 들어온 action (없으면 None)."""
     data = {"slots": [{**s, "thumb": data_uri(s["thumb"])} for s in slots], "sel": list(sel), "min": min_slot,
-            "beats": [round(b, 3) for b in beats], "lyrics": list(lyrics), "disabled": disabled, "key": project,
-            "video": f".st-key-{VIDEO_KEY} video"}
+            "beats": [round(b, 3) for b in beats], "lyrics": list(lyrics), "offset": round(float(offset), 3),
+            "disabled": disabled, "key": project, "video": f".st-key-{VIDEO_KEY} video"}
     result = _get()(data=data, key=key, on_action_change=on_action or (lambda: None))
     return result.get("action") if hasattr(result, "get") else getattr(result, "action", None)

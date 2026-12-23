@@ -1093,7 +1093,7 @@ assert graph.index("overlay=x=") < graph.index("ass=lyrics.ass") < graph.index("
 assert a[a.index("-map", a.index("[out]")) + 1] == "[aout]" and a[a.index("-i", a.index(fx_in[3])) + 1] == "song.wav"
 assert ("[7:a]aformat=channel_layouts=stereo[song];[song][8:a]amix=inputs=2:normalize=0:duration=first,"
         "loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=-20.1") in graph
-assert "offset=0.3:linear=true,aresample=48000[aout]" in graph
+assert "offset=0.3:linear=true,alimiter=limit=0.891:attack=5:release=50:level=disabled,aresample=48000[aout]" in graph
 # 효과음 크기는 노래 음량을 따라간다 (먼저 노래만 잰다), 그다음 섞은 소리를 잰다
 assert loud[0] == (["-i", "song.wav"], "[0:a]anull") and loud[1][0] == ["-i", "song.wav", "-i", fx_in[4]]
 assert loud[1][1].startswith("[0:a]aformat=channel_layouts=stereo[song];[song][1:a]amix") and len(loud) == 2

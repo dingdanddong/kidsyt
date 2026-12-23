@@ -270,4 +270,15 @@ assert editor.thumb(d, scenes()[5]) is not None
 p._save(p.scene_dir(d, 0) / "kf_qa.json", {"fallback": "미달", "fix_guide_ko": "손가락 보정"})
 p._save(p.scene_dir(d, 1) / "qa.json", {"fallback": "대체", "fast": "빠름", "selected": "c0_0.mp4"})
 assert editor.risk_summary(d) == [(1, ["키프레임 미달 (손가락 보정)"]), (2, ["영상 대체(기준 미달)", "동작 빠름"])]
+
+# 패키징된 final.mp4(인트로·표지 포함) 재생 시 타임라인 오프셋 보정
+import editor_page, timeline
+pkg_d = Path(tempfile.mkdtemp())
+(pkg_d / "fx/final_pkg").mkdir(parents=True)
+(pkg_d / "final.mp4").write_bytes(tiny(".mp4", duration=10))
+(pkg_d / "fx/final_pkg/intro_1080p.mp4").write_bytes(tiny(".mp4", duration=2))
+(pkg_d / "fx/final_pkg/cover_1080p.mp4").write_bytes(tiny(".mp4", duration=3))
+assert abs(editor_page._video_offset(pkg_d, pkg_d / "final.mp4", [{"end": 5.0}]) - 5.0) < 0.2
+assert editor_page._video_offset(pkg_d, pkg_d / "preview.mp4", [{"end": 5.0}]) == 0.0
+assert "const offset = data.offset || 0;" in timeline.JS
 print("ok")

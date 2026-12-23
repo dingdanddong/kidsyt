@@ -596,4 +596,12 @@ assert len(frames_c) >= 20
 assert np.abs(frames_c[5:18].astype(float) - frames_c[5].astype(float)).mean() < 0.5
 assert np.abs(np.roll(frames_c[5], 1, axis=1).astype(float) - frames_c[5].astype(float)).mean() > 10.0
 
+# ── ⑦ 저장소 캐릭터 기본 목소리 자동 로드 (library/<이름>/meta.json "voice") ──
+vd = Path(tempfile.mkdtemp())
+(vd / "characters").mkdir()
+(vd / "characters" / "1.name").write_text("티라노")
+assert (p.char_voice(vd, 1) or {}).get("id") == "3W5c5BG9zeaCYO9gC4v0"
+p._save(vd / "characters" / "1.voice", {"id": "custom_id", "name": "Custom", "owner": None})
+assert p.char_voice(vd, 1)["id"] == "custom_id"
+
 print("ok")
