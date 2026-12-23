@@ -1110,7 +1110,7 @@ args.clear()
 p.compose(d, p.FINAL)
 a = args[0]
 graph = a[a.index("-filter_complex") + 1]
-assert not any(str(x).startswith("fx/1080p/sfx_") for x in a) and "[7:a]aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11,aresample" in graph
+assert not any(str(x).startswith("fx/1080p/sfx_") for x in a) and "[7:a]aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.891:attack=5:release=50:level=disabled,aresample" in graph
 assert not list((d / "fx/1080p").glob("sfx_*"))
 p.set_setting(d, "sfx", "normal")
 # 미리보기(편집 화면, 기본): 720p, 그래픽·로고도 720p에 맞춰 따로, 미리보기 파일로. 빠른 하드웨어 인코더
