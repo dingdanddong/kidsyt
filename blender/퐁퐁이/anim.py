@@ -28,8 +28,9 @@ A = ap.parse_args(sys.argv[sys.argv.index("--") + 1:])
 FPS, N = 24, 96
 scene = bpy.context.scene
 O, M = bpy.data.objects, bpy.data.materials
-EA, EB, ED = 0.141, 0.137, 0.020  # build.py 눈의 반지름 (가로, 세로, 깊이)
-EX, EZ = 0.349, 2.170  # build.py 눈 중심
+EX, EZ, EA, EB = O["head"].get("eye", (0.349, 2.170, 0.141, 0.137))  # build.py 눈의 중심과 반지름
+LASHES = np.reshape(O["head"].get("lash", (6, 0.052, 24, 0.045)), (-1, 2))
+ED = 0.020  # 눈의 깊이
 
 
 def link(name, data, parent=None):
@@ -166,7 +167,7 @@ def lid_state(sx, eye, kind, step):
 
     shut = 1 - max(top, 0)
     put(edge(np.radians(np.linspace(12 - 6 * shut, 172, 60)), 1.0), [0.005, 0.013, 0.014, 0.012, 0.004])
-    for deg, ln in ((6, 0.052), (24, 0.045)):
+    for deg, ln in LASHES:
         g, k = math.radians(deg), np.linspace(0, 1, 12)[:, None]
         d = np.array([math.cos(g) * sx, -0.15, math.sin(g) * 0.35 - 0.1 - 0.25 * shut])
         put(edge(np.array([g]), 0.985) + d * ln * k + np.array([0, 0, 0.05]) * k ** 2, [0.011, 0.010, 0.002])
@@ -272,7 +273,7 @@ for f in range(N):
         rig.fingers(sx, spread=spread)
         rig.leg(sx, -0.35 * air, 0.60 * air, 0.45 * air, 0.3 * air)
         rig.ear(sx, (0, -sx * flap[f] + max(sx * sway[f], -0.03) * sx, 0), 0.7 * flap[max(f - 2, 0)])
-    rig.turn("star", (-swing[f], 0, 0))
+    rig.swing(swing[f])
     set_eyes(track(t, (0.50, 0), (0.60, 1), (0.66, 1), (0.82, 0)), track(t, (2.40, 0), (2.56, 1), (3.38, 1), (3.56, 0)), fr)
     for p in ("location", "rotation_euler", "scale"):
         root.keyframe_insert(p, frame=fr)

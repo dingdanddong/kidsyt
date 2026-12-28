@@ -378,7 +378,7 @@ for f in range(N):
         rig.ear(sx, (max(back[f], 0), -sx * max(flap[f], -0.03), 0), 0.6 * flap[max(f - 2, 0)])
     rig.turn("chest", (rad(2) * math.cos(2 * a), 0, -rad(10) * math.cos(a)))  # 골반과 가슴이 반대로 비튼다
     rig.turn("head", (rad(-8) + rad(2.5) * math.cos(2 * a + 0.9), rad(-3) * math.sin(a - 0.5) + rad(track(t, (2.2, 0), (2.7, 5), (3.5, 5), (4, 2))), rad(-13) + rad(1) * math.cos(a)))
-    rig.turn("star", (-max(swing[f], 0), 0, 0))
+    rig.swing(max(swing[f], 0))
     follow.location.y = -V * t
     follow.rotation_euler.z = rad(-48 + 13 * smooth(-0.6, 4.6, t))
     set_eyes(track(t, (1.05, 0), (1.15, 1), (1.20, 1), (1.35, 0)), track(t, (2.35, 0), (2.52, 1), (3.42, 1), (3.60, 0)), fr)
