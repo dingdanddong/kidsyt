@@ -13,6 +13,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rig  # 온몸 뼈대
@@ -99,6 +100,11 @@ P0 = read(me.vertices, "co", 3)
 q = np.clip((1.0 - np.hypot((np.abs(P0[:, 0]) - EX) / EA, (P0[:, 2] - EZ) / EB)) / 0.08, 0, 1)
 P0[:, 1] -= (P0[:, 1] < 0) * 0.05 * q * q * (3 - 2 * q)  # build.py 가 눈 밑에 판 자리를 도로 메운 얼굴 면
 BVH = BVHTree.FromPolygons(P0.tolist(), [p.vertices[:] for p in me.polygons])
+SKIN = read(me.attributes["lid"].data, "color", 4)
+TREE = KDTree(len(P0))
+for i, p in enumerate(P0):
+    TREE.insert(p, i)
+TREE.balance()
 
 
 def lid_state(sx, eye, kind, step):
@@ -116,7 +122,7 @@ def lid_state(sx, eye, kind, step):
         """눈 평면에서 잰 눈꺼풀 높이: 얼굴 면을 따르되 눈알이 있는 만큼만 부드럽게 올라온다"""
         face = np.array([3 - (BVH.ray_cast(Vector(p) + out * 3, -out)[3]) for p in world(a, 0 * a, b)])
         r2 = np.clip(1 - (a / EA) ** 2 - (b / EB) ** 2, 0, 1)
-        ball = ED * (1 - 0.85 * c) * np.sqrt(r2) + 0.008 if step < STEPS else face + 0.016 * r2 ** 2
+        ball = ED * (1 - 0.85 * c) * np.sqrt(r2) + 0.008 if step < STEPS else face  # 다 감으면 얼굴 면 그대로
         return np.maximum(face, ball)
 
     def slide(a, b):
@@ -132,7 +138,7 @@ def lid_state(sx, eye, kind, step):
     q = (P[:, 0] - loc) @ R
     a, b = q[:, 0] / sc, q[:, 2]
     b2 = np.where(np.hypot(a / EA, b / EB) > 0.97, b, slide(a, b))  # 경계의 털은 얼굴에 붙어 있다
-    P = P + (world(a, height(a, b2), b2) - world(a, -q[:, 1], b))[:, None]
+    P = P + (world(a, height(a, b2) - 0.004, b2) - world(a, -q[:, 1], b))[:, None]
     cu = bpy.data.hair_curves.new("lid")
     cu.add_curves([P.shape[1]] * len(P))
     cu.attributes["position"].data.foreach_set("vector", P.astype("f4").ravel())
@@ -151,10 +157,13 @@ def lid_state(sx, eye, kind, step):
         off += len(v)
 
     t, k = (x.ravel() for x in np.meshgrid(np.linspace(0, math.pi, 49), np.linspace(0, 1, 17), indexing="ij"))
-    a, rim = EA * np.cos(t), EB * np.sin(t)
-    for e0, e1 in ((top, 1), (low, -1)):
-        b = rim * (e0 + (e1 - e0) * k)
-        add(world(a, height(a, b) + 0.001, b), 49, 17, False, 0)
+    a, rim = 1.35 * EA * np.cos(t), EB * np.sin(t)  # 눈보다 조금 넓게, 가장자리는 얼굴 밑으로 넣어 테두리가 안 보이게
+    lip = EB * np.sqrt(np.clip(1 - (a / EA) ** 2, 0, 1))
+    for e0, e1 in ((top, 1.35), (low, -1.35)):
+        b = lip * e0 * (1 - k) + rim * e1 * k
+        h = height(a, b)
+        p = world(a, h, b)
+        add(world(a, h - 0.05 * np.clip(np.hypot((np.abs(p[:, 0]) - EX) / EA, (p[:, 2] - EZ) / EB) - 1, 0, 1), b), 49, 17, False, 0)
 
     skin = off
 
@@ -177,7 +186,7 @@ def lid_state(sx, eye, kind, step):
     me.materials.append(M["skin"])
     me.materials.append(M["eye"])
     me.polygons.foreach_set("material_index", mat)
-    col = np.concatenate([np.tile(COLOR[m].mean(0) * 0.95, (skin, 1)), np.tile([*lin(74, 50, 45), 1], (off - skin, 1))])
+    col = np.concatenate([SKIN[[TREE.find(p)[1] for p in np.concatenate(V)[:skin]]], np.tile([*lin(74, 50, 45), 1], (off - skin, 1))])
     me.attributes.new("col", "FLOAT_COLOR", "POINT").data.foreach_set("color", col.astype("f4").ravel())
     for data in (me, cu):
         link(f"lid_{kind}{step}", data, O["head"])
@@ -273,7 +282,7 @@ for f in range(N):
         rig.fingers(sx, spread=spread)
         rig.leg(sx, -0.35 * air, 0.60 * air, 0.45 * air, 0.3 * air)
         rig.ear(sx, (0, -sx * flap[f] + max(sx * sway[f], -0.03) * sx, 0), 0.7 * flap[max(f - 2, 0)])
-    rig.swing(swing[f])
+    rig.turn("star", (-swing[f], 0, 0))
     set_eyes(track(t, (0.50, 0), (0.60, 1), (0.66, 1), (0.82, 0)), track(t, (2.40, 0), (2.56, 1), (3.38, 1), (3.56, 0)), fr)
     for p in ("location", "rotation_euler", "scale"):
         root.keyframe_insert(p, frame=fr)

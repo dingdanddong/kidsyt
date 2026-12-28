@@ -334,7 +334,7 @@ def head_color(p):
     k = 0.17 * np.exp(-((z - lip(ax) + 0.006) / 0.034) ** 2) * smooth(0.16, 0.08, ax) + 0.13 * np.exp(-((ax - 0.125) / 0.060) ** 2 - ((z - NZ + 0.166) / 0.042) ** 2)  # 입 선 둘레와 입꼬리의 오목한 그늘
     c = c * (1 - (k * front)[:, None] * np.array([0.78, 1.0, 1.28]))
     c = c * (1 - CHIN * front * smooth(NZ - 0.068, NZ - 0.198, z))[:, None]  # 주둥이 아래와 목도리 위 턱은 그늘지게
-    shade = 0.26 * np.exp(-((eye_mask(p) - 1.08) / 0.2) ** 2) * front  # 눈가를 살짝 짙게
+    shade = 0.26 * np.exp(-((np.maximum(eye_mask(p), 1.08) - 1.08) / 0.2) ** 2) * front  # 눈가와 눈꺼풀을 살짝 짙게
     c = c * (1 + smooth(-0.1, 0.4, y) * (0.10 * smooth(2.3, 2.75, z) - 0.02))[:, None]  # 뒤통수는 차분하게, 뒤쪽 정수리는 밝게
     return mix(c, c * np.array([0.84, 0.64, 0.52]), shade)
 
@@ -358,10 +358,14 @@ def make_head():
                 + np.interp(z - NZ + 2.058, *np.array(MUZZLE).T) * np.exp(-(ax / 0.17) ** 2)
                 + bump(0.028, 0.068, NZ - 0.101, 0.078, 0.060) * smooth(-0.002, 0.022, z - lip(ax))  # 코 밑 양쪽의 볼록한 주둥이, 아래는 입 선에서 접힌다
                 - bump(0.01, 0.52, NZ - 0.178, 0.24, 0.18) - bump(0.095, EX + 0.03, EZ, 0.18 * EA / 0.141, 0.18 * EB / 0.137) - bump(0.032, EX - 0.145 * EA / 0.141, EZ - 0.05, 0.080, 0.14)) * fr  # 볼, 눈 자리, 눈 안쪽 비탈
-    col = bright(head_color(v)) * 0.95 * (1 - np.maximum(0.22 * smooth(1.6, 1.1, eye_mask(v)), 0.24 * smooth(0.05, 0.015, smile(v))))[:, None]
+    col = bright(head_color(v)) * 0.95 * (1 - 0.24 * smooth(0.05, 0.015, smile(v)))[:, None]
+    col = mix(col, head_color(v) * 0.72, smooth(1.6, 1.1, eye_mask(v)))  # 눈가는 털이 짧아 살이 비치므로 털과 같은 진하기로
+    lid = col  # 감은 눈꺼풀의 피부색
     col = mix(col, lin(128, 86, 70), smooth(1.02, 0.97, eye_mask(v)))  # 옆에서 틈으로 보이는 눈가는 짙게
     v[:, 1] += 0.014 * (1 - smooth(0.0, 0.018, smile(v)))
-    return mesh_obj("head", v, f, SKIN, col)
+    o = mesh_obj("head", v, f, SKIN, col)
+    o.data.attributes.new("lid", "FLOAT_COLOR", "POINT").data.foreach_set("color", np.c_[lid, np.ones(len(v))].astype("f4").ravel())
+    return o
 
 
 def head_flow(p, n):
@@ -380,7 +384,7 @@ def head_len(p):
     L = np.where(face, L * (0.22 + 0.78 * smooth(1.05, 1.9, eye_mask(p))) * (0.40 + 0.60 * smooth(0.006, 0.04, smile(p))), L)
     L = np.where(face, L * (1 - (0.65 - 0.15 * smooth(NZ + 0.002, NZ - 0.078, p[:, 2])) * smooth(0.40, 0.20, np.hypot(p[:, 0], (p[:, 2] - NZ + 0.118) * 1.1))), L)
     lash = np.exp(-(((np.abs(p[:, 0]) - EX - 0.175) / 0.06) ** 2 + ((p[:, 2] - EZ - 0.045) / 0.085) ** 2))  # 속눈썹이 털에 묻히지 않게
-    return L * (1 - 0.75 * lash * face) * (1 - 0.55 * smooth(5.0, 1.0, brow(p)) * face)
+    return L * (1 - 0.75 * bool(LASHES) * lash * face) * (1 - 0.55 * smooth(5.0, 1.0, brow(p)) * face)
 
 
 def head_keep(p):
@@ -413,11 +417,11 @@ def body_color(p):
 
 # 등 쪽 몸통 폭 보정 (높이, 비율): 뒤에서 허리가 잘록해 보이지 않게 위는 넓히고 엉덩이 옆은 좁힌다
 BACK = [(0.40, 0), (0.58, -.03), (0.75, -.04), (0.87, -.025), (1.00, .005), (1.15, .05), (1.25, .07), (1.50, .07)]
-# 몸통 (높이, 반폭, 앞, 뒤)과 그 가운데 높이·반높이, 다리 가운데 x 와 굵기(발목, 무릎, 위), 발가락 (x, 굵기)
+# 몸통 (높이, 반폭, 앞, 뒤)과 그 가운데 높이·반높이, 다리 가운데 x 와 굵기(발목, 무릎, 위; 좌우, 앞뒤), 발가락 (x, 굵기)
 BODY = [(1.60, .54, .50, .50), (1.50, .58, .56, .56), (1.35, .62, .635, .62), (1.20, .675, .675, .655), (1.0, .745, .71, .69), (0.85, .785, .70, .705),
         (0.70, .855, .675, .69), (0.55, .85, .66, .64), (0.40, .74, .58, .54), (0.30, .55, .39, .39), (0.20, .33, .20, .20)]
 BODY_Z = 0.96, 0.80
-LEG_X, LEG_R = (0.475, 0.505), (0.240, 0.325, 0.345)
+LEG_X, LEG_R, LEG_D = (0.475, 0.505), (0.240, 0.325, 0.345), (0.290, 0.325, 0.345)
 TOES = (0.675, 0.085), (0.545, 0.105), (0.355, 0.128)
 
 
@@ -430,8 +434,8 @@ def make_body():
         z = np.maximum(s[:, 2] * 0.40 + 0.42, 0.03)
         r = unit(s[:, :2]) * (np.linalg.norm(s[:, :2], axis=1) ** 0.55)[:, None]  # 발목까지 곧은 기둥
         parts.append(np.c_[r[:, 0] * np.interp(z, [0.1, 0.3, 0.5], LEG_R) + sx * np.interp(z, [0.1, 0.5], LEG_X),
-                           r[:, 1] * np.interp(z, [0.1, 0.3, 0.55], [0.290, 0.325, 0.345]) - 0.060, z])
-        parts.append(np.c_[s[:, 0] * 0.245 + sx * 0.485, s[:, 1] * 0.285 - 0.050, np.maximum(s[:, 2] * 0.12 + 0.10, 0.015)])
+                           r[:, 1] * np.interp(z, [0.1, 0.3, 0.55], LEG_D) - 0.060, z])
+        parts.append(np.c_[s[:, 0] * 0.245 + sx * (LEG_X[0] + 0.010), s[:, 1] * 0.285 - 0.050, np.maximum(s[:, 2] * 0.12 + 0.10, 0.015)])
         for x, r in TOES:  # 발가락 세 개
             parts.append(np.c_[s[:, 0] * r + sx * x, s[:, 1] * 0.165 - 0.245, np.maximum(s[:, 2] * 0.112 + 0.095, 0.015)])
     o = mesh_obj("body", np.concatenate(parts), np.concatenate([f + i * len(s) for i in range(len(parts))]), SKIN)
@@ -455,7 +459,8 @@ def body_len(p):
 # 귀 가운데 길 (x, z), 앞뒤 가운데 y, 앞뒤 반폭, 바깥 두께, 안쪽 두께 — 뿌리에서 끝으로
 EAR = [(0.380, 2.614, 0.072, 0.179, 0.170, 0.150), (0.645, 2.618, 0.054, 0.214, 0.152, 0.098), (0.825, 2.424, 0.074, 0.240, 0.115, 0.074), (0.945, 2.250, 0.090, 0.283, 0.151, 0.128), (1.030, 2.080, 0.090, 0.296, 0.157, 0.182), (1.070, 1.940, 0.085, 0.262, 0.136, 0.196), (1.060, 1.808, 0.055, 0.217, 0.129, 0.172)]
 EARS = EAR, EAR  # 왼쪽(-x), 오른쪽
-TWIST = 0.0  # 귀 안쪽이 앞을 보게 비트는 각도 (라디안)
+TWIST = 0.0, 0.0  # 귀 안쪽이 앞을 보게 비트는 각도 (라디안)
+RIM = -0.05, -0.45  # 귀 안쪽 분홍이 시작되고 다 차는 곳 (-1 = 안쪽 한가운데)
 
 
 def poly_dist(poly, q):
@@ -485,11 +490,11 @@ def make_ear(sx):
     q = (np.abs(np.cos(a)) ** 2.4 + np.abs(np.sin(a)) ** 2.4) ** (-1 / 2.4)
     h = np.where(np.sin(a) > 0, ho, hi) * q * np.sin(a) * cap  # 바깥(+) 안쪽(-)
     w = W * q * np.cos(a) * cap
-    h, w = h * math.cos(TWIST) - w * math.sin(TWIST), h * math.sin(TWIST) + w * math.cos(TWIST)
+    h, w = h * math.cos(TWIST[sx > 0]) - w * math.sin(TWIST[sx > 0]), h * math.sin(TWIST[sx > 0]) + w * math.cos(TWIST[sx > 0])
     v = np.stack([x - d[:, 1:] * h, y + w, z + d[:, :1] * h], -1).reshape(-1, 3)
     i, k = np.arange(n - 1)[:, None], np.arange(m)[None]
     F = np.stack([i * m + k, (i + 1) * m + k, (i + 1) * m + (k + 1) % m, i * m + (k + 1) % m], -1).reshape(-1, 4)
-    pink = (smooth(-0.05, -0.45, np.sin(a)) * (smooth(0.92, 0.78, t / t[-1]) * smooth(0.22, 0.52, t / t[-1]))[:, None]).ravel()
+    pink = (smooth(*RIM, np.sin(a)) * (smooth(0.92, 0.78, t / t[-1]) * smooth(0.22, 0.52, t / t[-1]))[:, None]).ravel()
     inner = np.maximum(pink, 0.5 * np.tile(smooth(0.1, -0.5, np.sin(a)).ravel(), n))  # 얼굴에 닿는 안쪽 털은 짧게
     run = np.repeat(np.c_[d[:, 0], np.zeros(n), d[:, 1]], m, 0)
     v[:, 0] *= sx
@@ -709,22 +714,13 @@ def knit_tube(name, path, normal, half_w, half_t, stripe, closed, gauge=0.052, c
     return y
 
 
-def make_scarf(name="scarf", rx=0.85, ry=0.64, z0=1.562, tilt=0.056, sag=0.044, half_w=0.156, half_t=0.080):
+def make_scarf(rx=0.85, ry=0.64, z0=1.562, tilt=0.056, sag=0.044, half_w=0.156, half_t=0.080):
     """목에 두른 한 바퀴. tilt = 뒤가 들린 정도, sag = 앞뒤 가운데가 처진 정도"""
     a = np.linspace(0, 2 * math.pi, 241) - 0.25  # 민트 줄이 앞뒤 가운데 오게
     x, y = rx * np.sin(a), ry * -np.cos(a)
     z = z0 + tilt * y / ry - sag * (y / ry) ** 2
     nrm = unit(np.c_[np.sin(a) / 0.83, -np.cos(a) / 0.63, np.full_like(a, 0.12)])
-    return knit_tube(name, np.c_[x, y, z], nrm, half_w, half_t, 5, True, 0.041, 0.0336)
-
-
-def make_tail(points, half_w=0.135):
-    """목도리에서 늘어진 끝자락"""
-    P = np.array(points)
-    t = np.linspace(0, len(P) - 1, 80)
-    ker = np.hanning(21) / np.hanning(21).sum()
-    P = np.stack([np.convolve(np.pad(np.interp(t, range(len(P)), c), 10, "reflect", reflect_type="odd"), ker, "valid") for c in P.T], 1)
-    return knit_tube("scarf_tail", P, np.tile(unit(np.array([0.5, -0.85, 0.15])), (80, 1)), half_w, 0.045, 5, False, 0.041, 0.0336)
+    return knit_tube("scarf", np.c_[x, y, z], nrm, half_w, half_t, 5, True, 0.041, 0.0336)
 
 
 def make_star():
@@ -825,6 +821,12 @@ def shine(c, a, b, sx):
     return c
 
 
+def shine_soft(c, a, b, sx):
+    """가족의 반짝임: 양쪽 눈 모두 왼쪽 위에 큰 빛, 오른쪽 아래에 작은 빛"""
+    c = mix(c, lin(250, 244, 238), smooth(0.040, 0.031, np.hypot((a + 0.036) / 0.92, b - 0.056)))
+    return mix(c, lin(250, 236, 214), smooth(0.0175, 0.0125, np.hypot(a - 0.044, b + 0.062)))
+
+
 def make_face(head):
     bvh = BVHTree.FromObject(head, bpy.context.evaluated_depsgraph_get())
     for sx in (-1, 1):
@@ -892,7 +894,7 @@ ears = [make_ear(sx) for sx in (-1, 1)]
 arms = [make_arm(sx) for sx in (-1, 1)]
 scarf = make_scarf()
 star = make_star()
-lid = fur(head, head_color, head_len, head_flow, lambda p: eye_mask(p) < 1.02)  # 감은 눈을 덮을 털 (anim.py 가 쓴다), 경계는 얼굴 털과 겹친다
+lid = fur(head, head_color, head_len, head_flow, lambda p: (eye_mask(p) < 1.02) & ~head_keep(p))  # 감은 눈을 덮을 털 (anim.py 가 쓴다): 얼굴 털이 비어 있는 자리에만
 lid.name, lid.hide_render, lid.hide_viewport = "lid_fur", True, True
 # 눈과 코가 얼굴에 묻히지 않게 그 밑의 살을 판다 (털을 심은 뒤라 겉에서는 안 보인다)
 v = verts_of(head.data)

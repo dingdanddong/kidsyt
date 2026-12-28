@@ -824,7 +824,7 @@ else:
         rig.turn("spine", (rad(5) * lean, rad(5) * lean - rad(2.5) * math.sin(2 * math.pi * 1.05 * t) * (1 - lean), 0))
         rig.turn("chest", (rad(-3) * track(t, (0.55, 0), (0.85, 1), (1.7, 1), (2.0, 0), (2.6, 0), (2.9, 1)), rad(4) * lean, rad(8) * lean))
         rig.turn("head", (rad(track(t, (0.3, 0), (0.9, -5), (1.7, -3), (2.1, 3), (2.5, 3), (2.9, -5), (3.6, -2))), rad(track(t, (0.4, 0), (1.0, -4), (1.6, 5), (2.2, 4), (2.9, -3), (3.6, 0))), rad(track(t, (1.6, 0), (2.0, 12), (2.45, 12), (2.8, 0)))))
-        rig.swing(max(swing[f], 0))
+        rig.turn("star", (-max(swing[f], 0), 0, 0))
         set_eyes(track(t, (1.86, 0), (1.95, 1), (1.99, 1), (2.12, 0)), track(t, (2.66, 0), (2.84, 1), (3.50, 1), (3.68, 0)), fr)
         key(fr)
 

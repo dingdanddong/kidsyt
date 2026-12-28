@@ -56,8 +56,6 @@ def build(parent=None):
 
     for n, (a, b, up) in CENTER.items():
         bone(n, a, b, up)
-    if "scarf_tail" in bpy.data.objects:
-        bone("tail", (0.62, -0.68, 1.48), (0.75, -0.64, 0.90), "chest")
     for sx in (-1, 1):
         s, m = side(sx), np.array([sx, 1, 1])
         for names, J, up in ((ARMS, ARM, "chest"), (LEGS, LEG, "hips"), (EARS, ear_joints(s), "head")):
@@ -77,8 +75,6 @@ def build(parent=None):
         skin(rig, bpy.data.objects[name])
     if "pin" in bpy.data.objects:  # 엄마의 귀 머리핀
         hang(rig, bpy.data.objects["pin"], "ear1_R")
-    if "scarf_tail" in bpy.data.objects:
-        hang(rig, bpy.data.objects["scarf_tail"], "tail")
     return rig
 
 
@@ -121,7 +117,7 @@ def weights(o, p):
                 W[f"{n}_{s}"] = w * k * (1 - toe)
             for n, k in zip(TOE, (1 - a, a * (1 - b), a * b)):
                 W[f"{n}_{s}"] = w * k * toe
-        for n, k in chain(("hips", "spine", "chest"), (smooth(0.68, 1.02, p[:, 2]), smooth(1.05, 1.36, p[:, 2]))).items():
+        for n, k in chain(("hips", "spine", "chest"), (smooth(0.45, 1.15, p[:, 2]), smooth(0.85, 1.55, p[:, 2]))).items():  # 넓게 휘어야 옆구리가 안 접힌다
             W[n] = trunk * k
         return W
     s, m = o.name[-1], np.array([-1 if o.name[-1] == "L" else 1, 1, 1])
@@ -286,13 +282,6 @@ def gait(sx, t, V, T, stance, lift, push, land, mid=0.0, floor=0.0):
         toes = -max(pitch, 0) * smooth(0.3, 0, w)
     p = Vector((0, -0.23 if pitch > 0 else 0.08, 0.015))  # 앞꿈치나 뒤꿈치를 축으로 구른다
     return step(sx, p + Matrix.Rotation(pitch, 3, "X") @ (Vector(LEG[2]) * Vector((sx, 1, 1)) - p) + Vector((0, y - V * t, z + floor)), pitch, toes)
-
-
-def swing(a):
-    """가슴 장식과 목도리 끝자락을 앞으로 a 만큼 든다"""
-    for n in ("star", "tail"):
-        if n in bpy.data.objects["rig"].pose.bones:
-            turn(n, (-a, 0, 0))
 
 
 def ear(sx, r, bend=0.0):
