@@ -13,7 +13,7 @@ import numpy as np
 
 SR = 44100
 ASSETS = Path(__file__).parent / "assets/sfx"
-NAMES = ("pop", "chime", "twinkle", "whoosh", "poof", "boing", "ding", "party", "knock", "rumble", "bubble", "fart_pop", "whistle")
+NAMES = ("pop", "chime", "twinkle", "whoosh", "poof", "boing", "ding", "party", "knock", "rumble", "bubble", "fart_pop", "whistle", "siren")
 # 동화 내레이션 의성어·의태어 → 효과음 이름 (처음 맞는 패턴, auto_sfx)
 ONOMATOPOEIA = [
     (r"똑[,\s]*똑(?:[,\s]*똑)?|콩콩콩|쿵쿵쿵|두드[리렸]", "knock"),
@@ -24,6 +24,7 @@ ONOMATOPOEIA = [
     (r"띠용|통통|폴짝", "boing"),
     (r"휘익|쌩|슈웅|슝", "whoosh"),
     (r"삐빅|호루라기", "whistle"),
+    (r"삐뽀삐[뽀보]|사이렌|싸이렌|앵~", "siren"),
     (r"펑|팡|뻥|쿠당탕", "poof"),
 ]
 EFFECT_SFX = {"sparkles": "chime", "hearts": "pop", "stars": "twinkle", "notes": "chime", "confetti": "party",
@@ -109,6 +110,12 @@ def synth(name):
             wt = _t(sec)
             return np.sin(2 * np.pi * (2150 + 60 * np.sin(2 * np.pi * 28 * wt)) * wt) * np.sin(np.pi * wt / sec) ** 0.5
         y = _mix([(_toot(0.16), 0.0), (_toot(0.32), 0.24)], 0.62)
+    elif name == "siren":  # 삐뽀삐뽀: 다가오며 멈추는 부드러운 소방차 사이렌 (assets/sfx/siren.wav 없을 때 대체)
+        t = _t(2.2)
+        hi_lo = 660 + 220 * (0.5 + 0.5 * np.tanh(6.0 * np.sin(2 * np.pi * 1.45 * t)))
+        env = np.clip(t / 0.9, 0.15, 1.0) * np.clip((2.2 - t) / 0.45, 0.0, 1.0)
+        ph = 2 * np.pi * np.cumsum(hi_lo) / SR
+        y = (0.75 * np.sin(ph) + 0.20 * np.sin(2 * ph) + 0.08 * np.sin(3 * ph)) * env
     else:
         raise ValueError(name)
     y = np.asarray(y, np.float64)
