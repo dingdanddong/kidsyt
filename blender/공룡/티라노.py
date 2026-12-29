@@ -12,6 +12,14 @@ def mouth_z(f, x):
     return 1.990 + 0.035 * smooth(.10, .32, np.abs(x)) + 0.150 * np.clip((1.30 - f) / .46, 0, 1.1) ** 1.8
 
 
+def gap(p):
+    return p[2] - mouth_z(p[1], p[0])
+
+
+def corner(p):
+    return .85 - p[1]
+
+
 def head_smooth(p):
     """입과 콧구멍을 파지 않은 머리"""
     q = np.abs(p[0]), p[1], p[2]
@@ -26,8 +34,7 @@ def head_of(p):
     x, f, z = np.abs(p[0]), p[1], p[2]
     d = head_smooth(p)
     d = cut(.03, d, ball((x, f, z), (.135, 1.355, 2.245), (.032, .070, .025), 20))  # 콧구멍
-    lips = np.maximum(np.abs(z - mouth_z(f, x)) - .007, .85 - f)
-    return cut(.03, d, np.maximum(lips, -d - .035))
+    return bite(d, p, .009, .16)
 
 
 ARM = [(.27, .42, 1.36, .14, .15), (.405, .45, 1.21, .125, .125), (.435, .58, 1.12, .10, .10), (.375, .76, 1.09, .080, .080), (.330, .86, 1.03, .082, .075)]
@@ -95,7 +102,7 @@ def color(p, v):
     c = mix(c, np.tile(CREAM, (len(x), 1)), jaw)
     c = paint(c, lin(232, 74, 62), .85 * smooth(1.15, .3, np.hypot((f - .835) / .105, (z - 2.250) / .048)) * smooth(.2, .3, np.abs(x)))  # 볼 홍조
     deep = smooth(-.004, -.012, head)  # 파낸 홈 안쪽
-    c = paint(c, lin(120, 46, 44), deep * smooth(.017, .008, np.abs(z - m)) * smooth(.845, .855, f))  # 입선
+    c = mouth_color(c, p, head, lin(92, 34, 36))
     return paint(c, lin(122, 48, 46), deep * smooth(.055, .045, np.hypot(np.abs(x) - .135, z - 2.245)) * (f > 1.2))  # 콧구멍
 
 

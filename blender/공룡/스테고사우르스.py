@@ -17,11 +17,19 @@ def mouth_z(x):
     return 0.726 + .032 * smooth(0, .108, a) + .056 * smooth(.108, .234, a)
 
 
+def gap(p):
+    return p[2] - mouth_z(p[0])
+
+
+def corner(p):
+    return np.maximum(np.abs(p[0]) - .2205, 1.0 - p[1])
+
+
 def head_of(p):
     x, f, z = p
     d = head_smooth(p)
     d = cut(.02, d, ball((np.abs(x), f, z), (0.0765, 1.613, 0.886), (.018, .05, .016), 20))
-    return d
+    return bite(d, p, .009, .15)
 
 
 def field(p):
@@ -46,6 +54,8 @@ def color(p, v):
     back = (np.hypot(np.minimum(f - 1.280, 0) / .324, (z - 0.769) / .324) - 1) * .324
     c = paint(c, CREAM, on * smooth(.010, -.010, -join(.12, low - z, -back)))  # 볼 뒤쪽은 턱으로 둥글게 내려간다
     c = paint(c, lin(240, 136, 112), .85 * on * smooth(1.10, .80, np.hypot((a - 0.3465) / .070, (z - 0.846) / .036)))  # 볼 홍조
+    c = paint(c, lin(84, 40, 44), on * smooth(.0125, .0085, np.maximum(np.abs(gap(p)), corner(p))))
+    c = mouth_color(c, p, head, lin(84, 40, 44))
     deep = smooth(-.003, -.009, head) * (f > 1.2)
     return paint(c, lin(92, 44, 42), deep * smooth(.036, .027, np.hypot(a - 0.0765, z - 0.886)))
 
@@ -84,8 +94,6 @@ for sx in (-1, 1):
     line(f"smile_{sx}", at, sx * (0.225 + np.linspace(-.015, .020, 9)), 0.816 + np.linspace(.014, -.013, 9) + .006 * np.sin(np.linspace(0, math.pi, 9)), INK, [.002, .009, .011, .009, .002])
     t = np.linspace(0, 1, 9)
     line(f"brow_{sx}", at, sx * (0.2025 + .086 * t), 1.205 + .012 * np.sin(t * math.pi) - .010 * t, lin(126, 72, 42), [.007, .018, .021, .018, .007])
-X_ = np.linspace(-.2205, .2205, 61)
-line("mouth", at, X_, mouth_z(X_), INK, [.002] + [.0085] * 10 + [.002])
 # 두 줄로 어긋나게 선 등판
 leaves([(.130, 20, .133, .26), (.215, 17, .215, .45), (.335, 14, .307, .62), (.478, 14, .278, .54), (.598, 16, .215, .39), (.695, 18, .160, .29), (.775, 20, .116, .21),
         (.085, -20, .116, .23), (.168, -18, .180, .37), (.272, -15, .267, .56), (.408, -14, .296, .59), (.542, -15, .249, .47), (.650, -17, .186, .34), (.737, -19, .137, .25)])

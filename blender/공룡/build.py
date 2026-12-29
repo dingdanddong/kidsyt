@@ -50,6 +50,11 @@ def curve(pts, n=6):
     return np.concatenate(out + [q[-2:-1]])
 
 
+def bite(d, p, half, deep):
+    """머리 d 를 입선을 따라 deep 만큼 갈라 윗턱과 아래턱으로 나눈다. gap(p) = 입선 면에서의 높이(음수 = 아래턱), corner(p) = 입꼬리를 지난 거리 (캐릭터 파일이 정한다)"""
+    return cut(.02, d, np.maximum(np.maximum(np.abs(gap(p)) - half, corner(p)), -d - deep))
+
+
 def tube(p, pts, n=6, full=False):
     """굽은 관. pts = (x, f, z, 반폭, 반두께). full 이면 (거리, 자리 0~1, 옆, 등쪽)"""
     c, best = curve(pts, n), None
@@ -130,6 +135,15 @@ def patch(ang, lim, limb, gap=.024):
     for _ in range(80):  # 등뼈가 굽은 곳에서 각도가 튀어 생기는 톱니를 표면을 따라 고르게 편다
         m = np.bincount(QUADS.ravel(), np.repeat(m[QUADS].mean(1), 4), len(m)) / n
     return smooth(.008, -.008, m)
+
+
+def mouth_color(c, p, head, ink):
+    """갈라진 입 안: 입술 테두리는 먹색, 입천장은 짙은 적갈색, 아래턱 안은 분홍 혀"""
+    g = gap(p)
+    e = smooth(.036, .024, np.abs(g)) * smooth(.012, .0, corner(p))
+    c = paint(c, lin(122, 44, 50), e * smooth(-.004, -.012, head))
+    c = paint(c, lin(228, 124, 122), e * smooth(-.003, -.007, g) * smooth(-.035, -.050, head))
+    return paint(c, ink, e * smooth(-.004, -.012, head) * smooth(-.028, -.018, head))
 
 
 def dots(c, p, v, line, spots, col, on):

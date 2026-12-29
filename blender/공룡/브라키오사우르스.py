@@ -20,11 +20,19 @@ def mouth_z(x):
     return 2.302 + .108 * (np.abs(x) / .180) ** 2.4
 
 
+def gap(p):
+    return p[2] - mouth_z(p[0])
+
+
+def corner(p):
+    return np.maximum(np.abs(p[0]) - .182, .98 - p[1])
+
+
 def head_of(p):
     x, f, z = p
     d = head_smooth(p)
     d = cut(.012, d, ball((np.abs(x), f, z), (.068, 1.400, 2.478), (.013, .045, .012), 20))
-    return d
+    return bite(d, p, .0075, .11)
 
 
 def field(p):
@@ -50,6 +58,8 @@ def color(p, v):
     c = mix(c, skin, on)
     a = np.abs(x)
     c = paint(c, lin(250, 164, 96), .30 * on * smooth(1.15, .6, np.hypot((f - 1.13) / .070, (z - 2.460) / .034)) * smooth(.14, .18, a))  # 볼 홍조
+    c = paint(c, lin(92, 52, 38), on * smooth(.0105, .0070, np.maximum(np.abs(gap(p)), corner(p))))
+    c = mouth_color(c, p, head, lin(92, 52, 38))
     deep = smooth(-.002, -.007, head) * (f > 1.1)
     return paint(c, lin(112, 66, 44), deep * smooth(.026, .020, np.hypot(a - .068, z - 2.478)))
 
@@ -63,8 +73,6 @@ for sx in (-1, 1):
     line(f"smile_{sx}", at, sx * (.184 + np.linspace(-.012, .014, 9)), 2.414 + np.linspace(.013, -.011, 9) + .004 * np.sin(np.linspace(0, math.pi, 9)), INK, [.002, .0065, .008, .0065, .002])
     t = np.linspace(0, 1, 9)
     line(f"brow_{sx}", at, sx * (.110 + .068 * t), 2.698 + .016 * np.sin(t * math.pi) - .004 * t, INK, [.002, .008, .010, .008, .002])
-X_ = np.linspace(-.182, .182, 61)
-line("mouth", at, X_, mouth_z(X_), INK, [.002] + [.0065] * 10 + [.002])
 hooves(LEGS, .042, lin(238, 212, 164), lin(255, 240, 210))
 freckles(at, [(-.030, 2.752, .036), (.036, 2.712, .027), (-.032, 2.690, .016), (.004, 2.652, .014), (.062, 2.758, .023)]
          + [(i * X, Z, .0135) for i in (-1, 1) for X, Z in ((.238, 2.492), (.250, 2.446), (.212, 2.462))], SPOT_)  # 이마와 볼의 점무늬

@@ -39,18 +39,24 @@ def mouth_z(a):
     return 1.060 + .080 * smooth(0, 30, a) + .125 * np.clip((a - 14) / 42, 0, 1.2) ** 1.9
 
 
-def lips(p):
-    """윗턱과 아래턱이 갈라지는 면까지의 거리. 오른쪽(x > 0) 입꼬리가 더 길다"""
-    a = np.degrees(np.arctan2(np.abs(p[0]), p[1] - 1))
-    z = mouth_z(a) - .08 * smooth(1.44, 1.50, p[1]) * smooth(19, 4, a)  # 아래턱보다 앞에서는 늘어진 부리 끝 밑으로 비켜 간다
-    return np.maximum(np.abs(p[2] - z), (a - np.where(p[0] > 0, 54, 47)) * .006)
+def around(p):
+    return np.degrees(np.arctan2(np.abs(p[0]), p[1] - 1))
+
+
+def gap(p):
+    a = around(p)
+    return p[2] - mouth_z(a) + .08 * smooth(1.44, 1.50, p[1]) * smooth(19, 4, a)  # 아래턱보다 앞에서는 늘어진 부리 끝 밑으로 비켜 간다
+
+
+def corner(p):
+    return np.maximum((around(p) - np.where(p[0] > 0, 54, 47)) * .006, 1.17 - p[1])  # 오른쪽(x > 0) 입꼬리가 더 길다
 
 
 def head_of(p):
     x, f, z = p
     d = head_smooth(p)
     d = cut(.02, d, ball((np.abs(x), f, z), (.135, 1.600, 1.365), (.024, .07, .020), 20))
-    return cut(.02, d, np.maximum(lips(p) - .012, -d - .045))
+    return bite(d, p, .012, .15)
 
 
 def field(p):
@@ -94,7 +100,8 @@ def color(p, v):
     c = paint(c, MINT_, on * smooth(.012, -.012, -join(.10, low - z, -back)))  # 볼 뒤쪽은 턱으로 둥글게 내려간다
     for X, Z, e, k in ((-.12, 1.945, .052, 1.4), (.10, 1.925, .066, 1.25), (-.055, 1.845, .040, 1.2), (.065, 1.785, .034, 1.0)):
         c = paint(c, SPOT_, on * (f > .9) * smooth(1.10, .90, np.hypot((x - X) / (e * k), (z - Z) / (e / k))))
-    c = paint(c, lin(44, 26, 40), on * smooth(.016, .011, lips(p)))
+    c = paint(c, lin(44, 26, 40), on * smooth(.016, .011, np.maximum(np.abs(gap(p)), corner(p))))
+    c = mouth_color(c, p, head, lin(44, 26, 40))
     deep = smooth(-.003, -.010, head) * (f > 1.0)
     return paint(c, lin(44, 40, 60), deep * smooth(.045, .035, np.hypot(np.abs(x) - .135, z - 1.365)))
 
